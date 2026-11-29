@@ -26,6 +26,8 @@
    Digital Data Communications Message Protocol - DDCMP support routines 
 
    29-May-13    MP      Initial implementation
+   29-Nov-26    Ulli    ddcmp_msg_size: the length of a message from its header
+                        (DUP11 with CRC inhibit, DU11/DUV11)
 */
 
 #ifndef PDP11_DDCMP_H_
@@ -79,6 +81,27 @@ while(0 != len--) {
     crc = (crc>>4) ^ crc16_nibble[((*buf++)>>4 ^ crc) & 0xF];
     };
 return(crc);
+}
+
+/* Length of a complete DDCMP message from its first bytes: 8 for a control
+   message (ENQ), 8 + count + 2 for a data (SOH) or maintenance (DLE)
+   message; 0 while fewer than the 8 header bytes are there or the first
+   byte starts no message.  For devices whose program frames the messages
+   itself (DUP11 with CRC inhibit, DU11/DUV11). */
+
+static size_t ddcmp_msg_size (const uint8 *msg, size_t len)
+{
+if (len < DDCMP_HEADER_SIZE)
+    return 0;
+switch (msg[0]) {
+    case DDCMP_ENQ:
+        return DDCMP_HEADER_SIZE;
+    case DDCMP_SOH:
+    case DDCMP_DLE:
+        return DDCMP_HEADER_SIZE + (((msg[2] & 0x3F) << 8) | msg[1]) + DDCMP_CRC_SIZE;
+    default:
+        return 0;
+    }
 }
 
 /* Debug routines */

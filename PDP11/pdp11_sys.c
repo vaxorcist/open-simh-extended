@@ -119,6 +119,8 @@ extern DEVICE kg_dev;
 extern DEVICE dmc_dev;
 extern DEVICE dup_dev;
 extern DEVICE dpv_dev;
+extern DEVICE du_dev;
+extern DEVICE duv_dev;
 extern DEVICE dmp_dev;
 extern DEVICE dmv_dev;
 extern DEVICE kmc_dev;
@@ -208,6 +210,8 @@ DEVICE *sim_devices[] = {
     &dmc_dev,
     &dup_dev,
     &dpv_dev,
+    &du_dev,
+    &duv_dev,
     &dmp_dev,
     &dmv_dev,
     &kmc_dev,

@@ -36,6 +36,19 @@
    characters both initially and between DDCMP packets.
 
    15-May-13    MP      Initial implementation
+   29-Nov-26    Ulli    HELP: SET PEER and SET CONNECTPOLL, which do not exist,
+                        replaced by the ATTACH CONNECT= way (known issue 137);
+                        two prototypes of functions that do not exist removed
+                        (known issue 138)
+   29-Nov-26    Ulli    The description names the device asked for, not the
+                        one of the current bus (HELP BOOT; known issue 136)
+   29-Nov-26    Ulli    W3 removed: device reset and BUS INIT keep DTR, RTS and
+                        SEC XMIT (they cleared DTR and RTS and kept the rest;
+                        known issue 134); SET ADDRESS on an 8-byte boundary
+                        (known issue 135)
+   29-Nov-26    Ulli    CRC inhibit: the message length from ddcmp_msg_size (shared
+                        with the DU11/DUV11); the MOP part of the bootstrap is
+                        in pdp11_mop_boot.mac (pdp11_dup_boot.h unchanged)
    28-Nov-26    Ulli    BOOT DUPn: Enter MOP Mode and VMS's MOP code 12 (sent
                         when it has switched to maintenance) are answered at
                         once by repeating the last message (known issue 129)
@@ -132,8 +145,6 @@ static t_stat dup_detach (UNIT *uptr);
 static t_stat dup_clear (int32 dup, t_bool flag);
 static int32 dup_rxinta (void);
 static int32 dup_txinta (void);
-static void dup_update_rcvi (void);
-static void dup_update_xmti (void);
 static void dup_clr_rxint (int32 dup);
 static void dup_set_rxint (int32 dup);
 static void dup_clr_txint (int32 dup);
@@ -637,7 +648,7 @@ static MTAB dup_mod[] = {
         &dup_set_W6, NULL,         NULL, "Enable A & B Dataset Control Option" },
     { MTAB_XTD|MTAB_VUN,          0, NULL, "NOW6" ,
         &dup_set_W6, NULL,         NULL, "Disable A & B Dataset Control  Option" },
-    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 020, "ADDRESS", "ADDRESS",
+    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 010, "ADDRESS", "ADDRESS",
         &set_addr, &show_addr, NULL, "Bus address" },
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 1, "VECTOR", "VECTOR",
         &set_vec, &show_vec_mux, (void *) &dup_desc, "Interrupt vector" },
@@ -659,7 +670,7 @@ static MTAB dpv_mod[] = {
         &dup_setspeed, &dup_showspeed, NULL, "Display rate limit" },
     { MTAB_XTD|MTAB_VUN,          0, "CORRUPTION", "CORRUPTION=factor (0=uncorrupted)" ,
         &dup_setcorrupt, &dup_showcorrupt, NULL, "Display corruption factor (0.1% of packets)" },
-    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 020, "ADDRESS", "ADDRESS",
+    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 010, "ADDRESS", "ADDRESS",
         &set_addr, &show_addr, NULL, "Bus address" },
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 1, "VECTOR", "VECTOR",
         &set_vec, &show_vec_mux, (void *) &dup_desc, "Interrupt vector" },
@@ -1283,16 +1294,10 @@ if (!tmxr_tpbusyln(&dup_ldsc[dup])) {  /* Not Busy sending? */
                ends where its DDCMP header says (drop trailing sync fill) */
             uint8 *msg = dup_xmtpacket[dup];
             uint16 msglen = dup_xmtpkoffset[dup];
+            size_t size = ddcmp_msg_size (msg, msglen);
 
-            if ((msglen >= 8) && (msg[0] == DDCMP_ENQ))
-                msglen = 8;
-            else
-                if ((msglen >= 8) && ((msg[0] == DDCMP_SOH) || (msg[0] == DDCMP_DLE))) {
-                    uint16 count = (msg[1] | (msg[2] << 8)) & 0x3FFF;
-
-                    if (msglen > 8 + count + 2)
-                        msglen = 8 + count + 2;
-                    }
+            if (size && (msglen > size))
+                msglen = (uint16)size;
             dup_xmtpkoffset[dup] = msglen;
             if (msglen >= 8) {
                 dup_xmtpkbytes[dup] = msglen;
@@ -1675,8 +1680,8 @@ if (flag) {                                             /* INIT? clr all */
     dup_rxcsr[dup] = 0;
     dup_set_modem (dup, dup_rxcsr[dup]);                /* push change out to line */
     }
-else
-    dup_rxcsr[dup] &= ~(RXCSR_M_DTR|RXCSR_M_RTS);       /* else save dtr & rts */
+else                                                    /* W3 removed: keep the modem */
+    dup_rxcsr[dup] &= (RXCSR_M_DTR|RXCSR_M_RTS|RXCSR_M_SECXMT); /* control bits (known issue 134) */
 dup_clr_rxint (dup);                                    /* clear int */
 dup_clr_txint (dup);
 if (!dup_ldsc[dup].conn)                                /* set xmt enb */
@@ -1729,7 +1734,7 @@ if (dup_ldsc == NULL) {                                 /* First time startup */
         }
     }
 for (i = 0; i < dup_desc.lines; i++) {                  /* init each line */
-    dup_clear (i, TRUE);
+    dup_clear (i, (UNIBUS) ? dup_W3[i] : TRUE);         /* BUS INIT: W3 decides (known issue 134) */
     if (dup_units[i].flags & UNIT_ATT)
         ++attached;
     }
@@ -2130,17 +2135,9 @@ const char helpString[] =
     "\n"
     "+sim> SET %D LINES=n\n"
     "3 Peer\n"
-    " To set the host and port to which data is to be transmitted use the\n"
-    " following command:\n"
-    "\n"
-    "+sim> SET %U PEER=host:port\n"
-    "3 Connectpoll\n"
-    " The minimum interval between attempts to connect to the other side is set\n"
-    " using the following command:\n"
-    "\n"
-    "+sim> SET %U CONNECTPOLL=n\n"
-    "\n"
-    " Where n is the number of seconds. The default is %3s seconds.\n"
+    " The host and port at the other end of the line are given in the ATTACH\n"
+    " command (CONNECT=host:port, see Attach); there is no SET %U PEER.  Without\n"
+    " a connection the line tries again every %3s seconds.\n"
     "3 Speed\n"
     " If you want to experience the actual data rates of the physical hardware\n"
     " you can set the bit rate of the simulated line can be set using the\n"
@@ -2332,6 +2329,6 @@ return dup_help (st, dptr, uptr, flag, DUP_HLP_ATTACH);
 
 static const char *dup_description (DEVICE *dptr)
 {
-return (UNIBUS) ? "DUP11 bit synchronous interface" :
-                  "DPV11 bit synchronous interface";
+return (dptr == &dup_dev) ? "DUP11 bit synchronous interface" :  /* the device's own */
+                            "DPV11 bit synchronous interface";   /*   (known issue 136) */
 }

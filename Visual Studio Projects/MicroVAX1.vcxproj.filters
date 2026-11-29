@@ -24,6 +24,9 @@
     <ClCompile Include="..\PDP11\pdp11_dmc.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\PDP11\pdp11_duv.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\PDP11\pdp11_dz.c">
       <Filter>Source Files</Filter>
     </ClCompile>
