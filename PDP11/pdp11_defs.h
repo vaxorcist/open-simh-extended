@@ -664,6 +664,8 @@ typedef struct pdp_dib DIB;
 #define INT_V_LK        17
 #define INT_V_TDRX      18
 #define INT_V_TDTX      19
+#define INT_V_DUVRX     20                              /* DU11/DUV11 */
+#define INT_V_DUVTX     21
 
 #define INT_V_PIR3      0                               /* BR3 */
 #define INT_V_PIR2      0                               /* BR2 */
@@ -727,6 +729,8 @@ typedef struct pdp_dib DIB;
 #define INT_PIR1        (1u << INT_V_PIR1)
 #define INT_TDRX        (1u << INT_V_TDRX)
 #define INT_TDTX        (1u << INT_V_TDTX)
+#define INT_DUVRX       (1u << INT_V_DUVRX)
+#define INT_DUVTX       (1u << INT_V_DUVTX)
 #define INT_CH          (1u << INT_V_CH)
 #define INT_NG          (1u << INT_V_NG)
 #define INT_DHRX        (1u << INT_V_DHRX)
@@ -796,6 +800,8 @@ typedef struct pdp_dib DIB;
 #define IPL_LK          4           /* XXX just a guess */
 #define IPL_TDRX        4
 #define IPL_TDTX        4
+#define IPL_DUVRX       4                               /* DUV11 BR4; DU11 BR5 on the real board */
+#define IPL_DUVTX       4
 
 #define IPL_PIR7        7
 #define IPL_PIR6        6

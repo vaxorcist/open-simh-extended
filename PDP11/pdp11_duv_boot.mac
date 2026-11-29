@@ -1,0 +1,249 @@
+;
+; DU11/DUV11 down-line load bootstrap for SIMH's BOOT DUn / BOOT DUVn
+; (PDP-11).  Written for SIMH (2026-11-29).  The DU11 and DUV11 have no
+; boot logic of their own (no processor, no boot ROM) and no CRC hardware,
+; so a down-line load needs a primary loader in the host that does the
+; DDCMP framing and both CRCs in software; this is one.  Not derived from
+; DEC code.  Design: docs/DUV11_design.md.
+;
+; SIMH copies this program to the top of the low 56 KB of memory (the
+; 8 KB below 160000 or below the end of memory, whichever is lower; see
+; BOOTSZ), fills in the parameter words CSR, DEVT (2, the DU11's MOP device
+; type, which DEC's DUV11 loaders use too), PROGT and TICKS, and starts it
+; at its first word.  The program is position independent.
+;
+; What it does (the MOP layer is in pdp11_mop_boot.mac):
+;   1. master reset; PARCSR = internal sync, 8 bits, no parity, sync
+;      character 226 (what DEC's SECDUV.SYS expects to find); RXCSR = data
+;      terminal ready, request to send, strip sync, search sync;
+;   2. XMIT: transmitter on (SEND), four sync characters, the 6 header bytes
+;      of a DDCMP maintenance message (DLE, count with QSYNC and SELECT, 0,
+;      0, address 1) and their CRC, the MOP message and its CRC (CRC-16,
+;      computed here), then SEND off once the last CRC character is in the
+;      shift register (TX done);
+;   3. RCVMSG: the receiver has framed the first character after the sync
+;      characters: strip sync off (a 226 inside the message must not be
+;      dropped), 8 header bytes (CRC over them zero), for a data or
+;      maintenance message count + 2 bytes (CRC zero); then search sync off
+;      and on again (the receiver hunts for the next message's sync
+;      characters) and strip sync on.  A control or data message, from a
+;      peer still running DDCMP, is read and ignored; so is a character
+;      with a receive error;
+;   4. the started program gets R1 = CSR and the line as set up in 1.
+; Loads must lie below this program (the low 56 KB, no memory management).
+;
+; Assemble in the PDP11 directory (the .INCLUDE has no path):
+;   macro11 -o duvboot.obj -l duvboot.lst pdp11_duv_boot.mac
+; (tools/dmc_bootstrap/mkdmcboot.py ... DUV turns the object file into the
+; C array of PDP11/pdp11_duv_boot.h).
+
+        .TITLE  DUVBOT  DU11/DUV11 MOP bootstrap for SIMH
+        .ASECT
+        .=0
+
+; DU11/DUV11 registers (relative to the CSR) and bits
+RXCSR   = 0
+RXDBUF  = 2                     ; read: received character and status
+PARCSR  = 2                     ; write: parameters
+TXCSR   = 4
+TXDBUF  = 6
+DTR     = 2                     ; RXCSR data terminal ready
+RTS     = 4                     ;       request to send
+SCHSYN  = 20                    ;       search sync
+STRSYN  = 400                   ;       strip sync
+RXERR   = 100000                ; RXDBUF receive error (overrun, parity)
+TXSND   = 20                    ; TXCSR send
+MSTRST  = 400                   ;       master reset
+INTS8   = 36000                 ; PARCSR internal sync, 8 bits, no parity
+
+MOPPRT  = 0
+        .INCLUDE <pdp11_mop_boot.mac>
+
+MOPPRT  = 1
+        .INCLUDE <pdp11_mop_boot.mac>
+
+; ---------------------------------------------------------------- start
+START:  MOV     PC,R4           ; R4 = address of BOOT (position independent)
+        SUB     #START+2-BOOT,R4
+        MOV     R4,SP           ; own stack inside the area
+        ADD     #STKTOP-BOOT,SP
+        MOV     CSR,R5          ; R5 = CSR
+        MOV     #MSTRST,TXCSR(R5)
+        MOV     #INTS8+SYN,PARCSR(R5)
+        MOV     #DTR+RTS+STRSYN+SCHSYN,RXCSR(R5)
+
+; the MOP layer (REQPRG ... STORE)
+MOPPRT  = 2
+        .INCLUDE <pdp11_mop_boot.mac>
+
+; XMIT: send the MOP message in XBUF (XLEN bytes) as a DDCMP maintenance
+; message, framing and CRCs in software.  R0-R3 changed.
+XMIT:   MOV     R4,R2           ; header in HBUF: DLE, count + flags, 0, 0, 1
+        ADD     #HBUF-BOOT,R2
+        MOV     R2,R3
+        MOVB    #DLE,(R3)+
+        MOV     XLEN,R0
+        BIS     #QSYNSL,R0
+        MOVB    R0,(R3)+
+        SWAB    R0
+        MOVB    R0,(R3)+
+        CLRB    (R3)+
+        CLRB    (R3)+
+        MOVB    #1,(R3)+
+        BIS     #TXSND,TXCSR(R5) ; transmitter on
+        MOV     #4,R1           ; four sync characters
+1$:     MOV     #SYN,R0
+        JSR     PC,TXCHR
+        SOB     R1,1$
+        CLR     CRCW            ; the header and its CRC
+        MOV     #6,R1
+2$:     MOVB    (R2)+,R0
+        JSR     PC,TXCRC
+        SOB     R1,2$
+        JSR     PC,TXSUM
+        CLR     CRCW            ; the MOP message and its CRC
+        MOV     R4,R2
+        ADD     #XBUF-BOOT,R2
+        MOV     XLEN,R1
+3$:     MOVB    (R2)+,R0
+        JSR     PC,TXCRC
+        SOB     R1,3$
+        JSR     PC,TXSUM
+        JSR     PC,TXWAIT       ; the last character is in the shift
+        BIC     #TXSND,TXCSR(R5) ;   register: transmitter off, it completes
+        RTS     PC
+
+; TXSUM: send CRCW, low byte first
+TXSUM:  MOV     CRCW,R0
+        JSR     PC,TXCHR
+        MOV     CRCW,R0
+        SWAB    R0
+        JMP     TXCHR
+
+; TXCRC: send R0 and add it to CRCW
+TXCRC:  JSR     PC,CRCB
+        ; fall into TXCHR
+
+; TXCHR: write the low byte of R0 to TXDBUF when the transmitter is ready
+TXCHR:  JSR     PC,TXWAIT
+        MOVB    R0,TXDBUF(R5)
+        RTS     PC
+TXWAIT: TSTB    TXCSR(R5)       ; TX done (bit 7)
+        BPL     TXWAIT
+        RTS     PC
+
+; CRCB: CRCW = DDCMP CRC-16 (x^16+x^15+x^2+1, reflected, 120001) of CRCW
+; and the low byte of R0.  R0 kept; no XOR (not on every PDP-11).
+CRCB:   MOV     R0,-(SP)
+        MOV     R1,-(SP)
+        MOV     R3,-(SP)
+        BIC     #177400,R0
+        MOV     CRCW,R1         ; R0 = CRCW xor byte:
+        MOV     R1,R3
+        BIC     R0,R3           ;   CRCW and not byte
+        BIC     R1,R0           ;   byte and not CRCW
+        BIS     R3,R0
+        MOV     #8.,R3
+1$:     CLC                     ; shift right; when a 1 drops out,
+        ROR     R0              ;   xor 120001
+        BCC     2$
+        MOV     #120001,R1
+        BIC     R0,R1
+        BIC     #120001,R0
+        BIS     R1,R0
+2$:     SOB     R3,1$
+        MOV     R0,CRCW
+        MOV     (SP)+,R3
+        MOV     (SP)+,R1
+        MOV     (SP)+,R0
+        RTS     PC
+
+; RCVMSG: the first character of a message is in RXDBUF.  Reads the DDCMP
+; message: 8 header bytes, then for a data or maintenance message count + 2
+; bytes.  For a maintenance message with good CRCs that fits RBUF: C clear,
+; R2 -> the MOP message, RCNT = its length.  Otherwise (control or data
+; message, bad CRC, receive error, too long, a byte missing): C set.  The
+; receiver is resynchronized either way.  R0-R3 changed.
+RCVMSG: BIC     #STRSYN,RXCSR(R5) ; from now on a 226 is data
+        MOV     R4,R2           ; R2 -> RBUF
+        ADD     #RBUF-BOOT,R2
+        MOV     R2,R3
+        CLR     CRCW
+        MOV     #8.,R1          ; the header with its CRC
+1$:     JSR     PC,RXCHR
+        BCS     9$
+        MOVB    R0,(R3)+
+        SOB     R1,1$
+        TST     CRCW            ; header CRC
+        BNE     9$
+        CMPB    (R2),#ENQ       ; control message: nothing more
+        BEQ     9$
+        MOVB    1(R2),R1        ; count (14 bits)
+        BIC     #177400,R1
+        MOVB    2(R2),R0
+        SWAB    R0
+        CLRB    R0
+        BIS     R0,R1
+        BIC     #140000,R1
+        MOV     R1,RCNT
+        ADD     #2,R1           ; data and its CRC
+        CLR     CRCW
+        CMP     R1,#RBLEN-8.
+        BHI     5$              ; too long: read and drop it
+3$:     JSR     PC,RXCHR
+        BCS     9$
+        MOVB    R0,(R3)+
+        SOB     R1,3$
+        TST     CRCW            ; data CRC
+        BNE     9$
+        CMPB    (R2),#DLE       ; a maintenance message is for us
+        BNE     9$
+        ADD     #8.,R2          ; R2 -> the MOP message
+        JSR     PC,RESYNC
+        CLC
+        RTS     PC
+5$:     JSR     PC,RXCHR
+        BCS     9$
+        SOB     R1,5$
+9$:     JSR     PC,RESYNC
+        SEC
+        RTS     PC
+
+; RESYNC: search sync off and on (the receiver hunts for sync characters
+; again), strip sync on, a character left in RXDBUF read
+RESYNC: BIC     #SCHSYN,RXCSR(R5)
+        TST     RXDBUF(R5)
+        BIS     #SCHSYN+STRSYN,RXCSR(R5)
+        RTS     PC
+
+; RXCHR: wait (at most BYTTMO polls) for a received character (the first
+; one of a message is already there): R0 = the character, added to
+; CRCW; C set if none came or it has a receive error.
+RXCHR:  MOV     R1,-(SP)
+        MOV     #BYTTMO,R1
+1$:     TSTB    RXCSR(R5)       ; RX done (bit 7)
+        BMI     2$
+        SOB     R1,1$
+        MOV     (SP)+,R1
+        SEC
+        RTS     PC
+2$:     MOV     RXDBUF(R5),R0
+        BMI     3$              ; receive error
+        BIC     #177400,R0
+        JSR     PC,CRCB
+        MOV     (SP)+,R1
+        CLC
+        RTS     PC
+3$:     MOV     (SP)+,R1
+        SEC
+        RTS     PC
+
+; ---------------------------------------------------------------- data
+        .EVEN
+CRCW:   .WORD   0               ; CRC being computed
+HBUF:   .BLKW   4               ; DDCMP header to send
+
+MOPPRT  = 3
+        .INCLUDE <pdp11_mop_boot.mac>
+
+        .END

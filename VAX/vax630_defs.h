@@ -24,6 +24,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   29-Nov-26    Ulli    DUV11 interrupts (DUVRX/DUVTX)
    08-Nov-12    MB      First version
 
    This file covers the KA630 ("Mayflower") Qbus system.
@@ -344,6 +345,8 @@ typedef struct {
 #define INT_V_DUPTX     25
 #define INT_V_TDRX      26                              /* TU58 */
 #define INT_V_TDTX      27
+#define INT_V_DUVRX     28                              /* DUV11 */
+#define INT_V_DUVTX     29
 
 #define INT_CLK         (1u << INT_V_CLK)
 #define INT_RQ          (1u << INT_V_RQ)
@@ -374,6 +377,8 @@ typedef struct {
 #define INT_DUPTX       (1u << INT_V_DUPTX)
 #define INT_TDRX        (1u << INT_V_TDRX)
 #define INT_TDTX        (1u << INT_V_TDTX)
+#define INT_DUVRX       (1u << INT_V_DUVRX)
+#define INT_DUVTX       (1u << INT_V_DUVTX)
 
 #define IPL_CLK         (0x16 - IPL_HMIN)                       /* relative IPL */
 #define IPL_RQ          (0x14 - IPL_HMIN)
@@ -404,6 +409,8 @@ typedef struct {
 #define IPL_DUPTX       (0x14 - IPL_HMIN)
 #define IPL_TDRX        (0x14 - IPL_HMIN)
 #define IPL_TDTX        (0x14 - IPL_HMIN)
+#define IPL_DUVRX       (0x14 - IPL_HMIN)
+#define IPL_DUVTX       (0x14 - IPL_HMIN)
 
 #define IPL_HMAX        0x17                            /* highest hwre level */
 #define IPL_HMIN        0x14                            /* lowest hwre level */

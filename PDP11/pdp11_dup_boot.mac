@@ -42,7 +42,11 @@
 ;      address.  The line stays set up (DEC's SECDUP sets it up again).
 ; Loads must lie below this program (the low 56 KB, no memory management).
 ;
-; Assemble: macro11 -o dupboot.obj -l dupboot.lst dupboot.mac
+; The MOP layer (steps 2, 4-6) is in pdp11_mop_boot.mac, shared with the
+; DU11/DUV11 bootstrap (pdp11_duv_boot.mac).
+;
+; Assemble in the PDP11 directory (the .INCLUDE has no path):
+;   macro11 -o dupboot.obj -l dupboot.lst pdp11_dup_boot.mac
 ; (tools/dmc_bootstrap/mkdmcboot.py turns the object file into the C
 ; array of PDP11/pdp11_dup_boot.h).
 
@@ -69,39 +73,12 @@ TEOM    = 1000                  ;        transmit end of message
 DECMOD  = 100000                ; PARCSR DEC mode (DDCMP)
 RCRCOK  = 10000                 ; RXDBUF bit 12: in DDCMP, CRC register zero
 
-; DDCMP
-SYN     = 226
-DLE     = 220                   ; maintenance message
-SOH     = 201                   ; data message
-ENQ     = 5                     ; control message
-QSYNSL  = 140000                ; count word: QSYNC and SELECT flags
+MOPPRT  = 0
+        .INCLUDE <pdp11_mop_boot.mac>
 
-; MOP codes (decimal values in comments)
-M.MLT   = 0                     ; Memory Load with Transfer Address
-M.ML    = 2                     ; Memory Load
-M.RPG   = 10                    ; 8  Request Program
-M.RML   = 12                    ; 10 Request Memory Load
-M.PLT   = 24                    ; 20 Parameter Load with Transfer Address
-M.EMM   =       6               ; Enter MOP Mode
-M.RUN   =       12.             ; code 12, sent by VMS when it has switched
-                                ;   the circuit to maintenance
 
-BOOTSZ  = 20000                 ; size of the whole area (8192 bytes)
-BYTTMO  = 60000.                ; polls for the next byte of a message
-
-; ---------------------------------------------------------------- parameters
-BOOT:   BR      START           ; 0: entry
-CSR:    .WORD   0               ; 2: the board's CSR (SIMH)
-DEVT:   .BYTE   0               ; 4: MOP device type (SIMH: 10, DUP11)
-PROGT:  .BYTE   0               ; 5: MOP program type (SET DUPn PROGRAM)
-TICKS:  .WORD   0               ; 6: wait loops of about 5 s (SIMH)
-
-; ---------------------------------------------------------------- variables
-NEXT:   .WORD   0               ; load number expected next (0-255)
-XLEN:   .WORD   0               ; length of the MOP message in XBUF
-RCNT:   .WORD   0               ; byte count of the received MOP message
-TCNT:   .WORD   0               ; wait loops left before a resend
-RETRY:  .WORD   0               ; repeats of the last message without an answer
+MOPPRT  = 1
+        .INCLUDE <pdp11_mop_boot.mac>
 
 ; ---------------------------------------------------------------- start
 START:  MOV     PC,R4           ; R4 = address of BOOT (position independent)
@@ -113,160 +90,9 @@ START:  MOV     PC,R4           ; R4 = address of BOOT (position independent)
         MOV     #DECMOD+SYN,PARCSR(R5)
         MOV     #DTR+RTS+RCVEN+STRSYN,RXCSR(R5)
 
-; Request Program: 8, device type, format version 1, program type
-REQPRG: CLR     NEXT            ; the load (again) from the start
-        MOV     R4,R0
-        ADD     #XBUF-BOOT,R0
-        MOVB    #M.RPG,(R0)+
-        MOVB    DEVT,(R0)+
-        MOVB    #1,(R0)+
-        MOVB    PROGT,(R0)+
-        MOV     #4,XLEN
-
-; send XBUF (SEND: a new message; SEND2: a repeat)
-SEND:   CLR     RETRY
-SEND2:  JSR     PC,XMIT
-        MOV     TICKS,TCNT
-
-; wait for a received message; resend after TCNT wait loops
-WAIT:   MOV     #10000.,R3      ; one wait loop: 10000 polls
-1$:     TSTB    RXCSR(R5)       ; RXDONE: a message begins
-        BMI     2$
-        SOB     R3,1$
-        DEC     TCNT
-        BNE     WAIT
-        INC     RETRY           ; no answer: send again, after 3 repeats
-        CMP     RETRY,#3        ;   start over
-        BLO     SEND2
-        BR      REQPRG
-2$:     JSR     PC,RCVMSG       ; R2 -> MOP message, RCNT; C: none for us
-        BCS     WAIT
-        MOVB    (R2),R0         ; MOP code
-        BIC     #177400,R0
-        CMP     R0,#M.ML
-        BEQ     ML
-        CMP     R0,#M.MLT
-        BEQ     MLT
-        CMP     R0,#M.PLT
-        BEQ     PLT
-        CMP     R0,#M.EMM       ; Enter MOP Mode (NCP LOAD NODE), or
-        BEQ     SEND2
-        CMP     R0,#M.RUN       ;   VMS's code 12 after it switched the
-        BEQ     SEND2           ;   circuit to maintenance: the load host
-                                ;   waits for us, repeat at once
-        BR      WAIT            ; anything else: wait on
-
-; Memory Load: code, load number, address (4), data
-ML:     JSR     PC,CHKNUM       ; Z: the expected load, C: a repeated one
-        BCS     ACK
-        BNE     WAIT
-        MOV     RCNT,R1         ; data length = count - 6
-        SUB     #6,R1
-        BLT     WAIT
-        JSR     PC,STORE
-        BCS     LDERR
-        INCB    NEXT            ; next load number (0-255)
-ACK:    MOV     R4,R0           ; Request Memory Load: 10, number, 0
-        ADD     #XBUF-BOOT,R0
-        MOVB    #M.RML,(R0)+
-        MOVB    NEXT,(R0)+
-        CLRB    (R0)
-        MOV     #3,XLEN
-        BR      SEND
-LDERR:  MOV     R4,R0           ; not stored: ask again, error 1
-        ADD     #XBUF-BOOT,R0
-        MOVB    #M.RML,(R0)+
-        MOVB    NEXT,(R0)+
-        MOVB    #1,(R0)
-        MOV     #3,XLEN
-        BR      SEND
-
-; Memory Load with Transfer Address: code, number, address (4), data,
-; transfer address (4)
-MLT:    JSR     PC,CHKNUM
-        BNE     WAIT            ; (also a repeated one: it was started)
-        MOV     RCNT,R1         ; data length = count - 10
-        SUB     #10.,R1
-        BLT     WAIT
-        JSR     PC,STORE
-        BCS     LDERR
-        MOV     R2,R3           ; R3 -> transfer address
-        ADD     #6,R3
-        ADD     R1,R3
-        BR      GO
-
-; Parameter Load with Transfer Address: code, number, parameters (type,
-; length, value) up to a type 0, transfer address (4)
-PLT:    JSR     PC,CHKNUM
-        BNE     WAIT
-        MOV     R2,R3
-        ADD     #2,R3
-1$:     MOVB    (R3)+,R0        ; parameter type
-        BEQ     GO
-        MOVB    (R3)+,R0        ; its length
-        BIC     #177400,R0
-        ADD     R0,R3
-        BR      1$
-
-; start the loaded program; R3 -> transfer address (bytes, any alignment)
-GO:     MOVB    (R3)+,R0
-        BIC     #177400,R0
-        MOVB    (R3)+,R1
-        SWAB    R1
-        CLRB    R1
-        BIS     R1,R0
-        MOV     R0,R2           ; R2 = transfer address (low 16 bits)
-        MOV     R5,R1           ; R1 = CSR
-        MOV     #1000,SP
-        MOV     #340,@#177776   ; priority 7
-        JMP     (R2)            ; (macro11 v0.3 wrongly rejects JMP (R0))
-
-; ---------------------------------------------------------------- routines
-
-; CHKNUM: R2 -> message.  A load numbered 0 starts the load (over): NEXT
-; = 0.  Z set: its load number is NEXT; C set: it is NEXT-1 (a repeated
-; load); otherwise neither.
-CHKNUM: MOVB    1(R2),R0
-        BIC     #177400,R0
-        BNE     3$              ; load 0: the load starts (over)
-        CLR     NEXT
-3$:
-        MOV     NEXT,R1
-        CMP     R0,R1
-        BEQ     2$              ; Z set, C clear
-        DEC     R1
-        BIC     #177400,R1
-        CMP     R0,R1
-        BNE     1$
-        CLZ                     ; repeated: Z clear,
-        SEC                     ;   C set
-        RTS     PC
-1$:     CLC                     ; neither: Z clear, C clear
-2$:     RTS     PC
-
-; STORE: copy R1 data bytes from 6(R2) to the load address in 2(R2)-5(R2).
-; C set if the address is beyond 64 KB or the data would reach this
-; program.  R1, R2 kept.
-STORE:  TST     4(R2)           ; address bits 16-31 must be 0
-        BNE     2$
-        MOV     2(R2),R0        ; load address
-        MOV     R0,R3
-        ADD     R1,R3           ; end of the data
-        BCS     2$
-        CMP     R3,R4           ; must stay below this program
-        BHI     2$
-        MOV     R2,R3           ; R3 -> data
-        ADD     #6,R3
-        MOV     R1,-(SP)
-        BEQ     1$
-3$:     MOVB    (R3)+,(R0)+
-        DEC     R1
-        BNE     3$
-1$:     MOV     (SP)+,R1
-        CLC
-        RTS     PC
-2$:     SEC
-        RTS     PC
+; the MOP layer (REQPRG ... STORE)
+MOPPRT  = 2
+        .INCLUDE <pdp11_mop_boot.mac>
 
 ; XMIT: send the MOP message in XBUF (XLEN bytes) as a DDCMP maintenance
 ; message.  The board adds the header CRC at the first TEOM and the data
@@ -380,12 +206,6 @@ RXCHR:  MOV     R1,-(SP)
         .EVEN
 RXWORD: .WORD   0               ; the last RXDBUF word read
 HBUF:   .BLKW   4               ; DDCMP header to send
-STACK:  .BLKW   40              ; own stack (32 words)
-STKTOP:
-XBUF:   .BLKW   10              ; MOP message to send
-RBUF:                           ; receive buffer up to the end of the area
-RBEND   = BOOTSZ
-RBLEN   = RBEND-RBUF
-CODLEN  = RBUF-BOOT             ; what SIMH copies: up to the receive buffer
-
+MOPPRT  = 3
+        .INCLUDE <pdp11_mop_boot.mac>
         .END
