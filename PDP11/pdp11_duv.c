@@ -54,6 +54,12 @@
    clock bit, system test by the board's 5 kHz test clock; nothing goes to
    the line in these modes.
 
+   29-Nov-26    Ulli    Received messages are preceded by sync characters in
+                        internal sync mode and the receiver hunts in them: a
+                        program that resynchronizes between two messages (RSX
+                        DECnet's DU driver) no longer loses the second one;
+                        SPEED=0 character time 1000 instructions (was 400:
+                        RSX's DU driver had receive overruns) (known issue 145)
    29-Nov-26    Ulli    Initial implementation (DU11 and DUV11, BOOT)
 */
 
@@ -79,11 +85,17 @@
 #define INITIAL_DUV_LINES 1
 #define IOLN_DUV        010                             /* bytes of I/O space per line */
 
-#define DUV_WAIT        400     /* character time at SPEED=0 (instructions) */
+#define DUV_WAIT        1000    /* character time at SPEED=0 (instructions): about
+                                   9600 bit/s on a 1-MIPS PDP-11; 400 gave RSX DECnet's
+                                   DU driver receive overruns (known issue 145) */
 #define DUV_WAIT_MIN    20      /* shortest character time (instructions) */
 #define DUV_CONNECT_POLL 2      /* seconds between connection polls (no connection) */
 #define DUV_TSTCLK      5000    /* system test clock (Hz) */
 #define DUV_TRAILSYN    2       /* fill characters delivered after a received message */
+#define DUV_LEADSYN     8       /* sync characters before a received message (internal
+                                   sync): a DDCMP sender sends them before every message,
+                                   and a receiver that a program resynchronizes between
+                                   two messages hunts for sync in them */
 #define DUV_MAXMSG      (DDCMP_HEADER_SIZE + 0x3FFF + DDCMP_CRC_SIZE)
 
 extern int32 IREQ (HLVL);
@@ -258,6 +270,9 @@ typedef struct {
     /* receiver (normal mode, character level) */
     uint8       *rbuf;                          /* message being received (+ fill) */
     uint32      rlen, rpos;                     /* its length, next byte */
+    uint32      rlead;                          /* leading sync characters in rbuf */
+    uint32      rhunt;                          /* internal sync: sync characters seen
+                                                   in a row while hunting */
     uint32      rxmsgs;                         /* messages received */
     /* interrupt request edges */
     t_bool      rxcond, txcond;
@@ -628,7 +643,11 @@ switch (reg) {
             duv_set_modem (l);
         if ((orig & RXCSR_M_SCHSYN) && !(dl->rxcsr & RXCSR_M_SCHSYN)) {   /* search sync off */
             dl->rxcsr &= ~RXCSR_M_RXACT;        /*   synchronization lost */
-            if (dl->rlen) {
+            dl->rhunt = 0;
+            if (dl->rlen && (dl->rpos < dl->rlead)) {   /* still in the sync characters */
+                sim_cancel (DUV_RXUNIT (l));    /*   before the message: it waits, */
+                }                               /*   the receiver hunts again on */
+            else if (dl->rlen) {
                 sim_debug (DBG_PKT, DUVDPTR, "line %d: receiver off, rest of the message (%d bytes) lost\n",
                            l, dl->rlen - dl->rpos);
                 dl->rlen = dl->rpos = 0;
@@ -994,9 +1013,13 @@ return SCPE_OK;
 }
 
 /* Receiver, normal mode: take the next message from the line when the
-   receiver is enabled and idle.  In internal sync mode the sync
-   characters that precede a message on a real line give receiver
-   active; the message is followed by DUV_TRAILSYN fill characters. */
+   receiver is enabled and idle.  In internal sync mode the message is
+   preceded by DUV_LEADSYN sync characters, as on a real line: the
+   receiver hunts in them (two sync characters in a row, one with
+   ONESYNC, give receiver active); a program that turns search sync off
+   and on again before the message starts finds it.  The message is
+   followed by DUV_TRAILSYN fill characters.  A message kept while the
+   receiver was off continues when it is on again. */
 
 static void duv_rx_start (int32 l)
 {
@@ -1006,22 +1029,28 @@ const uint8 *buf;
 uint16 size;
 int32 i;
 
-if (dl->rlen || !duv_rx_enabled (l) || (duv_maint (l) != MAINT_NORMAL) || !lp->conn)
+if (dl->rlen) {                                 /* kept while the receiver was off */
+    if (duv_rx_enabled (l) && (duv_maint (l) == MAINT_NORMAL) && !sim_is_active (DUV_RXUNIT (l)))
+        sim_activate (DUV_RXUNIT (l), duv_ctime (l));
+    return;
+    }
+if (!duv_rx_enabled (l) || (duv_maint (l) != MAINT_NORMAL) || !lp->conn)
     return;
 if ((ddcmp_tmxr_get_packet_ln (lp, &buf, &size, dl->corruption) != SCPE_OK) || (buf == NULL))
     return;
 if (dl->rbuf == NULL)
-    dl->rbuf = (uint8 *)calloc (DUV_MAXMSG + DUV_TRAILSYN, 1);
+    dl->rbuf = (uint8 *)calloc (DUV_LEADSYN + DUV_MAXMSG + DUV_TRAILSYN, 1);
 if (size > DUV_MAXMSG)
     size = DUV_MAXMSG;
-memcpy (dl->rbuf, buf, size);
+dl->rlead = (duv_mode (l) == MODE_INTSYN) ? DUV_LEADSYN : 0;
+for (i = 0; i < (int32)dl->rlead; i++)
+    dl->rbuf[i] = DDCMP_SYN;
+memcpy (dl->rbuf + dl->rlead, buf, size);
 for (i = 0; i < DUV_TRAILSYN; i++)
-    dl->rbuf[size + i] = DDCMP_SYN;
-dl->rlen = size + DUV_TRAILSYN;
+    dl->rbuf[dl->rlead + size + i] = DDCMP_SYN;
+dl->rlen = dl->rlead + size + DUV_TRAILSYN;
 dl->rpos = 0;
 ++dl->rxmsgs;
-if (duv_mode (l) == MODE_INTSYN)
-    dl->rxcsr |= RXCSR_M_RXACT;                 /* synchronized by the leading sync characters */
 sim_activate (DUV_RXUNIT (l), duv_ctime (l));
 }
 
@@ -1034,10 +1063,30 @@ uint8 c;
 if ((dl->rlen == 0) || (duv_maint (l) != MAINT_NORMAL))
     return SCPE_OK;
 if (!duv_rx_enabled (l)) {                      /* receiver turned off meanwhile */
-    dl->rlen = dl->rpos = 0;
+    if (dl->rpos >= dl->rlead)                  /*   in the message: lost; in the */
+        dl->rlen = dl->rpos = 0;                /*   leading syncs: waits */
     return SCPE_OK;
     }
 c = dl->rbuf[dl->rpos++];
+if ((duv_mode (l) == MODE_INTSYN) && !(dl->rxcsr & RXCSR_M_RXACT)) {   /* hunting for sync */
+    uint32 mask = (1u << duv_wlen (l)) - 1;
+
+    if ((c & mask) == (dl->parcsr & PARCSR_M_SYNC & mask)) {
+        if (++dl->rhunt >= (dl->onesync ? 1u : 2u)) {
+            dl->rxcsr |= RXCSR_M_RXACT;         /* synchronized: characters from now on */
+            dl->rhunt = 0;
+            }
+        }
+    else
+        dl->rhunt = 0;                          /* not in sync: the character is lost */
+    if (dl->rpos < dl->rlen)
+        sim_activate (uptr, duv_ctime (l));
+    else {
+        dl->rlen = dl->rpos = 0;
+        duv_rx_start (l);
+        }
+    return SCPE_OK;
+    }
 if (duv_parity (l) && (duv_wlen (l) < 8))
     duv_rx_char (l, c, (c >> duv_wlen (l)) & 1, FALSE);
 else
@@ -1629,7 +1678,9 @@ const char helpString[] =
     "\n"
     " n is the line's bit rate; it sets the character time, so a program that\n"
     " is too slow sees overruns and fill characters (DNA) as on a real line.\n"
-    " SPEED=0 (the default) uses a short fixed character time.\n"
+    " SPEED=0 (the default) uses a fixed character time of 1000 instructions,\n"
+    " about 9600 bit/s on a 1-MIPS PDP-11, fast enough for the boot and slow\n"
+    " enough for a driver that takes an interrupt per character (RSX DECnet).\n"
     "3 Corruption\n"
     "+sim> SET %U CORRUPTION=n\n"
     "\n"
