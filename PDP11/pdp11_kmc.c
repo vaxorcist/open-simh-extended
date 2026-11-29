@@ -17,6 +17,13 @@
 
   Modification history:
 
+  29-Nov-26  Ulli The DIB's vector count is per KMC (2): the I/O library
+                 multiplies it by the number of KMCs (lnt/ulnt).  SET KDP
+                 DEVICES=n set it to 2n, so the conflict check, SHOW and the
+                 interrupt slot loop counted 4n vectors: a device whose vectors
+                 follow the KDP's was refused ("interrupt vector conflict with
+                 KDP") and the slots after KMCB got vectors.  SHOW KDP
+                 VECTOR shows the vectors of all KMCs (kmc_showVector).
   05-Jun-13  TL   Massive rewrite to split KMC/DUP, add missing functions, and
                   restructure so TOPS-10/20 & RSX are happy.  Support multiple
                   KMCs.
@@ -491,6 +498,7 @@ static t_stat kmc_showDeviceCount (FILE *st, UNIT *txup, int32 val, CONST void *
 static t_stat kmc_setLineSpeed (UNIT *txup, int32 val, CONST char *cptr, void *desc);
 static t_stat kmc_showLineSpeed (FILE *st, UNIT *txup, int32 val, CONST void *desc);
 static t_stat kmc_showStatus (FILE *st, UNIT *up, int32 v, CONST void *dp);
+static t_stat kmc_showVector (FILE *st, UNIT *up, int32 v, CONST void *dp);
 
 static t_stat kmc_help (FILE *st, DEVICE *dptr,
                         UNIT *uptr, int32 flag, const char *cptr); 
@@ -511,7 +519,8 @@ static DIB kmc_dib = {
     IOLN_KMC * INITIAL_KMCS,                    /* lnt - Length */
     &kmc_readCsr,                               /* rd - read IO */
     &kmc_writeCsr,                              /* wr - write IO */
-    2 * INITIAL_KMCS,                           /* vnum - number of Interrupt vectors */
+    2,                                          /* vnum - interrupt vectors per KMC (A and B); */
+                                                /* the I/O library multiplies by lnt/ulnt */
     IVCL (KMCA),                                /* vloc - vector locator */
     VEC_AUTO,                                   /* vec - auto */
     {&kmc_AintAck,                              /* ack - iack routines */
@@ -610,7 +619,7 @@ MTAB kmc_mod[] = {
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 010, "ADDRESS", "ADDRESS",
         &set_addr, &show_addr, NULL, "Bus address" },
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "VECTOR", "VECTOR",
-        &set_vec, &show_vec, NULL, "Interrupt vector" },
+        &set_vec, &kmc_showVector, NULL, "Interrupt vector" },
     { MTAB_XTD|MTAB_VDV|MTAB_VALR|MTAB_NMO, 0, "SPEED", "SPEED=dup=bps",
         &kmc_setLineSpeed, &kmc_showLineSpeed, NULL, "Line speed (bps)" },
     { MTAB_XTD|MTAB_VUN|MTAB_NMO, 1, "STATUS", NULL, NULL, &kmc_showStatus, NULL, "Display KMC status" },
@@ -2816,12 +2825,22 @@ static t_stat kmc_setDeviceCount (UNIT *txup, int32 val, CONST char *cptr, void 
         return r;
     if (newln == 0)
         return SCPE_ARG;
-    kmc_dib.lnt = newln * IOLN_KMC;             /* set length */
-    kmc_dib.vnum = newln * 2;                   /* set vectors */
+    kmc_dib.lnt = newln * IOLN_KMC;             /* set length; the 2 vectors (vnum) */
+                                                /* are per KMC: lnt/ulnt counts the KMCs */
     dptr->numunits = newln;
     return kmc_reset (dptr);                    /* setup devices and auto config */
 }
 #endif
+
+/* Show the interrupt vectors of all KMCs: the DIB's vnum (2) is per KMC,
+ * so the generic show_vec gets the total, as the DZ does with dz_show_vec.
+ */
+
+static t_stat kmc_showVector (FILE *st, UNIT *up, int32 v, CONST void *dp) {
+    DEVICE *dev = find_dev_from_unit (up);
+
+    return show_vec (st, up, 2 * ((dev && dev->numunits)? dev->numunits: 1), dp);
+}
 
 /* Report number of configured KMCs */
 
