@@ -1,0 +1,7 @@
+*.out
+*.mop
+*.obj
+*.lst
+*_prog.ini
+hello.*
+*.dbg

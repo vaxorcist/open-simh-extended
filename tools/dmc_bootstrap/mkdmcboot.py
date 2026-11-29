@@ -1,4 +1,4 @@
-# open-simh-extended/tools/dmc_bootstrap/mkdmcboot.py  v4 (v4: optional 4th argument DUP builds PDP11/pdp11_dup_boot.h for BOOT DUPn (names DUPB_..., dup_boot_code); v3: location counter modification (.BLKW between data) accepted; v2: internal displaced relocation applied: PC-relative words were left as the label value)
+# open-simh-extended/tools/dmc_bootstrap/mkdmcboot.py  v5 (v5: 4th argument DUV builds PDP11/pdp11_duv_boot.h for BOOT DUn/DUVn (names DUVB_..., duv_boot_code); the DUP and DUV bootstraps include their MOP part from PDP11/pdp11_mop_boot.mac, so assemble them in the PDP11 directory; v4: optional 4th argument DUP builds PDP11/pdp11_dup_boot.h for BOOT DUPn (names DUPB_..., dup_boot_code); v3: location counter modification (.BLKW between data) accepted; v2: internal displaced relocation applied: PC-relative words were left as the label value)
 #
 # Turns the object file of PDP11/pdp11_dmc_boot.mac (the DMC11/DMR11 MOP
 # bootstrap of SIMH's BOOT DMCn, assembled with the macro11 cross
@@ -23,6 +23,11 @@
 #   python3 -I mkdmcboot.py dmcboot.obj dmcboot.lst PDP11/pdp11_dmc_boot.h
 # and for the DUP11 bootstrap of BOOT DUPn (PDP11/pdp11_dup_boot.mac):
 #   python3 -I mkdmcboot.py dupboot.obj dupboot.lst PDP11/pdp11_dup_boot.h DUP
+# and for the DU11/DUV11 bootstrap of BOOT DUn/DUVn (PDP11/pdp11_duv_boot.mac):
+#   python3 -I mkdmcboot.py duvboot.obj duvboot.lst PDP11/pdp11_duv_boot.h DUV
+# The DUP and DUV sources .INCLUDE <pdp11_mop_boot.mac> (the MOP part they
+# share; macro11 v0.3 takes only <...> or ^/.../ as the file name
+# delimiters): run macro11 in the PDP11 directory.
 # The listing must show no errors (macro11 v0.3 wrongly rejects JMP (R0),
 # so the program jumps through R2).
 import sys, re
@@ -55,9 +60,10 @@ def symbols(lst):
 
 def main():
     obj, lstname, out = sys.argv[1:4]
-    kind = sys.argv[4] if len(sys.argv) > 4 else 'DMC'      # DMC or DUP
+    kind = sys.argv[4] if len(sys.argv) > 4 else 'DMC'      # DMC, DUP or DUV
     P, low = kind + 'B', kind.lower()
-    title = {'DMC': 'DMC11/DMR11 MOP bootstrap for BOOT DMCn', 'DUP': 'DUP11 MOP bootstrap for BOOT DUPn'}[kind]
+    title = {'DMC': 'DMC11/DMR11 MOP bootstrap for BOOT DMCn', 'DUP': 'DUP11 MOP bootstrap for BOOT DUPn',
+             'DUV': 'DU11/DUV11 MOP bootstrap for BOOT DUn/DUVn'}[kind]
     mem = {}
     txt = None                                          # load address of the last TXT record
     for body in records(open(obj, 'rb').read()):

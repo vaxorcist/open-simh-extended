@@ -1,4 +1,4 @@
-# open-simh-extended/tests/dmv11_boot/mopctl.py  v11 (v11: --mingap, the shortest accepted gap before a repeated Request Program (default 3.5 s); --listen, wait for the Request Program without polling (SIMH's BOOT DMCn bootstrap asks by itself), --progtype, the program type the Request Program must carry; v10: --rom also without --trigger: a boot ROM started by the console or the switch register asks by itself; v9: --rom, the load host of a boot ROM (M9312 'XM'): one Memory Load with Transfer Address of a position-independent program, reconnect after the ROM's RESET; v8: --shortreq, the DMC11's Request Program 8,12,1; v7: DMP11 and DMR11: --devtype, --dmrpw, --text, --noload; v6: wrong password: 3 s without a MOP answer, DDCMP messages ignored; v5: BPL offset of the test program fixed; v4: the simulator may close the line after the start; v3: load 0 covers 0-777, so the restored words at 400-402 are checked too; v2: connects to the DMV11's ATTACH port; the
+# open-simh-extended/tests/dmv11_boot/mopctl.py  v12 (v12: the line is closed with line.s.close() (the old s.close() raised NameError after PASS, exit code 1); v11: --mingap, the shortest accepted gap before a repeated Request Program (default 3.5 s); --listen, wait for the Request Program without polling (SIMH's BOOT DMCn bootstrap asks by itself), --progtype, the program type the Request Program must carry; v10: --rom also without --trigger: a boot ROM started by the console or the switch register asks by itself; v9: --rom, the load host of a boot ROM (M9312 'XM'): one Memory Load with Transfer Address of a position-independent program, reconnect after the ROM's RESET; v8: --shortreq, the DMC11's Request Program 8,12,1; v7: DMP11 and DMR11: --devtype, --dmrpw, --text, --noload; v6: wrong password: 3 s without a MOP answer, DDCMP messages ignored; v5: BPL offset of the test program fixed; v4: the simulator may close the line after the start; v3: load 0 covers 0-777, so the restored words at 400-402 are checked too; v2: connects to the DMV11's ATTACH port; the
 # simulator's outgoing connection to a listening script is reported failed here)
 # A minimal DDCMP/MOP control station for testing the DMV11 primary MOP
 # boot of the SIMH PDP-11 (pdp11_dmc.c).  It connects to the DMV11's ATTACH
@@ -305,6 +305,6 @@ def main():
         raise SystemExit("FAIL: answer after the transfer: %s" % m[2].hex())
     print("PASS: program loaded and started")
     time.sleep(1)
-    s.close()
+    line.s.close()
 
 main()

@@ -1,0 +1,3327 @@
+From 98901a496ff26609b3e940dc7b191df099e1ea78 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 09:47:39 +0100
+Subject: [PATCH] DU11/DUV11: single line synchronous interface (PDP-11, Qbus
+ VAXen), BOOT DUn/DUVn
+
+New PDP11/pdp11_duv.c: the DU11 (Unibus, device DU) and DUV11 (Qbus,
+device DUV), one model as the boards are the same for the program
+(DUV11 TM EK-DUV11-TM-001, DU11 manuals EK-DU11-OP-001/MM-001):
+five registers, character oriented synchronous/isochronous receiver and
+transmitter with holding registers, fill and DNA, sync search, strip
+sync, overrun, parity, 5-8 bits, modem control, option switches
+(CLEAR/NOCLEAR, ONESYNC/TWOSYNC, SYSCLOCK); the maintenance modes bit
+by bit (single step clock, MAINT DATA, RX INP, BREAK; system test with
+the 5 kHz clock).  On the line whole DDCMP messages, as SIMH's DMC/DMR/
+DMP/DMV and DUP/DPV: a framer sends a message when its header says it is
+complete; a bad header CRC or an unfinished message is not sent.
+PDP-11 (DU, DUV), MicroVAX I, MicroVAX II/RtVAX, MicroVAX 3900 (DUV);
+floating rank of the DU11.
+
+BOOT DUn/DUVn (PDP-11): a MOP bootstrap written for SIMH
+(pdp11_duv_boot.mac, device type 2 as DEC's SECDUV.SYS), DDCMP framing
+and CRCs in software; SET PROGRAM; HELP DU/DUV Booting, HELP BOOT.  The
+MOP part of the DUP and DUV bootstraps is now pdp11_mop_boot.mac
+(pdp11_dup_boot.h unchanged).  ddcmp_msg_size() in pdp11_ddcmp.h,
+shared by the DUP's CRC-inhibit path and the DUV framer.
+
+DUP11 fixes found on the way: W3 removed keeps DTR, RTS, SEC XMIT at
+device reset and BUS INIT (known issue 134); SET ADDRESS on 8-byte
+boundaries (135); the description names the device's own board (136);
+HELP no longer documents SET PEER/CONNECTPOLL (137); two prototypes of
+functions that do not exist removed (138).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SuavtcfNXddpPXVkZBYnBh
+---
+ PDP11/CMakeLists.txt                          |    1 +
+ PDP11/pdp11_cpu.c                             |    6 +-
+ PDP11/pdp11_ddcmp.h                           |   23 +
+ PDP11/pdp11_defs.h                            |    6 +
+ PDP11/pdp11_dup.c                             |   55 +-
+ PDP11/pdp11_dup_boot.mac                      |  208 +-
+ PDP11/pdp11_duv.c                             | 1756 +++++++++++++++++
+ PDP11/pdp11_duv_boot.h                        |   78 +
+ PDP11/pdp11_duv_boot.mac                      |  249 +++
+ PDP11/pdp11_io_lib.c                          |    2 +-
+ PDP11/pdp11_mop_boot.mac                      |  247 +++
+ PDP11/pdp11_sys.c                             |    4 +
+ VAX/CMakeLists.txt                            |    9 +-
+ VAX/vax610_defs.h                             |    7 +
+ VAX/vax610_syslist.c                          |    3 +
+ VAX/vax630_defs.h                             |    7 +
+ VAX/vax630_syslist.c                          |    3 +
+ VAX/vax_syslist.c                             |    2 +
+ VAX/vaxmod_defs.h                             |    6 +
+ Visual Studio Projects/MicroVAX1.vcproj       |  Bin 14737 -> 14807 bytes
+ Visual Studio Projects/MicroVAX1.vcxproj      |    1 +
+ .../MicroVAX1.vcxproj.filters                 |    3 +
+ Visual Studio Projects/MicroVAX2.vcproj       |  Bin 15073 -> 15143 bytes
+ Visual Studio Projects/MicroVAX2.vcxproj      |    1 +
+ .../MicroVAX2.vcxproj.filters                 |    3 +
+ Visual Studio Projects/PDP11.vcproj           |  Bin 16266 -> 16336 bytes
+ Visual Studio Projects/PDP11.vcxproj          |    1 +
+ Visual Studio Projects/PDP11.vcxproj.filters  |    3 +
+ Visual Studio Projects/VAX.vcproj             |  Bin 15112 -> 15182 bytes
+ Visual Studio Projects/VAX.vcxproj            |    1 +
+ Visual Studio Projects/VAX.vcxproj.filters    |    3 +
+ makefile                                      |    8 +-
+ 32 files changed, 2463 insertions(+), 233 deletions(-)
+ create mode 100644 PDP11/pdp11_duv.c
+ create mode 100644 PDP11/pdp11_duv_boot.h
+ create mode 100644 PDP11/pdp11_duv_boot.mac
+ create mode 100644 PDP11/pdp11_mop_boot.mac
+
+diff --git a/PDP11/CMakeLists.txt b/PDP11/CMakeLists.txt
+index 475ec489..1436438e 100644
+--- a/PDP11/CMakeLists.txt
++++ b/PDP11/CMakeLists.txt
+@@ -54,6 +54,7 @@ add_simulator(pdp11
+         pdp11_dmc.c
+         pdp11_kmc.c
+         pdp11_dup.c
++        pdp11_duv.c
+         pdp11_rs.c
+         pdp11_vt.c
+         pdp11_td.c
+diff --git a/PDP11/pdp11_cpu.c b/PDP11/pdp11_cpu.c
+index c140f9e2..f3776762 100644
+--- a/PDP11/pdp11_cpu.c
++++ b/PDP11/pdp11_cpu.c
+@@ -3752,8 +3752,10 @@ fprintf (st, "ROM (DEC's 'XE' for the DEUNA/DELUA, 'XM' for the DMC11/DMR11); th
+ fprintf (st, "ROMs still work when attached to a ROM unit (HELP XU, HELP DMC).  A host\n");
+ fprintf (st, "can also start a DMC11 or DMR11 by remote load detect, into a boot ROM or\n");
+ fprintf (st, "the board's own load (HELP DMC).  BOOT DUPn starts such a bootstrap for\n");
+-fprintf (st, "the Unibus DUP11, which has no boot logic of its own (HELP DUP).  For the\n");
+-fprintf (st, "details of a device's bootstrap see HELP <dev>.\n\n");
++fprintf (st, "the Unibus DUP11, which has no boot logic of its own (HELP DUP), and\n");
++fprintf (st, "BOOT DUn / BOOT DUVn for the DU11 (Unibus) and DUV11 (Qbus), which have\n");
++fprintf (st, "neither (HELP DU, HELP DUV).  For the details of a device's bootstrap see\n");
++fprintf (st, "HELP <dev>.\n\n");
+ return SCPE_OK;
+ }
+ 
+diff --git a/PDP11/pdp11_ddcmp.h b/PDP11/pdp11_ddcmp.h
+index 86b65614..3c579577 100644
+--- a/PDP11/pdp11_ddcmp.h
++++ b/PDP11/pdp11_ddcmp.h
+@@ -26,6 +26,8 @@
+    Digital Data Communications Message Protocol - DDCMP support routines 
+ 
+    29-May-13    MP      Initial implementation
++   29-Nov-26    Ulli    ddcmp_msg_size: the length of a message from its header
++                        (DUP11 with CRC inhibit, DU11/DUV11)
+ */
+ 
+ #ifndef PDP11_DDCMP_H_
+@@ -81,6 +83,27 @@ while(0 != len--) {
+ return(crc);
+ }
+ 
++/* Length of a complete DDCMP message from its first bytes: 8 for a control
++   message (ENQ), 8 + count + 2 for a data (SOH) or maintenance (DLE)
++   message; 0 while fewer than the 8 header bytes are there or the first
++   byte starts no message.  For devices whose program frames the messages
++   itself (DUP11 with CRC inhibit, DU11/DUV11). */
++
++static size_t ddcmp_msg_size (const uint8 *msg, size_t len)
++{
++if (len < DDCMP_HEADER_SIZE)
++    return 0;
++switch (msg[0]) {
++    case DDCMP_ENQ:
++        return DDCMP_HEADER_SIZE;
++    case DDCMP_SOH:
++    case DDCMP_DLE:
++        return DDCMP_HEADER_SIZE + (((msg[2] & 0x3F) << 8) | msg[1]) + DDCMP_CRC_SIZE;
++    default:
++        return 0;
++    }
++}
++
+ /* Debug routines */
+ 
+ #include <ctype.h>
+diff --git a/PDP11/pdp11_defs.h b/PDP11/pdp11_defs.h
+index 361cc16e..49bce392 100644
+--- a/PDP11/pdp11_defs.h
++++ b/PDP11/pdp11_defs.h
+@@ -664,6 +664,8 @@ typedef struct pdp_dib DIB;
+ #define INT_V_LK        17
+ #define INT_V_TDRX      18
+ #define INT_V_TDTX      19
++#define INT_V_DUVRX     20                              /* DU11/DUV11 */
++#define INT_V_DUVTX     21
+ 
+ #define INT_V_PIR3      0                               /* BR3 */
+ #define INT_V_PIR2      0                               /* BR2 */
+@@ -727,6 +729,8 @@ typedef struct pdp_dib DIB;
+ #define INT_PIR1        (1u << INT_V_PIR1)
+ #define INT_TDRX        (1u << INT_V_TDRX)
+ #define INT_TDTX        (1u << INT_V_TDTX)
++#define INT_DUVRX       (1u << INT_V_DUVRX)
++#define INT_DUVTX       (1u << INT_V_DUVTX)
+ #define INT_CH          (1u << INT_V_CH)
+ #define INT_NG          (1u << INT_V_NG)
+ #define INT_DHRX        (1u << INT_V_DHRX)
+@@ -796,6 +800,8 @@ typedef struct pdp_dib DIB;
+ #define IPL_LK          4           /* XXX just a guess */
+ #define IPL_TDRX        4
+ #define IPL_TDTX        4
++#define IPL_DUVRX       4                               /* DUV11 BR4; DU11 BR5 on the real board */
++#define IPL_DUVTX       4
+ 
+ #define IPL_PIR7        7
+ #define IPL_PIR6        6
+diff --git a/PDP11/pdp11_dup.c b/PDP11/pdp11_dup.c
+index 5703195a..2b38dac9 100644
+--- a/PDP11/pdp11_dup.c
++++ b/PDP11/pdp11_dup.c
+@@ -36,6 +36,19 @@
+    characters both initially and between DDCMP packets.
+ 
+    15-May-13    MP      Initial implementation
++   29-Nov-26    Ulli    HELP: SET PEER and SET CONNECTPOLL, which do not exist,
++                        replaced by the ATTACH CONNECT= way (known issue 137);
++                        two prototypes of functions that do not exist removed
++                        (known issue 138)
++   29-Nov-26    Ulli    The description names the device asked for, not the
++                        one of the current bus (HELP BOOT; known issue 136)
++   29-Nov-26    Ulli    W3 removed: device reset and BUS INIT keep DTR, RTS and
++                        SEC XMIT (they cleared DTR and RTS and kept the rest;
++                        known issue 134); SET ADDRESS on an 8-byte boundary
++                        (known issue 135)
++   29-Nov-26    Ulli    CRC inhibit: the message length from ddcmp_msg_size (shared
++                        with the DU11/DUV11); the MOP part of the bootstrap is
++                        in pdp11_mop_boot.mac (pdp11_dup_boot.h unchanged)
+    28-Nov-26    Ulli    BOOT DUPn: Enter MOP Mode and VMS's MOP code 12 (sent
+                         when it has switched to maintenance) are answered at
+                         once by repeating the last message (known issue 129)
+@@ -132,8 +145,6 @@ static t_stat dup_detach (UNIT *uptr);
+ static t_stat dup_clear (int32 dup, t_bool flag);
+ static int32 dup_rxinta (void);
+ static int32 dup_txinta (void);
+-static void dup_update_rcvi (void);
+-static void dup_update_xmti (void);
+ static void dup_clr_rxint (int32 dup);
+ static void dup_set_rxint (int32 dup);
+ static void dup_clr_txint (int32 dup);
+@@ -637,7 +648,7 @@ static MTAB dup_mod[] = {
+         &dup_set_W6, NULL,         NULL, "Enable A & B Dataset Control Option" },
+     { MTAB_XTD|MTAB_VUN,          0, NULL, "NOW6" ,
+         &dup_set_W6, NULL,         NULL, "Disable A & B Dataset Control  Option" },
+-    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 020, "ADDRESS", "ADDRESS",
++    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 010, "ADDRESS", "ADDRESS",
+         &set_addr, &show_addr, NULL, "Bus address" },
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 1, "VECTOR", "VECTOR",
+         &set_vec, &show_vec_mux, (void *) &dup_desc, "Interrupt vector" },
+@@ -659,7 +670,7 @@ static MTAB dpv_mod[] = {
+         &dup_setspeed, &dup_showspeed, NULL, "Display rate limit" },
+     { MTAB_XTD|MTAB_VUN,          0, "CORRUPTION", "CORRUPTION=factor (0=uncorrupted)" ,
+         &dup_setcorrupt, &dup_showcorrupt, NULL, "Display corruption factor (0.1% of packets)" },
+-    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 020, "ADDRESS", "ADDRESS",
++    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 010, "ADDRESS", "ADDRESS",
+         &set_addr, &show_addr, NULL, "Bus address" },
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 1, "VECTOR", "VECTOR",
+         &set_vec, &show_vec_mux, (void *) &dup_desc, "Interrupt vector" },
+@@ -1283,16 +1294,10 @@ if (!tmxr_tpbusyln(&dup_ldsc[dup])) {  /* Not Busy sending? */
+                ends where its DDCMP header says (drop trailing sync fill) */
+             uint8 *msg = dup_xmtpacket[dup];
+             uint16 msglen = dup_xmtpkoffset[dup];
++            size_t size = ddcmp_msg_size (msg, msglen);
+ 
+-            if ((msglen >= 8) && (msg[0] == DDCMP_ENQ))
+-                msglen = 8;
+-            else
+-                if ((msglen >= 8) && ((msg[0] == DDCMP_SOH) || (msg[0] == DDCMP_DLE))) {
+-                    uint16 count = (msg[1] | (msg[2] << 8)) & 0x3FFF;
+-
+-                    if (msglen > 8 + count + 2)
+-                        msglen = 8 + count + 2;
+-                    }
++            if (size && (msglen > size))
++                msglen = (uint16)size;
+             dup_xmtpkoffset[dup] = msglen;
+             if (msglen >= 8) {
+                 dup_xmtpkbytes[dup] = msglen;
+@@ -1675,8 +1680,8 @@ if (flag) {                                             /* INIT? clr all */
+     dup_rxcsr[dup] = 0;
+     dup_set_modem (dup, dup_rxcsr[dup]);                /* push change out to line */
+     }
+-else
+-    dup_rxcsr[dup] &= ~(RXCSR_M_DTR|RXCSR_M_RTS);       /* else save dtr & rts */
++else                                                    /* W3 removed: keep the modem */
++    dup_rxcsr[dup] &= (RXCSR_M_DTR|RXCSR_M_RTS|RXCSR_M_SECXMT); /* control bits (known issue 134) */
+ dup_clr_rxint (dup);                                    /* clear int */
+ dup_clr_txint (dup);
+ if (!dup_ldsc[dup].conn)                                /* set xmt enb */
+@@ -1729,7 +1734,7 @@ if (dup_ldsc == NULL) {                                 /* First time startup */
+         }
+     }
+ for (i = 0; i < dup_desc.lines; i++) {                  /* init each line */
+-    dup_clear (i, TRUE);
++    dup_clear (i, (UNIBUS) ? dup_W3[i] : TRUE);         /* BUS INIT: W3 decides (known issue 134) */
+     if (dup_units[i].flags & UNIT_ATT)
+         ++attached;
+     }
+@@ -2130,17 +2135,9 @@ const char helpString[] =
+     "\n"
+     "+sim> SET %D LINES=n\n"
+     "3 Peer\n"
+-    " To set the host and port to which data is to be transmitted use the\n"
+-    " following command:\n"
+-    "\n"
+-    "+sim> SET %U PEER=host:port\n"
+-    "3 Connectpoll\n"
+-    " The minimum interval between attempts to connect to the other side is set\n"
+-    " using the following command:\n"
+-    "\n"
+-    "+sim> SET %U CONNECTPOLL=n\n"
+-    "\n"
+-    " Where n is the number of seconds. The default is %3s seconds.\n"
++    " The host and port at the other end of the line are given in the ATTACH\n"
++    " command (CONNECT=host:port, see Attach); there is no SET %U PEER.  Without\n"
++    " a connection the line tries again every %3s seconds.\n"
+     "3 Speed\n"
+     " If you want to experience the actual data rates of the physical hardware\n"
+     " you can set the bit rate of the simulated line can be set using the\n"
+@@ -2332,6 +2329,6 @@ return dup_help (st, dptr, uptr, flag, DUP_HLP_ATTACH);
+ 
+ static const char *dup_description (DEVICE *dptr)
+ {
+-return (UNIBUS) ? "DUP11 bit synchronous interface" :
+-                  "DPV11 bit synchronous interface";
++return (dptr == &dup_dev) ? "DUP11 bit synchronous interface" :  /* the device's own */
++                            "DPV11 bit synchronous interface";   /*   (known issue 136) */
+ }
+diff --git a/PDP11/pdp11_dup_boot.mac b/PDP11/pdp11_dup_boot.mac
+index 6ff3197f..45142251 100644
+--- a/PDP11/pdp11_dup_boot.mac
++++ b/PDP11/pdp11_dup_boot.mac
+@@ -42,7 +42,11 @@
+ ;      address.  The line stays set up (DEC's SECDUP sets it up again).
+ ; Loads must lie below this program (the low 56 KB, no memory management).
+ ;
+-; Assemble: macro11 -o dupboot.obj -l dupboot.lst dupboot.mac
++; The MOP layer (steps 2, 4-6) is in pdp11_mop_boot.mac, shared with the
++; DU11/DUV11 bootstrap (pdp11_duv_boot.mac).
++;
++; Assemble in the PDP11 directory (the .INCLUDE has no path):
++;   macro11 -o dupboot.obj -l dupboot.lst pdp11_dup_boot.mac
+ ; (tools/dmc_bootstrap/mkdmcboot.py turns the object file into the C
+ ; array of PDP11/pdp11_dup_boot.h).
+ 
+@@ -69,39 +73,12 @@ TEOM    = 1000                  ;        transmit end of message
+ DECMOD  = 100000                ; PARCSR DEC mode (DDCMP)
+ RCRCOK  = 10000                 ; RXDBUF bit 12: in DDCMP, CRC register zero
+ 
+-; DDCMP
+-SYN     = 226
+-DLE     = 220                   ; maintenance message
+-SOH     = 201                   ; data message
+-ENQ     = 5                     ; control message
+-QSYNSL  = 140000                ; count word: QSYNC and SELECT flags
+-
+-; MOP codes (decimal values in comments)
+-M.MLT   = 0                     ; Memory Load with Transfer Address
+-M.ML    = 2                     ; Memory Load
+-M.RPG   = 10                    ; 8  Request Program
+-M.RML   = 12                    ; 10 Request Memory Load
+-M.PLT   = 24                    ; 20 Parameter Load with Transfer Address
+-M.EMM   =       6               ; Enter MOP Mode
+-M.RUN   =       12.             ; code 12, sent by VMS when it has switched
+-                                ;   the circuit to maintenance
+-
+-BOOTSZ  = 20000                 ; size of the whole area (8192 bytes)
+-BYTTMO  = 60000.                ; polls for the next byte of a message
++MOPPRT  = 0
++        .INCLUDE <pdp11_mop_boot.mac>
+ 
+-; ---------------------------------------------------------------- parameters
+-BOOT:   BR      START           ; 0: entry
+-CSR:    .WORD   0               ; 2: the board's CSR (SIMH)
+-DEVT:   .BYTE   0               ; 4: MOP device type (SIMH: 10, DUP11)
+-PROGT:  .BYTE   0               ; 5: MOP program type (SET DUPn PROGRAM)
+-TICKS:  .WORD   0               ; 6: wait loops of about 5 s (SIMH)
+ 
+-; ---------------------------------------------------------------- variables
+-NEXT:   .WORD   0               ; load number expected next (0-255)
+-XLEN:   .WORD   0               ; length of the MOP message in XBUF
+-RCNT:   .WORD   0               ; byte count of the received MOP message
+-TCNT:   .WORD   0               ; wait loops left before a resend
+-RETRY:  .WORD   0               ; repeats of the last message without an answer
++MOPPRT  = 1
++        .INCLUDE <pdp11_mop_boot.mac>
+ 
+ ; ---------------------------------------------------------------- start
+ START:  MOV     PC,R4           ; R4 = address of BOOT (position independent)
+@@ -113,160 +90,9 @@ START:  MOV     PC,R4           ; R4 = address of BOOT (position independent)
+         MOV     #DECMOD+SYN,PARCSR(R5)
+         MOV     #DTR+RTS+RCVEN+STRSYN,RXCSR(R5)
+ 
+-; Request Program: 8, device type, format version 1, program type
+-REQPRG: CLR     NEXT            ; the load (again) from the start
+-        MOV     R4,R0
+-        ADD     #XBUF-BOOT,R0
+-        MOVB    #M.RPG,(R0)+
+-        MOVB    DEVT,(R0)+
+-        MOVB    #1,(R0)+
+-        MOVB    PROGT,(R0)+
+-        MOV     #4,XLEN
+-
+-; send XBUF (SEND: a new message; SEND2: a repeat)
+-SEND:   CLR     RETRY
+-SEND2:  JSR     PC,XMIT
+-        MOV     TICKS,TCNT
+-
+-; wait for a received message; resend after TCNT wait loops
+-WAIT:   MOV     #10000.,R3      ; one wait loop: 10000 polls
+-1$:     TSTB    RXCSR(R5)       ; RXDONE: a message begins
+-        BMI     2$
+-        SOB     R3,1$
+-        DEC     TCNT
+-        BNE     WAIT
+-        INC     RETRY           ; no answer: send again, after 3 repeats
+-        CMP     RETRY,#3        ;   start over
+-        BLO     SEND2
+-        BR      REQPRG
+-2$:     JSR     PC,RCVMSG       ; R2 -> MOP message, RCNT; C: none for us
+-        BCS     WAIT
+-        MOVB    (R2),R0         ; MOP code
+-        BIC     #177400,R0
+-        CMP     R0,#M.ML
+-        BEQ     ML
+-        CMP     R0,#M.MLT
+-        BEQ     MLT
+-        CMP     R0,#M.PLT
+-        BEQ     PLT
+-        CMP     R0,#M.EMM       ; Enter MOP Mode (NCP LOAD NODE), or
+-        BEQ     SEND2
+-        CMP     R0,#M.RUN       ;   VMS's code 12 after it switched the
+-        BEQ     SEND2           ;   circuit to maintenance: the load host
+-                                ;   waits for us, repeat at once
+-        BR      WAIT            ; anything else: wait on
+-
+-; Memory Load: code, load number, address (4), data
+-ML:     JSR     PC,CHKNUM       ; Z: the expected load, C: a repeated one
+-        BCS     ACK
+-        BNE     WAIT
+-        MOV     RCNT,R1         ; data length = count - 6
+-        SUB     #6,R1
+-        BLT     WAIT
+-        JSR     PC,STORE
+-        BCS     LDERR
+-        INCB    NEXT            ; next load number (0-255)
+-ACK:    MOV     R4,R0           ; Request Memory Load: 10, number, 0
+-        ADD     #XBUF-BOOT,R0
+-        MOVB    #M.RML,(R0)+
+-        MOVB    NEXT,(R0)+
+-        CLRB    (R0)
+-        MOV     #3,XLEN
+-        BR      SEND
+-LDERR:  MOV     R4,R0           ; not stored: ask again, error 1
+-        ADD     #XBUF-BOOT,R0
+-        MOVB    #M.RML,(R0)+
+-        MOVB    NEXT,(R0)+
+-        MOVB    #1,(R0)
+-        MOV     #3,XLEN
+-        BR      SEND
+-
+-; Memory Load with Transfer Address: code, number, address (4), data,
+-; transfer address (4)
+-MLT:    JSR     PC,CHKNUM
+-        BNE     WAIT            ; (also a repeated one: it was started)
+-        MOV     RCNT,R1         ; data length = count - 10
+-        SUB     #10.,R1
+-        BLT     WAIT
+-        JSR     PC,STORE
+-        BCS     LDERR
+-        MOV     R2,R3           ; R3 -> transfer address
+-        ADD     #6,R3
+-        ADD     R1,R3
+-        BR      GO
+-
+-; Parameter Load with Transfer Address: code, number, parameters (type,
+-; length, value) up to a type 0, transfer address (4)
+-PLT:    JSR     PC,CHKNUM
+-        BNE     WAIT
+-        MOV     R2,R3
+-        ADD     #2,R3
+-1$:     MOVB    (R3)+,R0        ; parameter type
+-        BEQ     GO
+-        MOVB    (R3)+,R0        ; its length
+-        BIC     #177400,R0
+-        ADD     R0,R3
+-        BR      1$
+-
+-; start the loaded program; R3 -> transfer address (bytes, any alignment)
+-GO:     MOVB    (R3)+,R0
+-        BIC     #177400,R0
+-        MOVB    (R3)+,R1
+-        SWAB    R1
+-        CLRB    R1
+-        BIS     R1,R0
+-        MOV     R0,R2           ; R2 = transfer address (low 16 bits)
+-        MOV     R5,R1           ; R1 = CSR
+-        MOV     #1000,SP
+-        MOV     #340,@#177776   ; priority 7
+-        JMP     (R2)            ; (macro11 v0.3 wrongly rejects JMP (R0))
+-
+-; ---------------------------------------------------------------- routines
+-
+-; CHKNUM: R2 -> message.  A load numbered 0 starts the load (over): NEXT
+-; = 0.  Z set: its load number is NEXT; C set: it is NEXT-1 (a repeated
+-; load); otherwise neither.
+-CHKNUM: MOVB    1(R2),R0
+-        BIC     #177400,R0
+-        BNE     3$              ; load 0: the load starts (over)
+-        CLR     NEXT
+-3$:
+-        MOV     NEXT,R1
+-        CMP     R0,R1
+-        BEQ     2$              ; Z set, C clear
+-        DEC     R1
+-        BIC     #177400,R1
+-        CMP     R0,R1
+-        BNE     1$
+-        CLZ                     ; repeated: Z clear,
+-        SEC                     ;   C set
+-        RTS     PC
+-1$:     CLC                     ; neither: Z clear, C clear
+-2$:     RTS     PC
+-
+-; STORE: copy R1 data bytes from 6(R2) to the load address in 2(R2)-5(R2).
+-; C set if the address is beyond 64 KB or the data would reach this
+-; program.  R1, R2 kept.
+-STORE:  TST     4(R2)           ; address bits 16-31 must be 0
+-        BNE     2$
+-        MOV     2(R2),R0        ; load address
+-        MOV     R0,R3
+-        ADD     R1,R3           ; end of the data
+-        BCS     2$
+-        CMP     R3,R4           ; must stay below this program
+-        BHI     2$
+-        MOV     R2,R3           ; R3 -> data
+-        ADD     #6,R3
+-        MOV     R1,-(SP)
+-        BEQ     1$
+-3$:     MOVB    (R3)+,(R0)+
+-        DEC     R1
+-        BNE     3$
+-1$:     MOV     (SP)+,R1
+-        CLC
+-        RTS     PC
+-2$:     SEC
+-        RTS     PC
++; the MOP layer (REQPRG ... STORE)
++MOPPRT  = 2
++        .INCLUDE <pdp11_mop_boot.mac>
+ 
+ ; XMIT: send the MOP message in XBUF (XLEN bytes) as a DDCMP maintenance
+ ; message.  The board adds the header CRC at the first TEOM and the data
+@@ -380,12 +206,6 @@ RXCHR:  MOV     R1,-(SP)
+         .EVEN
+ RXWORD: .WORD   0               ; the last RXDBUF word read
+ HBUF:   .BLKW   4               ; DDCMP header to send
+-STACK:  .BLKW   40              ; own stack (32 words)
+-STKTOP:
+-XBUF:   .BLKW   10              ; MOP message to send
+-RBUF:                           ; receive buffer up to the end of the area
+-RBEND   = BOOTSZ
+-RBLEN   = RBEND-RBUF
+-CODLEN  = RBUF-BOOT             ; what SIMH copies: up to the receive buffer
+-
++MOPPRT  = 3
++        .INCLUDE <pdp11_mop_boot.mac>
+         .END
+diff --git a/PDP11/pdp11_duv.c b/PDP11/pdp11_duv.c
+new file mode 100644
+index 00000000..f96b0323
+--- /dev/null
++++ b/PDP11/pdp11_duv.c
+@@ -0,0 +1,1756 @@
++/* pdp11_duv.c: DU11 (Unibus) / DUV11 (Qbus) single line synchronous interface
++
++   Permission is hereby granted, free of charge, to any person obtaining a
++   copy of this software and associated documentation files (the "Software"),
++   to deal in the Software without restriction, including without limitation
++   the rights to use, copy, modify, merge, publish, distribute, sublicense,
++   and/or sell copies of the Software, and to permit persons to whom the
++   Software is furnished to do so, subject to the following conditions:
++
++   The above copyright notice and this permission notice shall be included in
++   all copies or substantial portions of the Software.
++
++   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++   THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
++   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
++   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++   Except as contained in this notice, the names of the authors shall not be
++   used in advertising or otherwise to promote the sale, use or other dealings
++   in this Software without prior written authorization from the authors.
++
++   du           DU11 Unibus single line programmable synchronous interface
++   duv          DUV11 Qbus single line synchronous interface
++
++   The DU11 and the DUV11 are the same interface for the program: five
++   registers in four words (RXCSR, RXDBUF / PARCSR, TXCSR, TXDBUF), a
++   character oriented synchronous (internal or external character sync) or
++   isochronous receiver and transmitter, 5 to 8 data bits plus optional
++   parity, no CRC hardware and no message framing: the program sends and
++   receives every character of a protocol, sync characters and CRCs
++   included.  (DEC's DECnet-11M software uses one driver for both; its
++   DU11 and DUV11 down-line loaders are byte for byte the same.)  The two
++   devices share one set of units, as the DUP and DPV of pdp11_dup.c do:
++   DU is usable on a Unibus system, DUV on a Qbus system.
++
++   Sources: DUV11 Line Interface Technical Manual EK-DUV11-TM-001, DU11
++   User's Manual EK-DU11-OP-001 and Maintenance Manual EK-DU11-MM-001.
++   Design and facts: docs/DUV11_design.md.
++
++   The line: whole DDCMP messages without sync characters over TCP (tmxr
++   packets, pdp11_ddcmp.h), the framing of SIMH's DMC11/DMR11/DMP11/DMV11
++   and DUP11/DPV11, so a DU11/DUV11 can talk to any of them.  Transmit:
++   the characters leaving the transmitter's shift register go through a
++   DDCMP framer, which sends a message when it is complete according to
++   its header (sync and fill characters between messages, and anything
++   after a message, are not sent).  Receive: a message from the line is
++   delivered character by character, at the character rate, with the
++   board's sync search, strip sync, overrun and parity rules.
++
++   Maintenance modes (TXCSR 12-11) are modelled bit by bit as the manuals
++   describe them: internal and external loop clocked by the single step
++   clock bit, system test by the board's 5 kHz test clock; nothing goes to
++   the line in these modes.
++
++   29-Nov-26    Ulli    Initial implementation (DU11 and DUV11, BOOT)
++*/
++
++#if defined (VM_VAX)                                    /* VAX version */
++#include "vax_defs.h"
++#else                                                   /* PDP-11 version */
++#include "pdp11_defs.h"
++#endif
++
++#include "sim_tmxr.h"
++#include "pdp11_ddcmp.h"
++#if defined (VM_PDP11)
++#include "pdp11_duv_boot.h"                             /* BOOT DUVn: the MOP bootstrap */
++#endif
++
++#if !defined (READC)                                    /* VAX: no console read access code */
++#define READC           (-1)
++#endif
++
++#if !defined (DUV_LINES)
++#define DUV_LINES       8
++#endif
++#define INITIAL_DUV_LINES 1
++#define IOLN_DUV        010                             /* bytes of I/O space per line */
++
++#define DUV_WAIT        400     /* character time at SPEED=0 (instructions) */
++#define DUV_WAIT_MIN    20      /* shortest character time (instructions) */
++#define DUV_CONNECT_POLL 2      /* seconds between connection polls (no connection) */
++#define DUV_TSTCLK      5000    /* system test clock (Hz) */
++#define DUV_TRAILSYN    2       /* fill characters delivered after a received message */
++#define DUV_MAXMSG      (DDCMP_HEADER_SIZE + 0x3FFF + DDCMP_CRC_SIZE)
++
++extern int32 IREQ (HLVL);
++extern int32 tmxr_poll;                                 /* calibrated delay */
++extern int32 clk_tps;                                   /* clock ticks per second */
++extern int32 tmr_poll;                                  /* instructions per tick */
++
++/* RXCSR - 16XXX0 - receiver status register */
++
++#define RXCSR_M_DTR     0000002                         /* data terminal ready (r/w) */
++#define RXCSR_M_RTS     0000004                         /* request to send (r/w) */
++#define RXCSR_M_SECXMT  0000010                         /* secondary transmit data (r/w) */
++#define RXCSR_M_SCHSYN  0000020                         /* search sync (r/w) */
++#define RXCSR_M_DSIE    0000040                         /* data set interrupt enable (r/w) */
++#define RXCSR_M_RXIE    0000100                         /* receiver interrupt enable (r/w) */
++#define RXCSR_M_RXDONE  0000200                         /* receiver done (r/o) */
++#define RXCSR_M_STRSYN  0000400                         /* strip sync (r/w) */
++#define RXCSR_M_DSR     0001000                         /* data set ready (r/o) */
++#define RXCSR_M_SECRX   0002000                         /* secondary receive data (r/o) */
++#define RXCSR_M_RXACT   0004000                         /* receiver active (r/o) */
++#define RXCSR_M_DCD     0010000                         /* carrier (r/o) */
++#define RXCSR_M_CTS     0020000                         /* clear to send (r/o) */
++#define RXCSR_M_RING    0040000                         /* ring (r/o) */
++#define RXCSR_M_DSCHNG  0100000                         /* data set change (r/o) */
++#define RXCSR_WRITEABLE (RXCSR_M_STRSYN|RXCSR_M_RXIE|RXCSR_M_DSIE|RXCSR_M_SCHSYN|\
++                         RXCSR_M_SECXMT|RXCSR_M_RTS|RXCSR_M_DTR)
++#define RXCSR_OPTCLR    (RXCSR_M_SECXMT|RXCSR_M_RTS|RXCSR_M_DTR) /* cleared only with SW1/W4 */
++#define RXCSR_MODEM     (RXCSR_M_RING|RXCSR_M_CTS|RXCSR_M_DCD|RXCSR_M_DSR|RXCSR_M_SECRX)
++
++static BITFIELD duv_rxcsr_bits[] = {
++    BITNCF(1),                                  /* not used */
++    BIT(DTR),                                   /* data terminal ready */
++    BIT(RTS),                                   /* request to send */
++    BIT(SECXMT),                                /* secondary transmit data */
++    BIT(SCHSYN),                                /* search sync */
++    BIT(DSIE),                                  /* data set interrupt enable */
++    BIT(RXIE),                                  /* receiver interrupt enable */
++    BIT(RXDONE),                                /* receiver done */
++    BIT(STRSYN),                                /* strip sync */
++    BIT(DSR),                                   /* data set ready */
++    BIT(SECRX),                                 /* secondary receive data */
++    BIT(RXACT),                                 /* receiver active */
++    BIT(DCD),                                   /* carrier */
++    BIT(CTS),                                   /* clear to send */
++    BIT(RING),                                  /* ring */
++    BIT(DSCHNG),                                /* data set change */
++    ENDBITS
++};
++
++/* RXDBUF - 16XXX2 - receiver data buffer (read) */
++
++#define RXDBUF_M_DATA   0000377                         /* character (with parity for < 8 bits) */
++#define RXDBUF_M_PARERR 0010000                         /* parity error */
++#define RXDBUF_M_FRMERR 0020000                         /* framing error (isochronous) */
++#define RXDBUF_M_OVRN   0040000                         /* overrun */
++#define RXDBUF_M_RXERR  0100000                         /* error (OR of 14-12) */
++
++static BITFIELD duv_rxdbuf_bits[] = {
++    BITF(DATA,8),                               /* received character */
++    BITNCF(4),                                  /* not used */
++    BIT(PARERR),                                /* parity error */
++    BIT(FRMERR),                                /* framing error */
++    BIT(OVRN),                                  /* overrun */
++    BIT(RXERR),                                 /* receiver error */
++    ENDBITS
++};
++
++/* PARCSR - 16XXX2 - parameter status register (write) */
++
++#define PARCSR_M_SYNC   0000377                         /* sync register (also the fill character) */
++#define PARCSR_M_PAREVN 0000400                         /* even parity */
++#define PARCSR_M_PARENB 0001000                         /* parity enable */
++#define PARCSR_V_WLEN   10                              /* word length - 5 */
++#define PARCSR_M_WLEN   03
++#define PARCSR_V_MODE   12                              /* mode */
++#define PARCSR_M_MODE   03
++#define MODE_ISO        0                               /* isochronous */
++#define MODE_ILLEGAL    1                               /* not used */
++#define MODE_EXTSYN     2                               /* external synchronous */
++#define MODE_INTSYN     3                               /* internal synchronous */
++#define PARCSR_WRITEABLE 0037777
++
++static const char *duv_modes[] = {"ISO", "ILL", "EXT", "INT"};
++
++static BITFIELD duv_parcsr_bits[] = {
++    BITF(SYNC,8),                               /* sync register */
++    BIT(PAREVN),                                /* even parity */
++    BIT(PARENB),                                /* parity enable */
++    BITF(WLEN,2),                               /* word length - 5 */
++    BITFNAM(MODE,2,duv_modes),                  /* mode */
++    BITNCF(2),                                  /* not used */
++    ENDBITS
++};
++
++/* TXCSR - 16XXX4 - transmitter status register */
++
++#define TXCSR_M_BREAK   0000001                         /* break (r/w) */
++#define TXCSR_M_HALFDUP 0000010                         /* half duplex (r/w) */
++#define TXCSR_M_SEND    0000020                         /* send (r/w) */
++#define TXCSR_M_DNAIE   0000040                         /* DNA interrupt enable (r/w) */
++#define TXCSR_M_TXIE    0000100                         /* TX interrupt enable (r/w) */
++#define TXCSR_M_TXDONE  0000200                         /* TX done (r/o) */
++#define TXCSR_M_MSTRST  0000400                         /* master reset (w, reads 0) */
++#define TXCSR_M_RXINP   0002000                         /* receiver input (r/o) */
++#define TXCSR_V_MAINT   11                              /* maintenance mode */
++#define TXCSR_M_MAINT   03
++#define MAINT_NORMAL    0
++#define MAINT_INTLOOP   1                               /* internal loop */
++#define MAINT_EXTLOOP   2                               /* external loop */
++#define MAINT_SYSTEST   3                               /* system test */
++#define TXCSR_M_SSCLK   0020000                         /* single step clock (r/w) */
++#define TXCSR_M_MDATA   0040000                         /* maintenance data (r/w) */
++#define TXCSR_M_DNA     0100000                         /* data not available (r/o) */
++#define TXCSR_WRITEABLE (TXCSR_M_MDATA|TXCSR_M_SSCLK|(TXCSR_M_MAINT << TXCSR_V_MAINT)|\
++                         TXCSR_M_TXIE|TXCSR_M_DNAIE|TXCSR_M_SEND|TXCSR_M_HALFDUP|TXCSR_M_BREAK)
++#define TXCSR_GETMAINT(x) (((x) >> TXCSR_V_MAINT) & TXCSR_M_MAINT)
++
++static const char *duv_maints[] = {"NORMAL", "INTLOOP", "EXTLOOP", "SYSTEST"};
++
++static BITFIELD duv_txcsr_bits[] = {
++    BIT(BREAK),                                 /* break */
++    BITNCF(2),                                  /* not used */
++    BIT(HALFDUP),                               /* half duplex */
++    BIT(SEND),                                  /* send */
++    BIT(DNAIE),                                 /* DNA interrupt enable */
++    BIT(TXIE),                                  /* TX interrupt enable */
++    BIT(TXDONE),                                /* TX done */
++    BIT(MSTRST),                                /* master reset */
++    BITNCF(1),                                  /* not used */
++    BIT(RXINP),                                 /* receiver input */
++    BITFNAM(MAINT,2,duv_maints),                /* maintenance mode */
++    BIT(SSCLK),                                 /* single step clock */
++    BIT(MDATA),                                 /* maintenance data */
++    BIT(DNA),                                   /* data not available */
++    ENDBITS
++};
++
++/* TXDBUF - 16XXX6 - transmitter data buffer (write) */
++
++#define TXDBUF_M_DATA   0000377
++
++static BITFIELD duv_txdbuf_bits[] = {
++    BITF(DATA,8),                               /* character */
++    BITNCF(8),                                  /* not used */
++    ENDBITS
++};
++
++/* Per line state */
++
++typedef struct {
++    /* registers as the program sees them */
++    uint16      rxcsr;                          /* RXCSR (modem status bits kept current) */
++    uint16      rxdbuf;                         /* RXDBUF */
++    uint16      parcsr;                         /* PARCSR as written */
++    uint16      txcsr;                          /* TXCSR (DNA, TX done, ...) */
++    uint16      txdbuf;                         /* transmitter holding register */
++    /* option switches (DUV11 E55, DU11 jumpers) */
++    t_bool      clropt;                         /* SW1 / W4: INIT clears RXCSR 3-1 */
++    t_bool      onesync;                        /* SW4 / W2: sync on one sync character */
++    t_bool      sysclk;                         /* SW7: system test clock present */
++    /* line timing */
++    uint32      speed;                          /* bits per second (0: unrestricted) */
++    int32       corruption;                     /* corruption troll appetite */
++    /* transmitter (normal mode, character level) */
++    t_bool      hold_full;                      /* holding register loaded, not yet shifted */
++    t_bool      tx_busy;                        /* a character is in the shift register */
++    t_bool      tx_fillpause;                   /* sending fill, DNA set: no event until DNA is read */
++    uint8       *fbuf;                          /* DDCMP framer: the message being sent */
++    uint32      flen;                           /* bytes in fbuf */
++    t_bool      fpending;                       /* complete message waits for the line */
++    uint32      txmsgs, txdrop;                 /* messages sent, messages dropped */
++    /* receiver (normal mode, character level) */
++    uint8       *rbuf;                          /* message being received (+ fill) */
++    uint32      rlen, rpos;                     /* its length, next byte */
++    uint32      rxmsgs;                         /* messages received */
++    /* interrupt request edges */
++    t_bool      rxcond, txcond;
++    /* bit-level engine (maintenance modes) */
++    uint32      b_txseq;                        /* bits still to send of the current character */
++    int32       b_txn;                          /* how many */
++    int32       b_txout;                        /* transmitter output (1 mark, 0 space) */
++    t_bool      b_txact;                        /* transmitter has started (fill when empty) */
++    uint32      b_rxsh;                         /* receiver shift register */
++    int32       b_rxcnt;                        /* bits of the current character so far */
++    int32       b_rxstate;                      /* 0 hunting, 1 one sync seen, 2 framing, 3 iso start */
++    int32       b_clkphase;                     /* system test clock: next edge (0 positive, 1 negative) */
++    } DUVLINE;
++
++static DUVLINE duv_line[DUV_LINES];
++static uint32 duv_rxi = 0;                      /* receive interrupt requests (bit per line) */
++static uint32 duv_txi = 0;                      /* transmit interrupt requests (bit per line) */
++static uint8 duv_progtype[DUV_LINES];           /* BOOT: MOP program type (0 secondary) */
++
++static TMLN *duv_ldsc = NULL;                                  /* line descriptors */
++static TMXR duv_desc = { INITIAL_DUV_LINES, 0, 0, NULL };      /* mux descriptor */
++
++/* Units: line units 0..DUV_LINES-1 (attachable, transmitter events),
++   receiver event units DUV_LINES..2*DUV_LINES-1, the poll unit last. */
++
++#define DUV_RXUNIT(l)   (duv_units + DUV_LINES + (l))
++#define DUV_POLLUNIT    (duv_units + 2 * DUV_LINES)
++static UNIT duv_units[2 * DUV_LINES + 1];
++
++static t_stat duv_rd (int32 *data, int32 PA, int32 access);
++static t_stat duv_wr (int32 data, int32 PA, int32 access);
++static t_stat duv_tx_svc (UNIT *uptr);
++static t_stat duv_rx_svc (UNIT *uptr);
++static t_stat duv_poll_svc (UNIT *uptr);
++static t_stat duv_reset (DEVICE *dptr);
++static t_stat duv_attach (UNIT *uptr, CONST char *ptr);
++static t_stat duv_detach (UNIT *uptr);
++static int32 duv_rxinta (void);
++static int32 duv_txinta (void);
++static t_stat duv_setnl (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++static t_stat duv_setspeed (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++static t_stat duv_showspeed (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
++static t_stat duv_setcorrupt (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++static t_stat duv_showcorrupt (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
++static t_stat duv_setsw (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++static t_stat duv_showsw (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
++static t_stat duv_showstats (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
++#if defined (VM_PDP11)
++static t_stat duv_boot (int32 unitno, DEVICE *dptr);
++#define DUV_BOOT_RTN    &duv_boot
++static t_stat duv_setprogram (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++static t_stat duv_showprogram (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
++#else
++#define DUV_BOOT_RTN    NULL                            /* VAX: no BOOT */
++#endif
++static t_stat duv_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++static t_stat duv_help_attach (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++static const char *duv_description (DEVICE *dptr);
++static void duv_clear (int32 l);
++static void duv_get_modem (int32 l);
++static void duv_set_modem (int32 l);
++static void duv_update_ints (int32 l);
++static void duv_rx_start (int32 l);
++static void duv_tx_abort (int32 l, const char *why);
++static void duv_bit_reset (int32 l);
++static void duv_bit_txclock (int32 l);
++static void duv_bit_rxclock (int32 l);
++static int32 duv_bit_rxinput (int32 l);
++
++/* DUV data structures */
++
++DIB duv_dib = {
++    IOBA_AUTO,
++    IOLN_DUV * INITIAL_DUV_LINES,
++    &duv_rd,                                    /* read */
++    &duv_wr,                                    /* write */
++    2,                                          /* # of vectors */
++    IVCL (DUVRX),
++    VEC_AUTO,
++    { &duv_rxinta, &duv_txinta },               /* int. ack. routines */
++    IOLN_DUV,                                   /* IO space per line */
++    };
++
++static UNIT duv_unit_template = {
++    UDATA (&duv_tx_svc, UNIT_ATTABLE|UNIT_IDLE, 0),
++    };
++static UNIT duv_rxunit_template = {
++    UDATA (&duv_rx_svc, UNIT_DIS|UNIT_IDLE, 0),
++    };
++static UNIT duv_poll_unit_template = {
++    UDATA (&duv_poll_svc, UNIT_DIS|UNIT_IDLE, 0),
++    };
++
++static REG duv_reg[] = {
++    { STRDATADF (RXCSR,  duv_line[0].rxcsr,  DEV_RDX, 16, 0, DUV_LINES, sizeof(DUVLINE), 0, "receiver status register", duv_rxcsr_bits) },
++    { STRDATADF (RXDBUF, duv_line[0].rxdbuf, DEV_RDX, 16, 0, DUV_LINES, sizeof(DUVLINE), 0, "receiver data buffer", duv_rxdbuf_bits) },
++    { STRDATADF (PARCSR, duv_line[0].parcsr, DEV_RDX, 16, 0, DUV_LINES, sizeof(DUVLINE), 0, "parameter status register", duv_parcsr_bits) },
++    { STRDATADF (TXCSR,  duv_line[0].txcsr,  DEV_RDX, 16, 0, DUV_LINES, sizeof(DUVLINE), 0, "transmitter status register", duv_txcsr_bits) },
++    { STRDATADF (TXDBUF, duv_line[0].txdbuf, DEV_RDX, 16, 0, DUV_LINES, sizeof(DUVLINE), 0, "transmitter holding register", duv_txdbuf_bits) },
++    { GRDATAD   (RXINT,  duv_rxi, DEV_RDX, DUV_LINES, 0, "receive interrupt requests") },
++    { GRDATAD   (TXINT,  duv_txi, DEV_RDX, DUV_LINES, 0, "transmit interrupt requests") },
++    { STRDATAD  (SPEED,  duv_line[0].speed, 10, 32, 0, DUV_LINES, sizeof(DUVLINE), REG_HRO, "line bit rate (0: unrestricted)") },
++    { NULL }
++    };
++
++static MTAB duv_mod[] = {
++    { MTAB_XTD|MTAB_VUN,          0, "SPEED", "SPEED=bits/sec (0=unrestricted)",
++        &duv_setspeed, &duv_showspeed, NULL, "Line bit rate" },
++    { MTAB_XTD|MTAB_VUN,          0, "CORRUPTION", "CORRUPTION=factor (0=uncorrupted)",
++        &duv_setcorrupt, &duv_showcorrupt, NULL, "Corruption factor (0.1% of messages)" },
++    { MTAB_XTD|MTAB_VUN,          1, NULL, "CLEAR",
++        &duv_setsw, NULL, NULL, "Optional clear on: INIT/master reset clear DTR, RTS, SEC XMIT" },
++    { MTAB_XTD|MTAB_VUN,          0, NULL, "NOCLEAR",
++        &duv_setsw, NULL, NULL, "Optional clear off: INIT/master reset keep DTR, RTS, SEC XMIT" },
++    { MTAB_XTD|MTAB_VUN,          3, NULL, "ONESYNC",
++        &duv_setsw, NULL, NULL, "Receiver synchronizes on one sync character" },
++    { MTAB_XTD|MTAB_VUN,          2, NULL, "TWOSYNC",
++        &duv_setsw, NULL, NULL, "Receiver synchronizes on two sync characters" },
++    { MTAB_XTD|MTAB_VUN,          5, NULL, "SYSCLOCK",
++        &duv_setsw, NULL, NULL, "System test clock present (DUV11 switch SW7 on)" },
++    { MTAB_XTD|MTAB_VUN,          4, NULL, "NOSYSCLOCK",
++        &duv_setsw, NULL, NULL, "System test clock absent" },
++    { MTAB_XTD|MTAB_VUN|MTAB_NMO, 0, "SWITCHES", NULL,
++        NULL, &duv_showsw, NULL, "Display option switches" },
++    { MTAB_XTD|MTAB_VUN|MTAB_NMO, 0, "STATISTICS", NULL,
++        NULL, &duv_showstats, NULL, "Display message counts" },
++    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 010, "ADDRESS", "ADDRESS",
++        &set_addr, &show_addr, NULL, "Bus address" },
++    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 1, "VECTOR", "VECTOR",
++        &set_vec, &show_vec_mux, (void *) &duv_desc, "Interrupt vector" },
++    { MTAB_XTD|MTAB_VDV|MTAB_NMO, 1, "CONNECTIONS", NULL,
++        NULL, &tmxr_show_cstat, (void *) &duv_desc, "Display current connections" },
++    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "LINES", "LINES=n",
++        &duv_setnl, &tmxr_show_lines, (void *) &duv_desc, "Display number of lines" },
++#if defined (VM_PDP11)
++    { MTAB_XTD|MTAB_VUN,          0, "PROGRAM", "PROGRAM={SECONDARY|TERTIARY|SYSTEM}",
++        &duv_setprogram, &duv_showprogram, NULL, "Program BOOT asks the load host for" },
++#endif
++    { 0 }
++    };
++
++/* debugging bitmaps */
++#define DBG_REG  0x0001                                 /* register reads and writes */
++#define DBG_INT  0x0002                                 /* interrupts */
++#define DBG_BIT  0x0004                                 /* bit-level maintenance engine */
++#define DBG_CHR  0x0008                                 /* characters through the transmitter and receiver */
++#define DBG_PKT  (TMXR_DBG_PXMT|TMXR_DBG_PRCV)          /* packets */
++#define DBG_XMT  TMXR_DBG_XMT                           /* transmitted data */
++#define DBG_RCV  TMXR_DBG_RCV                           /* received data */
++#define DBG_MDM  TMXR_DBG_MDM                           /* modem signal transitions */
++#define DBG_CON  TMXR_DBG_CON                           /* connection activities */
++#define DBG_TRC  TMXR_DBG_TRC                           /* routine calls */
++#define DBG_ASY  TMXR_DBG_ASY                           /* asynchronous activities */
++#define DBG_DAT  DDCMP_DBG_PDAT                         /* packet data (with PKT) */
++
++static DEBTAB duv_debug[] = {
++  {"REG",    DBG_REG, "register reads and writes"},
++  {"INT",    DBG_INT, "interrupts"},
++  {"BIT",    DBG_BIT, "bit-level maintenance engine"},
++  {"CHR",    DBG_CHR, "characters sent and received"},
++  {"PKT",    DBG_PKT, "DDCMP messages"},
++  {"XMT",    DBG_XMT, "transmitted data"},
++  {"RCV",    DBG_RCV, "received data"},
++  {"MDM",    DBG_MDM, "modem signals"},
++  {"CON",    DBG_CON, "connections"},
++  {"TRC",    DBG_TRC, "routine calls"},
++  {"ASY",    DBG_ASY, "asynchronous activities"},
++  {"DATA",   DBG_DAT, "message contents (with PKT)"},
++  {0}
++};
++
++/* Two devices with the same units, as DUP/DPV in pdp11_dup.c: DU on the
++   Unibus, DUV on the Qbus; duv_reset lets only the one of the system's bus
++   be enabled.  DUVDPTR is the device in use. */
++
++DEVICE du_dev = {
++    "DU", duv_units, duv_reg, duv_mod,
++    2 * DUV_LINES + 1, 10, 31, 1, DEV_RDX, 8,
++    NULL, NULL, &duv_reset,
++    DUV_BOOT_RTN, &duv_attach, &duv_detach,
++    &duv_dib, DEV_DIS | DEV_DISABLE | DEV_UBUS | DEV_DEBUG | DEV_DONTAUTO, 0,
++    duv_debug, NULL, NULL, &duv_help, &duv_help_attach, &duv_desc,
++    &duv_description
++    };
++
++DEVICE duv_dev = {
++    "DUV", duv_units, duv_reg, duv_mod,
++    2 * DUV_LINES + 1, 10, 31, 1, DEV_RDX, 8,
++    NULL, NULL, &duv_reset,
++    DUV_BOOT_RTN, &duv_attach, &duv_detach,
++    &duv_dib, DEV_DIS | DEV_DISABLE | DEV_QBUS | DEV_DEBUG | DEV_DONTAUTO, 0,
++    duv_debug, NULL, NULL, &duv_help, &duv_help_attach, &duv_desc,
++    &duv_description
++    };
++
++#define DUVDPTR ((UNIBUS) ? &du_dev : &duv_dev)
++
++static const char *duv_rd_regs[] = {"RXCSR ", "RXDBUF", "TXCSR ", "TXDBUF"};
++static const char *duv_wr_regs[] = {"RXCSR ", "PARCSR", "TXCSR ", "TXDBUF"};
++
++/* Parameters from PARCSR */
++
++static int32 duv_mode (int32 l)                 /* MODE_ISO, _EXTSYN, _INTSYN (_ILLEGAL) */
++{
++return (duv_line[l].parcsr >> PARCSR_V_MODE) & PARCSR_M_MODE;
++}
++
++static int32 duv_wlen (int32 l)                 /* data bits per character (5-8) */
++{
++return 5 + ((duv_line[l].parcsr >> PARCSR_V_WLEN) & PARCSR_M_WLEN);
++}
++
++static t_bool duv_parity (int32 l)              /* parity bit added to each character */
++{
++return (duv_line[l].parcsr & PARCSR_M_PARENB) != 0;
++}
++
++static int32 duv_parbit (int32 l, uint32 data)  /* the parity bit for data */
++{
++int32 ones = 0, i;
++
++for (i = 0; i < duv_wlen (l); i++)
++    ones += (data >> i) & 1;
++if (duv_line[l].parcsr & PARCSR_M_PAREVN)
++    return ones & 1;                            /* even: total number of ones even */
++return (ones & 1) ^ 1;                          /* odd */
++}
++
++static t_bool duv_syncmode (int32 l)            /* internal or external synchronous */
++{
++return (duv_mode (l) & 2) != 0;
++}
++
++static int32 duv_maint (int32 l)
++{
++return TXCSR_GETMAINT (duv_line[l].txcsr);
++}
++
++/* Character time in instructions: SPEED gives the real time of a
++   character (bits per character / bit rate), else DUV_WAIT. */
++
++static int32 duv_ctime (int32 l)
++{
++int32 bits = duv_wlen (l) + (duv_parity (l) ? 1 : 0) + ((duv_mode (l) == MODE_ISO) ? 2 : 0);
++double t;
++
++if (duv_line[l].speed == 0)
++    return DUV_WAIT;
++t = ((double)tmr_poll * (double)clk_tps * (double)bits) / (double)duv_line[l].speed;
++if (t < DUV_WAIT_MIN)
++    t = DUV_WAIT_MIN;
++if (t > 100000000.0)
++    t = 100000000.0;
++return (int32)t;
++}
++
++/* The receiver can take characters: search sync set, no half-duplex
++   transmission (the receiver clock is inhibited then). */
++
++static t_bool duv_rx_enabled (int32 l)
++{
++DUVLINE *dl = &duv_line[l];
++
++if (!(dl->rxcsr & RXCSR_M_SCHSYN))
++    return FALSE;
++if ((dl->txcsr & TXCSR_M_HALFDUP) && (dl->txcsr & TXCSR_M_SEND))
++    return FALSE;
++return TRUE;
++}
++
++/* I/O page read */
++
++static t_stat duv_rd (int32 *data, int32 PA, int32 access)
++{
++static BITFIELD *bitdefs[] = {duv_rxcsr_bits, duv_rxdbuf_bits, duv_txcsr_bits, duv_txdbuf_bits};
++int32 l = ((PA - duv_dib.ba) >> 3);
++int32 reg = (PA >> 1) & 03;
++DUVLINE *dl;
++uint16 orig;
++
++if ((l < 0) || (l >= duv_desc.lines))
++    return SCPE_IERR;
++dl = &duv_line[l];
++switch (reg) {
++
++    case 00:                                    /* RXCSR */
++        duv_get_modem (l);
++        orig = dl->rxcsr;
++        *data = dl->rxcsr;
++        if (access != READC)                    /* (the console reads without strobes) */
++            dl->rxcsr &= ~RXCSR_M_DSCHNG;       /* read strobe clears data set change */
++        break;
++
++    case 01:                                    /* RXDBUF */
++        orig = dl->rxdbuf;
++        *data = dl->rxdbuf;
++        if (access != READC) {
++            dl->rxcsr &= ~RXCSR_M_RXDONE;       /* read strobe clears RX done and the errors */
++            dl->rxdbuf &= RXDBUF_M_DATA;
++            }
++        break;
++
++    case 02:                                    /* TXCSR */
++        orig = dl->txcsr;
++        dl->txcsr &= ~TXCSR_M_RXINP;
++        if (((duv_maint (l) == MAINT_INTLOOP) || (duv_maint (l) == MAINT_EXTLOOP)) &&
++            duv_bit_rxinput (l))
++            dl->txcsr |= TXCSR_M_RXINP;         /* the receiver's input, live */
++        *data = dl->txcsr;
++        if ((access != READC) && (dl->txcsr & TXCSR_M_DNA)) {  /* read strobe clears DNA */
++            dl->txcsr &= ~TXCSR_M_DNA;
++            if (dl->tx_fillpause) {             /* fill goes on: DNA again next character */
++                dl->tx_fillpause = FALSE;
++                sim_activate (duv_units + l, duv_ctime (l));
++                }
++            }
++        break;
++
++    default:                                    /* TXDBUF: write-only, reads 0 */
++        orig = 0;
++        *data = 0;
++        break;
++    }
++duv_update_ints (l);
++sim_debug (DBG_REG, DUVDPTR, "duv_rd(line %d, PA=0x%08X [%s], data=0%06o) ", l, PA, duv_rd_regs[reg], *data);
++sim_debug_bits (DBG_REG, DUVDPTR, bitdefs[reg], (uint32)orig, (uint32)*data, TRUE);
++return SCPE_OK;
++}
++
++/* I/O page write */
++
++static t_stat duv_wr (int32 data, int32 PA, int32 access)
++{
++static BITFIELD *bitdefs[] = {duv_rxcsr_bits, duv_parcsr_bits, duv_txcsr_bits, duv_txdbuf_bits};
++int32 l = ((PA - duv_dib.ba) >> 3);
++int32 reg = (PA >> 1) & 03;
++DUVLINE *dl;
++uint16 orig, cur;
++int32 newmaint, oldmaint;
++
++if ((l < 0) || (l >= duv_desc.lines))
++    return SCPE_IERR;
++dl = &duv_line[l];
++switch (reg) {                                  /* current contents for byte merges */
++    case 00: cur = dl->rxcsr;  break;
++    case 01: cur = dl->parcsr; break;
++    case 02: cur = dl->txcsr;  break;
++    default: cur = dl->txdbuf; break;
++    }
++orig = cur;
++if (access == WRITEB) {
++    if (PA & 1) {
++        if (reg == 03) {                        /* TXDBUF high byte: not used, no load */
++            sim_debug (DBG_REG, DUVDPTR, "duv_wr(line %d, TXDBUF high byte 0%03o) ignored\n", l, data & 0377);
++            return SCPE_OK;
++            }
++        data = ((data & 0377) << 8) | (cur & 0377);
++        }
++    else
++        data = (cur & 0177400) | (data & 0377);
++    }
++
++switch (reg) {
++
++    case 00:                                    /* RXCSR */
++        dl->rxcsr = (dl->rxcsr & ~RXCSR_WRITEABLE) | (data & RXCSR_WRITEABLE);
++        if ((orig ^ dl->rxcsr) & (RXCSR_M_DTR|RXCSR_M_RTS))
++            duv_set_modem (l);
++        if ((orig & RXCSR_M_SCHSYN) && !(dl->rxcsr & RXCSR_M_SCHSYN)) {   /* search sync off */
++            dl->rxcsr &= ~RXCSR_M_RXACT;        /*   synchronization lost */
++            if (dl->rlen) {
++                sim_debug (DBG_PKT, DUVDPTR, "line %d: receiver off, rest of the message (%d bytes) lost\n",
++                           l, dl->rlen - dl->rpos);
++                dl->rlen = dl->rpos = 0;
++                sim_cancel (DUV_RXUNIT (l));
++                }
++            duv_bit_reset (l);
++            }
++        if (!(orig & RXCSR_M_SCHSYN) && (dl->rxcsr & RXCSR_M_SCHSYN)) {   /* search sync on */
++            if (duv_mode (l) != MODE_INTSYN)
++                dl->rxcsr |= RXCSR_M_RXACT;     /*   external sync, isochronous: follows */
++            dl->b_rxstate = (duv_mode (l) == MODE_EXTSYN) ? 2 : 0;
++            dl->b_rxcnt = 0;
++            if (duv_maint (l) == MAINT_NORMAL)
++                duv_rx_start (l);
++            }
++        break;
++
++    case 01:                                    /* PARCSR */
++        dl->parcsr = data & PARCSR_WRITEABLE;
++        break;
++
++    case 02:                                    /* TXCSR */
++        if (data & TXCSR_M_MSTRST) {            /* master reset: a clear pulse */
++            sim_debug (DBG_REG, DUVDPTR, "duv_wr(line %d, TXCSR) master reset\n", l);
++            duv_clear (l);
++            return SCPE_OK;
++            }
++        oldmaint = duv_maint (l);
++        dl->txcsr = (dl->txcsr & ~TXCSR_WRITEABLE) | (data & TXCSR_WRITEABLE);
++        newmaint = duv_maint (l);
++        if (newmaint != oldmaint) {             /* maintenance mode changed */
++            sim_cancel (duv_units + l);
++            sim_cancel (DUV_RXUNIT (l));
++            dl->tx_busy = dl->tx_fillpause = FALSE;
++            duv_tx_abort (l, "maintenance mode changed");
++            dl->rlen = dl->rpos = 0;
++            duv_bit_reset (l);
++            dl->b_txact = FALSE;
++            dl->b_txn = 0;
++            dl->b_txout = 1;
++            tmxr_set_line_loopback (&duv_ldsc[l], newmaint == MAINT_EXTLOOP);  /* H315A loops the modem lines */
++            if ((newmaint == MAINT_SYSTEST) && dl->sysclk)
++                sim_activate (duv_units + l, 1);
++            sim_debug (DBG_BIT, DUVDPTR, "line %d: maintenance mode %s\n", l, duv_maints[newmaint]);
++            }
++        if ((newmaint == MAINT_INTLOOP) &&      /* single step clock: TX shifts on the */
++            ((orig ^ dl->txcsr) & TXCSR_M_SSCLK)) { /*  positive edge, RX samples on the negative */
++            if (dl->txcsr & TXCSR_M_SSCLK)
++                duv_bit_txclock (l);
++            else
++                duv_bit_rxclock (l);
++            }
++        if ((newmaint == MAINT_EXTLOOP) &&      /* external loop: SS CLK (0) drives CLK EXT */
++            ((orig ^ dl->txcsr) & TXCSR_M_SSCLK)) {
++            if (dl->txcsr & TXCSR_M_SSCLK)
++                duv_bit_rxclock (l);
++            else
++                duv_bit_txclock (l);
++            }
++        if ((orig & TXCSR_M_SEND) && !(dl->txcsr & TXCSR_M_SEND)) {
++            /* SEND off: the character in the shift register completes, the
++               holding register keeps its character (TX done stays clear; it
++               goes out when SEND is set again); an unfinished message is lost */
++            if (dl->hold_full)
++                sim_debug (DBG_CHR, DUVDPTR, "line %d: SEND off, character 0%03o stays in TXDBUF\n", l, dl->txdbuf & 0377);
++            dl->tx_fillpause = FALSE;
++            duv_tx_abort (l, "SEND cleared");
++            }
++        if (!(orig & TXCSR_M_SEND) && (dl->txcsr & TXCSR_M_SEND) &&   /* SEND on with a */
++            dl->hold_full && !dl->tx_busy &&    /*   character waiting */
++            (newmaint == MAINT_NORMAL))
++            sim_activate (duv_units + l, 1);
++        if ((orig ^ dl->txcsr) & (TXCSR_M_SEND|TXCSR_M_HALFDUP)) {
++            if ((dl->txcsr & TXCSR_M_HALFDUP) && (dl->txcsr & TXCSR_M_SEND) && dl->rlen) {
++                sim_debug (DBG_PKT, DUVDPTR, "line %d: half duplex transmission, receiver clock off, %d bytes lost\n",
++                           l, dl->rlen - dl->rpos);
++                dl->rlen = dl->rpos = 0;
++                sim_cancel (DUV_RXUNIT (l));
++                }
++            if (duv_rx_enabled (l) && (newmaint == MAINT_NORMAL))
++                duv_rx_start (l);
++            }
++        break;
++
++    case 03:                                    /* TXDBUF */
++        dl->txdbuf = data & TXDBUF_M_DATA;
++        dl->txcsr &= ~TXCSR_M_TXDONE;           /* load strobe clears TX done */
++        dl->hold_full = TRUE;
++        if ((dl->txcsr & TXCSR_M_SEND) && (duv_maint (l) == MAINT_NORMAL)) {
++            if (dl->tx_fillpause) {             /* line sends fill: next character boundary */
++                dl->tx_fillpause = FALSE;
++                sim_activate (duv_units + l, duv_ctime (l));
++                }
++            else
++                if (!dl->tx_busy && !sim_is_active (duv_units + l))
++                    sim_activate (duv_units + l, 1 + duv_ctime (l) / 8);   /* about one bit time */
++            }
++        break;
++    }
++duv_update_ints (l);
++sim_debug (DBG_REG, DUVDPTR, "duv_wr(line %d, PA=0x%08X [%s], data=0%06o) ", l, PA, duv_wr_regs[reg], data);
++sim_debug_bits (DBG_REG, DUVDPTR, bitdefs[reg], (uint32)orig,
++                (uint32)((reg == 0) ? dl->rxcsr : (reg == 1) ? dl->parcsr : (reg == 2) ? dl->txcsr : dl->txdbuf), TRUE);
++return SCPE_OK;
++}
++
++/* Modem control.  SIMH's line gives DSR with DTR and CTS with RTS (and
++   carrier); the secondary channel is not connected. */
++
++static void duv_set_modem (int32 l)
++{
++DUVLINE *dl = &duv_line[l];
++int32 set = ((dl->rxcsr & RXCSR_M_DTR) ? TMXR_MDM_DTR : 0) | ((dl->rxcsr & RXCSR_M_RTS) ? TMXR_MDM_RTS : 0);
++
++tmxr_set_get_modem_bits (duv_ldsc + l, set, (~set) & (TMXR_MDM_DTR|TMXR_MDM_RTS), NULL);
++duv_ldsc[l].rcve = (dl->rxcsr & RXCSR_M_DTR) ? 1 : 0;  /* the line takes data while DTR is on */
++duv_ldsc[l].xmte = 1;
++duv_get_modem (l);
++}
++
++static void duv_get_modem (int32 l)
++{
++DUVLINE *dl = &duv_line[l];
++int32 bits;
++uint16 newm, oldm = dl->rxcsr & RXCSR_MODEM;
++
++tmxr_set_get_modem_bits (duv_ldsc + l, 0, 0, &bits);
++newm = ((bits & TMXR_MDM_RNG) ? RXCSR_M_RING : 0) |
++       ((bits & TMXR_MDM_CTS) ? RXCSR_M_CTS : 0) |
++       ((bits & TMXR_MDM_DCD) ? RXCSR_M_DCD : 0) |
++       ((bits & TMXR_MDM_DSR) ? RXCSR_M_DSR : 0);
++if (newm != oldm) {
++    dl->rxcsr = (dl->rxcsr & ~RXCSR_MODEM) | newm | RXCSR_M_DSCHNG;
++    sim_debug (DBG_MDM, DUVDPTR, "line %d: modem change ", l);
++    sim_debug_bits (DBG_MDM, DUVDPTR, duv_rxcsr_bits, (uint32)oldm, (uint32)newm, TRUE);
++    duv_update_ints (l);
++    }
++}
++
++/* Interrupts.  A request is made when its condition (flag and enable)
++   becomes true, and withdrawn when the condition goes away; the
++   acknowledge takes it (the flag stays). */
++
++static void duv_update_ints (int32 l)
++{
++DUVLINE *dl = &duv_line[l];
++t_bool rx = ((dl->rxcsr & RXCSR_M_RXDONE) && (dl->rxcsr & RXCSR_M_RXIE)) ||
++            ((dl->rxcsr & RXCSR_M_DSCHNG) && (dl->rxcsr & RXCSR_M_DSIE));
++t_bool tx = ((dl->txcsr & TXCSR_M_TXDONE) && (dl->txcsr & TXCSR_M_TXIE)) ||
++            ((dl->txcsr & TXCSR_M_DNA) && (dl->txcsr & TXCSR_M_DNAIE));
++
++if (rx && !dl->rxcond) {
++    duv_rxi |= (1u << l);
++    sim_debug (DBG_INT, DUVDPTR, "line %d: receiver interrupt request\n", l);
++    }
++if (!rx)
++    duv_rxi &= ~(1u << l);
++if (tx && !dl->txcond) {
++    duv_txi |= (1u << l);
++    sim_debug (DBG_INT, DUVDPTR, "line %d: transmitter interrupt request\n", l);
++    }
++if (!tx)
++    duv_txi &= ~(1u << l);
++dl->rxcond = rx;
++dl->txcond = tx;
++if (duv_rxi) SET_INT (DUVRX); else CLR_INT (DUVRX);
++if (duv_txi) SET_INT (DUVTX); else CLR_INT (DUVTX);
++}
++
++static int32 duv_rxinta (void)
++{
++int32 l;
++
++for (l = 0; l < duv_desc.lines; l++)
++    if (duv_rxi & (1u << l)) {
++        duv_rxi &= ~(1u << l);
++        if (duv_rxi == 0)
++            CLR_INT (DUVRX);
++        sim_debug (DBG_INT, DUVDPTR, "line %d: receiver interrupt, vector 0%o\n", l, duv_dib.vec + (l * 010));
++        return duv_dib.vec + (l * 010);
++        }
++return 0;
++}
++
++static int32 duv_txinta (void)
++{
++int32 l;
++
++for (l = 0; l < duv_desc.lines; l++)
++    if (duv_txi & (1u << l)) {
++        duv_txi &= ~(1u << l);
++        if (duv_txi == 0)
++            CLR_INT (DUVTX);
++        sim_debug (DBG_INT, DUVDPTR, "line %d: transmitter interrupt, vector 0%o\n", l, duv_dib.vec + 4 + (l * 010));
++        return duv_dib.vec + 4 + (l * 010);
++        }
++return 0;
++}
++
++/* A character arrives in the receiver (both engines): data (word length
++   bits), its parity bit or -1, a framing error (isochronous stop bit).
++   Strip sync, overrun and the error bits as the manual describes. */
++
++static void duv_rx_char (int32 l, uint32 data, int32 par, t_bool frmerr)
++{
++DUVLINE *dl = &duv_line[l];
++int32 wl = duv_wlen (l);
++uint32 mask = (1u << wl) - 1;
++uint16 errs = 0, chr;
++
++data &= mask;
++chr = (uint16)data;
++if (duv_parity (l)) {
++    if (par < 0)
++        par = 0;
++    if (par != duv_parbit (l, data))
++        errs |= RXDBUF_M_PARERR;
++    if (wl < 8)                                 /* parity bit in the next free bit */
++        chr |= (uint16)(par << wl);
++    }
++if (frmerr)
++    errs |= RXDBUF_M_FRMERR;
++if ((dl->rxcsr & RXCSR_M_STRSYN) && (errs == 0) && (data == (dl->parcsr & PARCSR_M_SYNC & mask))) {
++    if (dl->rxcsr & RXCSR_M_RXDONE)             /* the unread character is overwritten */
++        dl->rxdbuf |= RXDBUF_M_OVRN | RXDBUF_M_RXERR;
++    dl->rxdbuf = (dl->rxdbuf & ~RXDBUF_M_DATA) | chr;   /* held, but no RX done */
++    sim_debug (DBG_CHR, DUVDPTR, "line %d: RX sync 0%03o stripped\n", l, chr);
++    return;
++    }
++if (dl->rxcsr & RXCSR_M_RXDONE)
++    errs |= RXDBUF_M_OVRN;
++if (errs)
++    errs |= RXDBUF_M_RXERR;
++dl->rxdbuf = chr | errs;
++dl->rxcsr |= RXCSR_M_RXDONE;
++sim_debug (DBG_CHR, DUVDPTR, "line %d: RX 0%03o%s%s%s\n", l, chr,
++           (errs & RXDBUF_M_OVRN) ? " overrun" : "", (errs & RXDBUF_M_PARERR) ? " parity error" : "",
++           (errs & RXDBUF_M_FRMERR) ? " framing error" : "");
++duv_update_ints (l);
++}
++
++/* Transmitter, normal mode: the DDCMP framer.  Characters that leave the
++   shift register come here.  Outside a message, everything but SOH, ENQ
++   and DLE (sync, fill, pad, the rest of a program's buffer) is not
++   sent; a message ends after its header (ENQ) or its data and data CRC
++   and is then sent as one packet.  A message whose header CRC is wrong
++   is not sent: the peer would drop it, and a wrong count would break the
++   framing of the TCP stream. */
++
++static void duv_tx_abort (int32 l, const char *why)
++{
++DUVLINE *dl = &duv_line[l];
++
++if ((dl->flen > 0) && !dl->fpending) {
++    sim_debug (DBG_PKT, DUVDPTR, "line %d: unfinished message of %d bytes dropped (%s)\n", l, dl->flen, why);
++    ++dl->txdrop;
++    dl->flen = 0;
++    }
++}
++
++static void duv_tx_send (int32 l)
++{
++DUVLINE *dl = &duv_line[l];
++TMLN *lp = &duv_ldsc[l];
++t_stat r;
++
++if (!lp->conn) {
++    sim_debug (DBG_PKT, DUVDPTR, "line %d: %d byte message, line not connected (dropped)\n", l, dl->flen);
++    ++dl->txdrop;
++    dl->flen = 0;
++    dl->fpending = FALSE;
++    return;
++    }
++r = ddcmp_tmxr_put_packet_ln (lp, dl->fbuf, dl->flen, dl->corruption);
++if (r == SCPE_STALL) {                          /* previous packet still going: retry at the poll */
++    dl->fpending = TRUE;
++    return;
++    }
++++dl->txmsgs;
++dl->flen = 0;
++dl->fpending = FALSE;
++}
++
++static void duv_tx_char (int32 l, uint8 c)
++{
++DUVLINE *dl = &duv_line[l];
++size_t size;
++
++sim_debug (DBG_CHR, DUVDPTR, "line %d: TX 0%03o\n", l, c);
++if (dl->fpending) {                             /* the line still has the last message */
++    sim_debug (DBG_PKT, DUVDPTR, "line %d: character 0%03o lost, previous message not yet sent\n", l, c);
++    return;
++    }
++if (dl->flen == 0) {                            /* between messages */
++    if ((c != DDCMP_SOH) && (c != DDCMP_ENQ) && (c != DDCMP_DLE))
++        return;
++    }
++if (dl->fbuf == NULL)
++    dl->fbuf = (uint8 *)calloc (DUV_MAXMSG, 1);
++dl->fbuf[dl->flen++] = c;
++if ((dl->flen == DDCMP_HEADER_SIZE) && (ddcmp_crc16 (0, dl->fbuf, DDCMP_HEADER_SIZE) != 0)) {
++    sim_debug (DBG_PKT, DUVDPTR, "line %d: message header with a bad CRC not sent\n", l);
++    ++dl->txdrop;
++    dl->flen = 0;
++    return;
++    }
++size = ddcmp_msg_size (dl->fbuf, dl->flen);
++if (size && (dl->flen >= size))
++    duv_tx_send (l);
++}
++
++/* Transmitter, normal mode: character boundary event (line unit).  The
++   holding register goes into the shift register (TX done); if it is
++   empty in synchronous mode the sync register goes out as fill (DNA). */
++
++static t_stat duv_tx_svc (UNIT *uptr)
++{
++int32 l = (int32)(uptr - duv_units);
++DUVLINE *dl = &duv_line[l];
++
++if (duv_maint (l) == MAINT_SYSTEST) {           /* system test clock: half a bit per event */
++    if (dl->b_clkphase == 0)
++        duv_bit_txclock (l);
++    else
++        duv_bit_rxclock (l);
++    dl->b_clkphase ^= 1;
++    if (dl->sysclk)
++        sim_activate (uptr, (int32)(((double)tmr_poll * clk_tps) / (2.0 * DUV_TSTCLK)) + 1);
++    return SCPE_OK;
++    }
++if (duv_maint (l) != MAINT_NORMAL)
++    return SCPE_OK;
++if (!(dl->txcsr & TXCSR_M_SEND)) {              /* transmitter idle */
++    dl->tx_busy = FALSE;
++    return SCPE_OK;
++    }
++if (dl->hold_full) {                            /* next character into the shift register */
++    uint8 c = (uint8)(dl->txdbuf & ((1u << duv_wlen (l)) - 1));
++
++    if (duv_parity (l) && (duv_wlen (l) < 8))
++        c |= (uint8)(duv_parbit (l, c) << duv_wlen (l));
++    dl->hold_full = FALSE;
++    dl->tx_busy = TRUE;
++    dl->txcsr |= TXCSR_M_TXDONE;
++    duv_tx_char (l, c);
++    sim_activate (uptr, duv_ctime (l));
++    }
++else
++    if (dl->tx_busy && duv_syncmode (l)) {      /* empty: fill character, DNA */
++        t_bool dna_was = (dl->txcsr & TXCSR_M_DNA) != 0;
++
++        duv_tx_char (l, (uint8)(dl->parcsr & PARCSR_M_SYNC));
++        dl->txcsr |= TXCSR_M_DNA;
++        if (dna_was)                            /* nobody looked: no more events until */
++            dl->tx_fillpause = TRUE;            /*   TXCSR is read or TXDBUF loaded */
++        else
++            sim_activate (uptr, duv_ctime (l));
++        }
++    else
++        dl->tx_busy = FALSE;                    /* isochronous: the line pauses */
++duv_update_ints (l);
++return SCPE_OK;
++}
++
++/* Receiver, normal mode: take the next message from the line when the
++   receiver is enabled and idle.  In internal sync mode the sync
++   characters that precede a message on a real line give receiver
++   active; the message is followed by DUV_TRAILSYN fill characters. */
++
++static void duv_rx_start (int32 l)
++{
++DUVLINE *dl = &duv_line[l];
++TMLN *lp = &duv_ldsc[l];
++const uint8 *buf;
++uint16 size;
++int32 i;
++
++if (dl->rlen || !duv_rx_enabled (l) || (duv_maint (l) != MAINT_NORMAL) || !lp->conn)
++    return;
++if ((ddcmp_tmxr_get_packet_ln (lp, &buf, &size, dl->corruption) != SCPE_OK) || (buf == NULL))
++    return;
++if (dl->rbuf == NULL)
++    dl->rbuf = (uint8 *)calloc (DUV_MAXMSG + DUV_TRAILSYN, 1);
++if (size > DUV_MAXMSG)
++    size = DUV_MAXMSG;
++memcpy (dl->rbuf, buf, size);
++for (i = 0; i < DUV_TRAILSYN; i++)
++    dl->rbuf[size + i] = DDCMP_SYN;
++dl->rlen = size + DUV_TRAILSYN;
++dl->rpos = 0;
++++dl->rxmsgs;
++if (duv_mode (l) == MODE_INTSYN)
++    dl->rxcsr |= RXCSR_M_RXACT;                 /* synchronized by the leading sync characters */
++sim_activate (DUV_RXUNIT (l), duv_ctime (l));
++}
++
++static t_stat duv_rx_svc (UNIT *uptr)
++{
++int32 l = (int32)(uptr - DUV_RXUNIT (0));
++DUVLINE *dl = &duv_line[l];
++uint8 c;
++
++if ((dl->rlen == 0) || (duv_maint (l) != MAINT_NORMAL))
++    return SCPE_OK;
++if (!duv_rx_enabled (l)) {                      /* receiver turned off meanwhile */
++    dl->rlen = dl->rpos = 0;
++    return SCPE_OK;
++    }
++c = dl->rbuf[dl->rpos++];
++if (duv_parity (l) && (duv_wlen (l) < 8))
++    duv_rx_char (l, c, (c >> duv_wlen (l)) & 1, FALSE);
++else
++    duv_rx_char (l, c, duv_parity (l) ? duv_parbit (l, c) : -1, FALSE);
++if (dl->rpos < dl->rlen)
++    sim_activate (uptr, duv_ctime (l));
++else {                                          /* end of message: the line is idle, */
++    dl->rlen = dl->rpos = 0;                    /*   an internal sync receiver hunts again */
++    duv_rx_start (l);
++    }
++return SCPE_OK;
++}
++
++/* Bit-level engine for the maintenance modes.  Characters go out least
++   significant bit first; synchronous: data bits and parity, back to back
++   (fill and DNA when the holding register is empty); isochronous: start
++   bit, data, parity, stop bit, mark when idle.  The receiver's input is
++   the transmitter output (space while BREAK is set) ORed with MAINT DATA
++   in the loop modes, the transmitter output in system test. */
++
++static void duv_bit_reset (int32 l)
++{
++DUVLINE *dl = &duv_line[l];
++
++dl->b_rxsh = 0;
++dl->b_rxcnt = 0;
++dl->b_rxstate = ((duv_mode (l) == MODE_EXTSYN) && (dl->rxcsr & RXCSR_M_SCHSYN)) ? 2 : 0;
++}
++
++static int32 duv_bit_txoutput (int32 l)
++{
++DUVLINE *dl = &duv_line[l];
++
++if (dl->txcsr & TXCSR_M_BREAK)
++    return 0;
++return dl->b_txout;
++}
++
++static int32 duv_bit_rxinput (int32 l)
++{
++DUVLINE *dl = &duv_line[l];
++int32 in = duv_bit_txoutput (l);
++
++if ((duv_maint (l) == MAINT_INTLOOP) || (duv_maint (l) == MAINT_EXTLOOP))
++    in |= (dl->txcsr & TXCSR_M_MDATA) ? 1 : 0;
++return in;
++}
++
++static void duv_bit_txclock (int32 l)           /* positive clock edge: next bit out */
++{
++DUVLINE *dl = &duv_line[l];
++int32 wl = duv_wlen (l);
++uint32 seq, c;
++int32 n;
++
++if (dl->b_txn == 0) {                           /* character done: load the next */
++    if (!(dl->txcsr & TXCSR_M_SEND)) {
++        dl->b_txact = FALSE;
++        dl->b_txout = 1;                        /* mark hold */
++        return;
++        }
++    if (dl->hold_full) {
++        c = dl->txdbuf;
++        dl->hold_full = FALSE;
++        dl->txcsr |= TXCSR_M_TXDONE;
++        }
++    else
++        if (dl->b_txact && duv_syncmode (l)) {
++            c = dl->parcsr & PARCSR_M_SYNC;
++            dl->txcsr |= TXCSR_M_DNA;
++            }
++        else {
++            dl->b_txout = 1;
++            return;
++            }
++    c &= (1u << wl) - 1;
++    seq = c;
++    n = wl;
++    if (duv_parity (l)) {
++        seq |= (uint32)duv_parbit (l, c) << n;
++        n++;
++        }
++    if (!duv_syncmode (l)) {                    /* start bit, stop bit */
++        seq = (seq << 1) | (1u << (n + 1));
++        n += 2;
++        }
++    dl->b_txseq = seq;
++    dl->b_txn = n;
++    dl->b_txact = TRUE;
++    sim_debug (DBG_BIT, DUVDPTR, "line %d: TX character 0%03o, %d bits\n", l, c, n);
++    duv_update_ints (l);
++    }
++dl->b_txout = dl->b_txseq & 1;
++dl->b_txseq >>= 1;
++dl->b_txn--;
++sim_debug (DBG_BIT, DUVDPTR, "line %d: TX bit %d\n", l, dl->b_txout);
++}
++
++static void duv_bit_rxclock (int32 l)           /* negative clock edge: sample the input */
++{
++DUVLINE *dl = &duv_line[l];
++int32 wl = duv_wlen (l);
++int32 n = wl + (duv_parity (l) ? 1 : 0);
++uint32 sync = dl->parcsr & PARCSR_M_SYNC & ((1u << wl) - 1);
++int32 bit = duv_bit_rxinput (l);
++
++if (!duv_rx_enabled (l))
++    return;
++sim_debug (DBG_BIT, DUVDPTR, "line %d: RX bit %d (state %d)\n", l, bit, dl->b_rxstate);
++switch (duv_mode (l)) {
++
++    case MODE_INTSYN:
++    case MODE_EXTSYN:
++        dl->b_rxsh = (dl->b_rxsh >> 1) | ((uint32)bit << (n - 1));
++        if (dl->b_rxstate == 0) {               /* hunting: a sync character in the last n bits */
++            if ((dl->b_rxsh & ((1u << wl) - 1)) == sync) {
++                if (dl->onesync) {
++                    dl->b_rxstate = 2;
++                    dl->rxcsr |= RXCSR_M_RXACT;
++                    sim_debug (DBG_BIT, DUVDPTR, "line %d: synchronized (one sync character)\n", l);
++                    }
++                else
++                    dl->b_rxstate = 1;
++                dl->b_rxcnt = 0;
++                }
++            return;
++            }
++        if (dl->b_rxstate == 1) {               /* the second sync character must follow */
++            if (++dl->b_rxcnt < n)
++                return;
++            dl->b_rxcnt = 0;
++            if ((dl->b_rxsh & ((1u << wl) - 1)) == sync) {
++                dl->b_rxstate = 2;
++                dl->rxcsr |= RXCSR_M_RXACT;
++                sim_debug (DBG_BIT, DUVDPTR, "line %d: synchronized (two sync characters)\n", l);
++                }
++            else
++                dl->b_rxstate = 0;              /* not contiguous: hunt again */
++            return;
++            }
++        if (++dl->b_rxcnt < n)                  /* framing */
++            return;
++        dl->b_rxcnt = 0;
++        duv_rx_char (l, dl->b_rxsh & ((1u << wl) - 1),
++                     duv_parity (l) ? (int32)((dl->b_rxsh >> wl) & 1) : -1, FALSE);
++        return;
++
++    case MODE_ISO:
++        if (dl->b_rxstate != 3) {               /* waiting for a start bit */
++            if (bit == 0) {
++                dl->b_rxstate = 3;
++                dl->b_rxcnt = 0;
++                dl->b_rxsh = 0;
++                }
++            return;
++            }
++        if (dl->b_rxcnt < n) {                  /* data and parity */
++            dl->b_rxsh |= (uint32)bit << dl->b_rxcnt;
++            dl->b_rxcnt++;
++            return;
++            }
++        dl->b_rxstate = 0;                      /* stop bit */
++        duv_rx_char (l, dl->b_rxsh & ((1u << wl) - 1),
++                     duv_parity (l) ? (int32)((dl->b_rxsh >> wl) & 1) : -1, bit == 0);
++        return;
++
++    default:                                    /* illegal mode: nothing framed */
++        return;
++    }
++}
++
++/* Poll: connections, line input, a message for an idle receiver,
++   a message waiting to be sent */
++
++static t_stat duv_poll_svc (UNIT *uptr)
++{
++int32 l, active = 0, attached = 0;
++
++(void)tmxr_poll_conn (&duv_desc);
++tmxr_poll_rx (&duv_desc);
++tmxr_poll_tx (&duv_desc);
++for (l = 0; l < duv_desc.lines; l++) {
++    TMLN *lp = &duv_ldsc[l];
++    DUVLINE *dl = &duv_line[l];
++
++    if (duv_units[l].flags & UNIT_ATT)
++        ++attached;
++    if (lp->conn)
++        ++active;
++    duv_get_modem (l);
++    if (tmxr_tpbusyln (lp))
++        tmxr_send_buffered_data (lp);
++    if (dl->fpending)
++        duv_tx_send (l);
++    if (duv_maint (l) == MAINT_NORMAL)
++        duv_rx_start (l);
++    }
++if (active)
++    sim_clock_coschedule (uptr, tmxr_poll);
++else
++    if (attached)
++        sim_activate_after (uptr, DUV_CONNECT_POLL * 1000000);
++return SCPE_OK;
++}
++
++/* Clear: BUS INIT and master reset (the manual's CLR): registers and
++   transmitter and receiver to their initial state; RXCSR 3-1 only with
++   the optional clear switch (DUV11 SW1, DU11 W4). */
++
++static void duv_clear (int32 l)
++{
++DUVLINE *dl = &duv_line[l];
++uint16 keep = dl->clropt ? 0 : (dl->rxcsr & RXCSR_OPTCLR);
++uint16 old = dl->rxcsr;
++
++dl->rxcsr = (dl->rxcsr & RXCSR_MODEM) | keep;
++dl->rxdbuf = 0377;                              /* all ones */
++dl->parcsr = 0377;                              /* sync register all ones */
++dl->txcsr = TXCSR_M_TXDONE;
++dl->txdbuf = 0377;
++dl->hold_full = dl->tx_busy = dl->tx_fillpause = FALSE;
++duv_tx_abort (l, "clear");
++dl->rlen = dl->rpos = 0;
++dl->b_txn = 0;
++dl->b_txout = 1;
++dl->b_txact = FALSE;
++dl->b_clkphase = 0;
++duv_bit_reset (l);
++sim_cancel (duv_units + l);
++sim_cancel (DUV_RXUNIT (l));
++if (duv_ldsc) {
++    tmxr_set_line_loopback (&duv_ldsc[l], FALSE);
++    if ((old ^ dl->rxcsr) & (RXCSR_M_DTR|RXCSR_M_RTS))
++        duv_set_modem (l);
++    }
++dl->rxcond = dl->txcond = FALSE;
++duv_rxi &= ~(1u << l);
++duv_txi &= ~(1u << l);
++duv_update_ints (l);
++}
++
++static t_stat duv_reset (DEVICE *dptr)
++{
++int32 l, attached = 0;
++t_stat r;
++static t_bool first = TRUE;
++
++sim_debug (DBG_TRC, dptr, "duv_reset()\n");
++if (((UNIBUS) && (dptr == &duv_dev)) || ((!UNIBUS) && (dptr == &du_dev))) {
++    if (!(dptr->flags & DEV_DIS)) {             /* the other bus's device */
++        sim_printf ("Can't enable %s device on %s system\n", (dptr == &du_dev) ? "Unibus" : "Qbus",
++                    (UNIBUS) ? "Unibus" : "Qbus");
++        dptr->flags |= DEV_DIS;
++        return SCPE_ARG;
++        }
++    return SCPE_OK;
++    }
++duv_desc.packet = TRUE;
++duv_desc.buffered = 16384;
++if (first) {                                    /* first time: units, lines, switches */
++    first = FALSE;
++    duv_desc.ldsc = duv_ldsc = (TMLN *)calloc (DUV_LINES, sizeof (*duv_ldsc));
++    for (l = 0; l < DUV_LINES; l++) {
++        duv_units[l] = duv_unit_template;
++        if (l >= duv_desc.lines)
++            duv_units[l].flags |= UNIT_DIS;
++        *DUV_RXUNIT (l) = duv_rxunit_template;
++        duv_line[l].clropt = TRUE;              /* Ulli: optional clear on (DU11 W4 installed) */
++        duv_line[l].onesync = FALSE;            /* two sync characters */
++        duv_line[l].sysclk = TRUE;
++        }
++    *DUV_POLLUNIT = duv_poll_unit_template;
++    }
++for (l = 0; l < duv_desc.lines; l++) {
++    duv_clear (l);                              /* BUS INIT */
++    if (duv_units[l].flags & UNIT_ATT)
++        ++attached;
++    }
++duv_rxi = duv_txi = 0;
++CLR_INT (DUVRX);
++CLR_INT (DUVTX);
++tmxr_set_modem_control_passthru (&duv_desc);    /* we drive the modem lines */
++duv_desc.notelnet = TRUE;                       /* raw TCP */
++duv_desc.dptr = DUVDPTR;
++duv_desc.uptr = DUV_POLLUNIT;
++sim_cancel (DUV_POLLUNIT);
++r = auto_config (dptr->name, (dptr->flags & DEV_DIS) ? 0 : duv_desc.lines);
++if ((r == SCPE_OK) && attached)
++    sim_activate_after (DUV_POLLUNIT, DUV_CONNECT_POLL * 1000000);
++return r;
++}
++
++/* ATTACH: port{,CONNECT=host:port} as the DUP */
++
++static t_stat duv_attach (UNIT *uptr, CONST char *cptr)
++{
++int32 l = (int32)(uptr - duv_units);
++char attach_string[512];
++t_stat r;
++
++if (!cptr || !*cptr)
++    return SCPE_ARG;
++if ((l < 0) || (l >= duv_desc.lines) || !(uptr->flags & UNIT_ATTABLE))
++    return SCPE_NOATT;
++snprintf (attach_string, sizeof (attach_string), "Line=%d,%s", l, cptr);
++r = tmxr_open_master (&duv_desc, attach_string);
++free (uptr->filename);
++uptr->filename = tmxr_line_attach_string (&duv_ldsc[l]);
++if (r != SCPE_OK)
++    return r;
++uptr->flags |= UNIT_ATT;
++duv_set_modem (l);
++sim_activate_after (DUV_POLLUNIT, DUV_CONNECT_POLL * 1000000);
++return SCPE_OK;
++}
++
++static t_stat duv_detach (UNIT *uptr)
++{
++int32 l = (int32)(uptr - duv_units);
++int32 i, attached = 0;
++t_stat r;
++
++if (!(uptr->flags & UNIT_ATT))
++    return SCPE_OK;
++uptr->flags &= ~UNIT_ATT;
++for (i = 0; i < duv_desc.lines; i++)
++    if (duv_units[i].flags & UNIT_ATT)
++        ++attached;
++if (!attached)
++    sim_cancel (DUV_POLLUNIT);
++r = tmxr_detach_ln (&duv_ldsc[l]);
++free (uptr->filename);
++uptr->filename = NULL;
++duv_line[l].flen = 0;
++duv_line[l].fpending = FALSE;
++duv_line[l].rlen = duv_line[l].rpos = 0;
++sim_cancel (DUV_RXUNIT (l));
++return r;
++}
++
++/* SET LINES */
++
++static t_stat duv_setnl (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
++{
++DEVICE *dptr = DUVDPTR;
++int32 newln, l;
++t_stat r;
++
++if (cptr == NULL)
++    return SCPE_ARG;
++newln = (int32) get_uint (cptr, 10, DUV_LINES, &r);
++if ((r != SCPE_OK) || (newln == duv_desc.lines))
++    return r;
++if (newln == 0)
++    return SCPE_ARG;
++for (l = newln; l < duv_desc.lines; l++)
++    if (duv_units[l].flags & UNIT_ATT)
++        return sim_messagef (SCPE_ALATT, "%s%d is attached; detach it first\n", dptr->name, l);
++for (l = 0; l < DUV_LINES; l++)
++    if (l < newln)
++        duv_units[l].flags &= ~UNIT_DIS;
++    else {
++        duv_units[l].flags |= UNIT_DIS;
++        sim_cancel (duv_units + l);
++        sim_cancel (DUV_RXUNIT (l));
++        }
++duv_desc.lines = newln;
++duv_dib.lnt = newln * IOLN_DUV;
++return duv_reset (dptr);
++}
++
++/* SET/SHOW SPEED, CORRUPTION, switches, statistics */
++
++static t_stat duv_setspeed (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
++{
++int32 l = (int32)(uptr - duv_units);
++t_stat r;
++uint32 s;
++
++if (cptr == NULL)
++    return SCPE_ARG;
++s = (uint32) get_uint (cptr, 10, 100000000, &r);
++if (r != SCPE_OK)
++    return r;
++duv_line[l].speed = s;
++return SCPE_OK;
++}
++
++static t_stat duv_showspeed (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
++{
++int32 l = (int32)(uptr - duv_units);
++
++if (duv_line[l].speed)
++    fprintf (st, "speed=%d bits/sec", duv_line[l].speed);
++else
++    fprintf (st, "speed=0 (unrestricted)");
++return SCPE_OK;
++}
++
++static t_stat duv_setcorrupt (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
++{
++int32 l = (int32)(uptr - duv_units);
++t_stat r;
++int32 a;
++
++if (cptr == NULL)
++    return SCPE_ARG;
++a = (int32) get_uint (cptr, 10, 999, &r);
++if (r != SCPE_OK)
++    return r;
++duv_line[l].corruption = a;
++return SCPE_OK;
++}
++
++static t_stat duv_showcorrupt (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
++{
++int32 l = (int32)(uptr - duv_units);
++
++if (duv_line[l].corruption)
++    fprintf (st, "Corruption=%d milligulps (%.1f%% of messages processed)",
++             duv_line[l].corruption, ((double)duv_line[l].corruption) / 10.0);
++else
++    fprintf (st, "No Corruption");
++return SCPE_OK;
++}
++
++static t_stat duv_setsw (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
++{
++int32 l = (int32)(uptr - duv_units);
++
++if (cptr)
++    return SCPE_ARG;
++switch (val >> 1) {
++    case 0: duv_line[l].clropt = val & 1;  break;
++    case 1: duv_line[l].onesync = val & 1; break;
++    case 2: duv_line[l].sysclk = val & 1;  break;
++    }
++return SCPE_OK;
++}
++
++static t_stat duv_showsw (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
++{
++int32 l = (int32)(uptr - duv_units);
++
++fprintf (st, "%s, %s, %s\n", duv_line[l].clropt ? "CLEAR" : "NOCLEAR",
++         duv_line[l].onesync ? "ONESYNC" : "TWOSYNC", duv_line[l].sysclk ? "SYSCLOCK" : "NOSYSCLOCK");
++return SCPE_OK;
++}
++
++static t_stat duv_showstats (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
++{
++int32 l = (int32)(uptr - duv_units);
++
++fprintf (st, "messages sent=%u, dropped=%u, received=%u\n",
++         duv_line[l].txmsgs, duv_line[l].txdrop, duv_line[l].rxmsgs);
++return SCPE_OK;
++}
++
++#if defined (VM_PDP11)
++/* SET/SHOW PROGRAM: the MOP program type BOOT asks for */
++
++static const char *duv_progname[] = { "SECONDARY", "TERTIARY", "SYSTEM" };
++
++static t_stat duv_setprogram (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
++{
++int32 l = (int32)(uptr - duv_units);
++uint8 i;
++
++if ((cptr == NULL) || (*cptr == 0))
++    return SCPE_ARG;
++for (i = 0; i < 3; i++)
++    if (MATCH_CMD (cptr, duv_progname[i]) == 0) {
++        duv_progtype[l] = i;
++        return SCPE_OK;
++        }
++return SCPE_ARG;
++}
++
++static t_stat duv_showprogram (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
++{
++int32 l = (int32)(uptr - duv_units);
++
++fprintf (st, "program=%s", duv_progname[duv_progtype[l] % 3]);
++return SCPE_OK;
++}
++
++/* BOOT DUVn / BOOT DUn (PDP-11).  The board has no boot logic (no
++   processor, no ROM); DEC's down-line load over it needs a primary
++   loader in the host, which then gets DEC's SECDUV.SYS (or SECDU.SYS:
++   the same) and TERDUV.SYS.  BOOT copies a MOP bootstrap written for SIMH
++   (pdp11_duv_boot.mac, position independent) to the 8 KB below 160000
++   (or below the end of memory) and starts it: master reset, PARCSR
++   internal sync, 8 bits, sync 226, DTR and RTS; Request Program in a
++   DDCMP maintenance message with device type 2 (the DU11's, which DEC's
++   DUV11 loaders use too) and the program type of SET PROGRAM, framing
++   and CRCs in software; it stores the Memory Loads below itself and
++   starts the program with R1 = CSR, SP = 1000, the line set up as
++   SECDUV expects it.  A request without an answer is sent again after
++   about 5 s of simulated time. */
++
++static t_stat duv_boot (int32 unitno, DEVICE *dptr)
++{
++uint32 top = (MEMSIZE < 0160000) ? MEMSIZE : 0160000;  /* no memory management */
++uint32 base, csr, ticks;
++double ips = sim_timer_inst_per_sec ();
++size_t i;
++
++if ((unitno < 0) || (unitno >= duv_desc.lines))
++    return SCPE_ARG;
++if (!(duv_units[unitno].flags & UNIT_ATT))
++    return sim_messagef (SCPE_UNATT, "%s%d is not attached to its line\n", dptr->name, unitno);
++if (top < 2 * DUVB_AREA)
++    return sim_messagef (SCPE_ARG, "BOOT %s needs at least %d KB of memory\n", dptr->name, (2 * DUVB_AREA) >> 10);
++base = top - DUVB_AREA;
++csr = (duv_dib.ba + (IOLN_DUV * unitno)) & 0177777;
++for (i = 0; i < sizeof (duv_boot_code) / sizeof (duv_boot_code[0]); i++)
++    WrMemW (base + (2 * i), duv_boot_code[i]);
++WrMemW (base + DUVB_CSR, csr);
++WrMemW (base + DUVB_DEVT, 2 | (duv_progtype[unitno] << 8));     /* MOP device type 2: DU11 */
++ticks = (ips > 0.0) ? (uint32)((ips * 5.0) / DUVB_LOOP) : 0;
++if (ticks < 1)
++    ticks = 1;
++if (ticks > 0177777)
++    ticks = 0177777;
++WrMemW (base + DUVB_TICKS, ticks);
++sim_debug (DBG_TRC, dptr, "%s%d: BOOT: MOP bootstrap at %06o, CSR %06o, device type 2, program type %d, wait loops %d\n",
++           dptr->name, unitno, base, csr, duv_progtype[unitno], ticks);
++cpu_set_boot (base);
++return SCPE_OK;
++}
++#endif
++
++/* HELP */
++
++static t_stat duv_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++const char helpString[] =
++ /* The '*'s in the next line represent the standard text width of a help line */
++     /****************************************************************************/
++    " The %1s is a single line synchronous interface of the %2s.  It is\n"
++    " character oriented: synchronous with internal or external character\n"
++    " synchronization, or isochronous (start and stop bit), 5 to 8 data bits\n"
++    " with optional parity.  It has no CRC hardware and does no message\n"
++    " framing: the program sends and receives every character of a protocol\n"
++    " such as DDCMP, the sync characters and CRCs included.  The DU11\n"
++    " (Unibus, device DU) and the DUV11 (Qbus, device DUV) are the same\n"
++    " interface for the program; DEC's DECnet software drives both with one\n"
++    " driver.\n"
++    "1 Hardware Description\n"
++    " Five registers in four words: RXCSR (receiver and modem status), RXDBUF\n"
++    " (received character and errors; the same address written is PARCSR: mode,\n"
++    " word length, parity, sync character), TXCSR (transmitter, maintenance\n"
++    " modes, master reset) and TXDBUF (character to send).  Two interrupt\n"
++    " vectors per line, receiver first.  The CSR and vectors float (DU11/DUV11\n"
++    " rank of the floating address table).\n"
++    "2 $Registers\n"
++    "1 Configuration\n"
++    " The device is disabled by default:\n"
++    "\n"
++    "+sim> SET %D ENABLE\n"
++    "2 $Set commands\n"
++    "3 Lines\n"
++    " Up to %3s lines (boards), with consecutive CSRs and vectors:\n"
++    "\n"
++    "+sim> SET %D LINES=n\n"
++    "3 Switches\n"
++    " The option switches of the board (DUV11 switch pack E55, DU11 jumpers):\n"
++    "\n"
++    "+sim> SET %U CLEAR\n"
++    "++INIT and master reset clear DTR, RTS and SEC XMIT (DUV11 SW1 on,\n"
++    "++DU11 W4 installed; the default)\n"
++    "+sim> SET %U NOCLEAR\n"
++    "++INIT and master reset keep them\n"
++    "+sim> SET %U TWOSYNC\n"
++    "++the receiver synchronizes on two contiguous sync characters (the\n"
++    "++default)\n"
++    "+sim> SET %U ONESYNC\n"
++    "++on one sync character (DUV11 SW4 on, DU11 W2 installed)\n"
++    "+sim> SET %U SYSCLOCK\n"
++    "++the system test clock is there (DUV11 SW7 on; the default)\n"
++    "+sim> SET %U NOSYSCLOCK\n"
++    "++no system test clock\n"
++    "\n"
++    " SHOW %U SWITCHES displays them.  The sync character setting matters in\n"
++    " the maintenance modes only: on the line, messages arrive with their\n"
++    " sync characters already recognized.\n"
++    "3 Speed\n"
++    "+sim> SET %U SPEED=n\n"
++    "\n"
++    " n is the line's bit rate; it sets the character time, so a program that\n"
++    " is too slow sees overruns and fill characters (DNA) as on a real line.\n"
++    " SPEED=0 (the default) uses a short fixed character time.\n"
++    "3 Corruption\n"
++    "+sim> SET %U CORRUPTION=n\n"
++    "\n"
++    " Drops or corrupts a message with a probability of n times 0.1%%.\n"
++    "3 Program\n"
++    " The program BOOT asks the load host for (PDP-11 only):\n"
++    "\n"
++    "+sim> SET %U PROGRAM={SECONDARY|TERTIARY|SYSTEM}\n"
++    "\n"
++    " SECONDARY (the default) asks for the secondary loader (e.g. DEC's\n"
++    " SECDUV.SYS), which loads the tertiary loader (TERDUV.SYS), which loads\n"
++    " the system.  SYSTEM asks for the load file directly.\n"
++#define DUV_HLP_ATTACH "Configuration Attach"
++    "2 Attach\n"
++    " The line is a TCP connection to another simulator's synchronous device:\n"
++    "\n"
++    "+sim> ATTACH %U port{,CONNECT=peerhost:port}\n"
++    "\n"
++    " It carries whole DDCMP messages, as SIMH's DMC11, DMR11, DMP11, DMV11,\n"
++    " DUP11 and DPV11 do, so the other end can be any of them.  DTR and RTS\n"
++    " go to the line; DSR, CTS and carrier come from it.  DETACH %U ends it.\n"
++    "2 Examples\n"
++    " A PDP-11/73 with a DUV11 and a MicroVAX II with a DMV11:\n"
++    "\n"
++    " PDP-11\n"
++    "+sim> SET CPU 11/73\n"
++    "+sim> SET DUV ENABLE\n"
++    "+sim> ATTACH DUV0 21101,CONNECT=localhost:21102\n"
++    " MicroVAX II\n"
++    "+sim> SET DMV ENABLE\n"
++    "+sim> ATTACH DMV0 21102,CONNECT=localhost:21101\n"
++    "1 Operation\n"
++    " The transmitter sends the characters the program loads; when the\n"
++    " program is late in synchronous mode it sends the sync character as\n"
++    " fill and sets DNA, as the board does.  On the line only complete DDCMP\n"
++    " messages are sent: a message starts with SOH, ENQ or DLE and ends\n"
++    " after its header CRC (ENQ) or its data CRC.  Sync and fill characters\n"
++    " between messages are not sent; a message with a bad header CRC, or one\n"
++    " unfinished when SEND is cleared, is dropped (SHOW %U STATISTICS).\n"
++    "\n"
++    " The receiver takes a message from the line when search sync is set\n"
++    " (and no half-duplex transmission is going on) and delivers it a\n"
++    " character per character time, followed by two sync characters as line\n"
++    " fill.  In internal sync mode the message's sync characters set receiver\n"
++    " active; strip sync, overrun and parity work as on the board.  Messages\n"
++    " that arrive while the receiver is off wait on the line.\n"
++    "1 Maintenance\n"
++    " The maintenance modes of TXCSR bits 12-11 work bit by bit, as on the\n"
++    " board; nothing goes to the line in them:\n"
++    "\n"
++    "+Internal loop (01)\n"
++    "++Each pulse of the single step clock (TXCSR bit 13) clocks the\n"
++    "++transmitter (bit set: a bit goes out) and the receiver (bit\n"
++    "++cleared: it samples one).  The receiver input is the transmitter\n"
++    "++output (space while BREAK is set) ORed with MAINT DATA (bit 14);\n"
++    "++RX INP (bit 10) shows it.\n"
++    "+External loop (10)\n"
++    "++The same through the modem test connector (H315A, taken as\n"
++    "++installed): the clock is the inverted single step clock; the\n"
++    "++modem control lines are looped.\n"
++    "+System test (11)\n"
++    "++The board's 5 kHz test clock (SET %U SYSCLOCK) drives transmitter\n"
++    "++and receiver; the transmitter output goes into the receiver.\n"
++#if defined (VM_PDP11)
++    "1 Booting\n"
++    " The board has no boot logic: a down-line load needs a primary loader in\n"
++    " the PDP-11.  BOOT provides one, a MOP bootstrap written for SIMH:\n"
++    "\n"
++    "+sim> SET %D ENABLE\n"
++    "+sim> ATTACH %U port,CONNECT=loadhost:port\n"
++    "+sim> BOOT %U\n"
++    "\n"
++    " It sets the line up (internal sync, 8 bits, sync character 226, DTR,\n"
++    " RTS), sends MOP Request Program (device type 2, the DU11's, which DEC's\n"
++    " DUV11 loaders use too) in a DDCMP maintenance message, stores the\n"
++    " Memory Loads below itself (it uses the 8 KB below 160000 or below the\n"
++    " end of memory) and starts the loaded program with R1 = CSR and SP =\n"
++    " 1000.  Without an answer it asks again about every 5 seconds.  SET %U\n"
++    " PROGRAM selects what it asks for.\n"
++    "\n"
++    " The load host is a DECnet node at the other end of the line, e.g. VMS\n"
++    " on a MicroVAX II with a DMV11 whose circuit has SERVICE ENABLED:\n"
++    "\n"
++    "+DEFINE NODE 1.22 NAME PDPDUV SERVICE CIRCUIT DMP-0\n"
++    "+DEFINE NODE PDPDUV SERVICE DEVICE DU CPU PDP11\n"
++    "+DEFINE NODE PDPDUV SECONDARY LOADER SYS$SYSTEM:SECDUV.SYS\n"
++    "+DEFINE NODE PDPDUV TERTIARY LOADER SYS$SYSTEM:TERDUV.SYS\n"
++    "+DEFINE NODE PDPDUV LOAD FILE SYS$SYSTEM:PDPDUV.SYS\n"
++    "\n"
++    " SET %D DEBUG=TRC shows the start of the bootstrap.\n"
++#endif
++    "1 Monitoring\n"
++    "2 $Show commands\n"
++    "1 Debugging\n"
++    "+sim> SET %D DEBUG={REG;INT;CHR;BIT;PKT;DATA;XMT;RCV;MDM;CON;TRC;ASY}\n"
++    "\n"
++    "++REG     register reads and writes\n"
++    "++INT     interrupt requests and acknowledges\n"
++    "++CHR     characters through transmitter and receiver\n"
++    "++BIT     bits of the maintenance modes\n"
++    "++PKT     DDCMP messages (DATA: with their contents)\n"
++    "++MDM     modem signal changes\n"
++    "++CON     connections\n"
++    "1 Related Devices\n"
++    " DMC11, DMR11, DMP11 (DMC device), DMV11, DUP11, DPV11, KDP11 and the\n"
++    " VAX DMF32/DMB32 sync lines can be at the other end of the line.\n"
++    ;
++char devcount[16];
++
++snprintf (devcount, sizeof (devcount), "%d", DUV_LINES);
++return scp_help (st, dptr, uptr, flag, helpString, cptr,
++                 (UNIBUS) ? "DU11" : "DUV11", (UNIBUS) ? "Unibus" : "Qbus", devcount);
++}
++
++static t_stat duv_help_attach (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++return duv_help (st, dptr, uptr, flag, DUV_HLP_ATTACH);
++}
++
++static const char *duv_description (DEVICE *dptr)
++{
++return (dptr == &du_dev) ? "DU11 single line synchronous interface" :
++                           "DUV11 single line synchronous interface";
++}
+diff --git a/PDP11/pdp11_duv_boot.h b/PDP11/pdp11_duv_boot.h
+new file mode 100644
+index 00000000..a7da5040
+--- /dev/null
++++ b/PDP11/pdp11_duv_boot.h
+@@ -0,0 +1,78 @@
++/* pdp11_duv_boot.h: DU11/DUV11 MOP bootstrap for BOOT DUn/DUVn
++
++   Generated by tools/dmc_bootstrap/mkdmcboot.py (notes branch) from
++   pdp11_duv_boot.mac, assembled with the macro11 cross assembler.
++   Do not edit: change pdp11_duv_boot.mac and generate it again.
++
++   The program is position independent.  SIMH copies the words below
++   to the top of the low 56 KB of memory (DUVB_AREA bytes are used,
++   the receive buffer behind the copied words included), fills in
++   the parameters and starts it at its first word. */
++
++#define DUVB_AREA   020000     /* bytes of memory the bootstrap uses */
++#define DUVB_CSR    02        /* parameter: the board's CSR (word) */
++#define DUVB_DEVT   04        /* parameter: MOP device type (byte) */
++#define DUVB_PROGT  05        /* parameter: MOP program type (byte) */
++#define DUVB_TICKS  06        /* parameter: wait loops of about 5 s (word) */
++#define DUVB_LOOP   30000      /* instructions in one wait loop (10000 polls) */
++
++static const uint16 duv_boot_code[] = {
++    0000410, 0000000, 0000000, 0000000, 0000000, 0000000, 0000000, 0000000,
++    0000000, 0010704, 0162704, 0000024, 0010406, 0062706, 0001616, 0016705,
++    0177740, 0012765, 0000400, 0000004, 0012765, 0036226, 0000002, 0012765,
++    0000426, 0000000, 0005067, 0177720, 0010400, 0062700, 0001616, 0112720,
++    0000010, 0116720, 0177676, 0112720, 0000001, 0116720, 0177667, 0012767,
++    0000004, 0177666, 0005067, 0177670, 0004767, 0000520, 0016767, 0177646,
++    0177654, 0012703, 0023420, 0105765, 0000000, 0100413, 0077304, 0005367,
++    0177634, 0001367, 0005267, 0177630, 0026727, 0177624, 0000003, 0103754,
++    0000731, 0004767, 0000770, 0103755, 0111200, 0042700, 0177400, 0020027,
++    0000002, 0001415, 0020027, 0000000, 0001461, 0020027, 0000024, 0001476,
++    0020027, 0000006, 0001731, 0020027, 0000014, 0001726, 0000732, 0004767,
++    0000242, 0103413, 0001326, 0016701, 0177522, 0162701, 0000006, 0002721,
++    0004767, 0000272, 0103416, 0105267, 0177476, 0010400, 0062700, 0001616,
++    0112720, 0000012, 0116720, 0177460, 0105010, 0012767, 0000003, 0177452,
++    0000671, 0010400, 0062700, 0001616, 0112720, 0000012, 0116720, 0177430,
++    0112710, 0000001, 0012767, 0000003, 0177420, 0000654, 0004767, 0000124,
++    0001260, 0016701, 0177406, 0162701, 0000012, 0002653, 0004767, 0000156,
++    0103750, 0010203, 0062703, 0000006, 0060103, 0000415, 0004767, 0000064,
++    0001240, 0010203, 0062703, 0000002, 0112300, 0001405, 0112300, 0042700,
++    0177400, 0060003, 0000771, 0112300, 0042700, 0177400, 0112301, 0000301,
++    0105001, 0050100, 0010002, 0010501, 0012706, 0001000, 0012737, 0000340,
++    0177776, 0000112, 0116200, 0000001, 0042700, 0177400, 0001002, 0005067,
++    0177246, 0016701, 0177242, 0020001, 0001411, 0005301, 0042701, 0177400,
++    0020001, 0001003, 0000244, 0000261, 0000207, 0000241, 0000207, 0005762,
++    0000004, 0001022, 0016200, 0000002, 0010003, 0060103, 0103415, 0020304,
++    0101013, 0010203, 0062703, 0000006, 0010146, 0001403, 0112320, 0005301,
++    0001375, 0012601, 0000241, 0000207, 0000261, 0000207, 0010402, 0062702,
++    0001506, 0010203, 0112723, 0000220, 0016700, 0177116, 0052700, 0140000,
++    0110023, 0000300, 0110023, 0105023, 0105023, 0112723, 0000001, 0052765,
++    0000020, 0000004, 0012701, 0000004, 0012700, 0000226, 0004767, 0000122,
++    0077105, 0005067, 0000536, 0012701, 0000006, 0112200, 0004767, 0000076,
++    0077104, 0004767, 0000046, 0005067, 0000512, 0010402, 0062702, 0001616,
++    0016701, 0177006, 0112200, 0004767, 0000044, 0077104, 0004767, 0000014,
++    0004767, 0000050, 0042765, 0000020, 0000004, 0000207, 0016700, 0000444,
++    0004767, 0000016, 0016700, 0000434, 0000300, 0000167, 0000004, 0004767,
++    0000022, 0004767, 0000006, 0110065, 0000006, 0000207, 0105765, 0000004,
++    0100375, 0000207, 0010046, 0010146, 0010346, 0042700, 0177400, 0016701,
++    0000362, 0010103, 0040003, 0040100, 0050300, 0012703, 0000010, 0000241,
++    0006000, 0103006, 0012701, 0120001, 0040001, 0042700, 0120001, 0050100,
++    0077312, 0010067, 0000316, 0012603, 0012601, 0012600, 0000207, 0042765,
++    0000400, 0000000, 0010402, 0062702, 0001636, 0010203, 0005067, 0000264,
++    0012701, 0000010, 0004767, 0000176, 0103461, 0110023, 0077105, 0005767,
++    0000242, 0001054, 0121227, 0000005, 0001451, 0116201, 0000001, 0042701,
++    0177400, 0116200, 0000002, 0000300, 0105000, 0050001, 0042701, 0140000,
++    0010167, 0176510, 0062701, 0000002, 0005067, 0000170, 0020127, 0016132,
++    0101021, 0004767, 0000100, 0103422, 0110023, 0077105, 0005767, 0000144,
++    0001015, 0121227, 0000220, 0001012, 0062702, 0000010, 0004767, 0000024,
++    0000241, 0000207, 0004767, 0000036, 0103401, 0077104, 0004767, 0000004,
++    0000261, 0000207, 0042765, 0000020, 0000000, 0005765, 0000002, 0052765,
++    0000420, 0000000, 0000207, 0010146, 0012701, 0165140, 0105765, 0000000,
++    0100404, 0077104, 0012601, 0000261, 0000207, 0016500, 0000002, 0100407,
++    0042700, 0177400, 0004767, 0177414, 0012601, 0000241, 0000207, 0012601,
++    0000261, 0000207, 0000000, 0000000, 0000000, 0000000, 0000000, 0000000,
++    0000000, 0000000, 0000000, 0000000, 0000000, 0000000, 0000000, 0000000,
++    0000000, 0000000, 0000000, 0000000, 0000000, 0000000, 0000000, 0000000,
++    0000000, 0000000, 0000000, 0000000, 0000000, 0000000, 0000000, 0000000,
++    0000000, 0000000, 0000000, 0000000, 0000000, 0000000, 0000000, 0000000,
++    0000000, 0000000, 0000000, 0000000, 0000000, 0000000, 0000000,
++    };
+diff --git a/PDP11/pdp11_duv_boot.mac b/PDP11/pdp11_duv_boot.mac
+new file mode 100644
+index 00000000..76a660e9
+--- /dev/null
++++ b/PDP11/pdp11_duv_boot.mac
+@@ -0,0 +1,249 @@
++;
++; DU11/DUV11 down-line load bootstrap for SIMH's BOOT DUn / BOOT DUVn
++; (PDP-11).  Written for SIMH (2026-11-29).  The DU11 and DUV11 have no
++; boot logic of their own (no processor, no boot ROM) and no CRC hardware,
++; so a down-line load needs a primary loader in the host that does the
++; DDCMP framing and both CRCs in software; this is one.  Not derived from
++; DEC code.  Design: docs/DUV11_design.md.
++;
++; SIMH copies this program to the top of the low 56 KB of memory (the
++; 8 KB below 160000 or below the end of memory, whichever is lower; see
++; BOOTSZ), fills in the parameter words CSR, DEVT (2, the DU11's MOP device
++; type, which DEC's DUV11 loaders use too), PROGT and TICKS, and starts it
++; at its first word.  The program is position independent.
++;
++; What it does (the MOP layer is in pdp11_mop_boot.mac):
++;   1. master reset; PARCSR = internal sync, 8 bits, no parity, sync
++;      character 226 (what DEC's SECDUV.SYS expects to find); RXCSR = data
++;      terminal ready, request to send, strip sync, search sync;
++;   2. XMIT: transmitter on (SEND), four sync characters, the 6 header bytes
++;      of a DDCMP maintenance message (DLE, count with QSYNC and SELECT, 0,
++;      0, address 1) and their CRC, the MOP message and its CRC (CRC-16,
++;      computed here), then SEND off once the last CRC character is in the
++;      shift register (TX done);
++;   3. RCVMSG: the receiver has framed the first character after the sync
++;      characters: strip sync off (a 226 inside the message must not be
++;      dropped), 8 header bytes (CRC over them zero), for a data or
++;      maintenance message count + 2 bytes (CRC zero); then search sync off
++;      and on again (the receiver hunts for the next message's sync
++;      characters) and strip sync on.  A control or data message, from a
++;      peer still running DDCMP, is read and ignored; so is a character
++;      with a receive error;
++;   4. the started program gets R1 = CSR and the line as set up in 1.
++; Loads must lie below this program (the low 56 KB, no memory management).
++;
++; Assemble in the PDP11 directory (the .INCLUDE has no path):
++;   macro11 -o duvboot.obj -l duvboot.lst pdp11_duv_boot.mac
++; (tools/dmc_bootstrap/mkdmcboot.py ... DUV turns the object file into the
++; C array of PDP11/pdp11_duv_boot.h).
++
++        .TITLE  DUVBOT  DU11/DUV11 MOP bootstrap for SIMH
++        .ASECT
++        .=0
++
++; DU11/DUV11 registers (relative to the CSR) and bits
++RXCSR   = 0
++RXDBUF  = 2                     ; read: received character and status
++PARCSR  = 2                     ; write: parameters
++TXCSR   = 4
++TXDBUF  = 6
++DTR     = 2                     ; RXCSR data terminal ready
++RTS     = 4                     ;       request to send
++SCHSYN  = 20                    ;       search sync
++STRSYN  = 400                   ;       strip sync
++RXERR   = 100000                ; RXDBUF receive error (overrun, parity)
++TXSND   = 20                    ; TXCSR send
++MSTRST  = 400                   ;       master reset
++INTS8   = 36000                 ; PARCSR internal sync, 8 bits, no parity
++
++MOPPRT  = 0
++        .INCLUDE <pdp11_mop_boot.mac>
++
++MOPPRT  = 1
++        .INCLUDE <pdp11_mop_boot.mac>
++
++; ---------------------------------------------------------------- start
++START:  MOV     PC,R4           ; R4 = address of BOOT (position independent)
++        SUB     #START+2-BOOT,R4
++        MOV     R4,SP           ; own stack inside the area
++        ADD     #STKTOP-BOOT,SP
++        MOV     CSR,R5          ; R5 = CSR
++        MOV     #MSTRST,TXCSR(R5)
++        MOV     #INTS8+SYN,PARCSR(R5)
++        MOV     #DTR+RTS+STRSYN+SCHSYN,RXCSR(R5)
++
++; the MOP layer (REQPRG ... STORE)
++MOPPRT  = 2
++        .INCLUDE <pdp11_mop_boot.mac>
++
++; XMIT: send the MOP message in XBUF (XLEN bytes) as a DDCMP maintenance
++; message, framing and CRCs in software.  R0-R3 changed.
++XMIT:   MOV     R4,R2           ; header in HBUF: DLE, count + flags, 0, 0, 1
++        ADD     #HBUF-BOOT,R2
++        MOV     R2,R3
++        MOVB    #DLE,(R3)+
++        MOV     XLEN,R0
++        BIS     #QSYNSL,R0
++        MOVB    R0,(R3)+
++        SWAB    R0
++        MOVB    R0,(R3)+
++        CLRB    (R3)+
++        CLRB    (R3)+
++        MOVB    #1,(R3)+
++        BIS     #TXSND,TXCSR(R5) ; transmitter on
++        MOV     #4,R1           ; four sync characters
++1$:     MOV     #SYN,R0
++        JSR     PC,TXCHR
++        SOB     R1,1$
++        CLR     CRCW            ; the header and its CRC
++        MOV     #6,R1
++2$:     MOVB    (R2)+,R0
++        JSR     PC,TXCRC
++        SOB     R1,2$
++        JSR     PC,TXSUM
++        CLR     CRCW            ; the MOP message and its CRC
++        MOV     R4,R2
++        ADD     #XBUF-BOOT,R2
++        MOV     XLEN,R1
++3$:     MOVB    (R2)+,R0
++        JSR     PC,TXCRC
++        SOB     R1,3$
++        JSR     PC,TXSUM
++        JSR     PC,TXWAIT       ; the last character is in the shift
++        BIC     #TXSND,TXCSR(R5) ;   register: transmitter off, it completes
++        RTS     PC
++
++; TXSUM: send CRCW, low byte first
++TXSUM:  MOV     CRCW,R0
++        JSR     PC,TXCHR
++        MOV     CRCW,R0
++        SWAB    R0
++        JMP     TXCHR
++
++; TXCRC: send R0 and add it to CRCW
++TXCRC:  JSR     PC,CRCB
++        ; fall into TXCHR
++
++; TXCHR: write the low byte of R0 to TXDBUF when the transmitter is ready
++TXCHR:  JSR     PC,TXWAIT
++        MOVB    R0,TXDBUF(R5)
++        RTS     PC
++TXWAIT: TSTB    TXCSR(R5)       ; TX done (bit 7)
++        BPL     TXWAIT
++        RTS     PC
++
++; CRCB: CRCW = DDCMP CRC-16 (x^16+x^15+x^2+1, reflected, 120001) of CRCW
++; and the low byte of R0.  R0 kept; no XOR (not on every PDP-11).
++CRCB:   MOV     R0,-(SP)
++        MOV     R1,-(SP)
++        MOV     R3,-(SP)
++        BIC     #177400,R0
++        MOV     CRCW,R1         ; R0 = CRCW xor byte:
++        MOV     R1,R3
++        BIC     R0,R3           ;   CRCW and not byte
++        BIC     R1,R0           ;   byte and not CRCW
++        BIS     R3,R0
++        MOV     #8.,R3
++1$:     CLC                     ; shift right; when a 1 drops out,
++        ROR     R0              ;   xor 120001
++        BCC     2$
++        MOV     #120001,R1
++        BIC     R0,R1
++        BIC     #120001,R0
++        BIS     R1,R0
++2$:     SOB     R3,1$
++        MOV     R0,CRCW
++        MOV     (SP)+,R3
++        MOV     (SP)+,R1
++        MOV     (SP)+,R0
++        RTS     PC
++
++; RCVMSG: the first character of a message is in RXDBUF.  Reads the DDCMP
++; message: 8 header bytes, then for a data or maintenance message count + 2
++; bytes.  For a maintenance message with good CRCs that fits RBUF: C clear,
++; R2 -> the MOP message, RCNT = its length.  Otherwise (control or data
++; message, bad CRC, receive error, too long, a byte missing): C set.  The
++; receiver is resynchronized either way.  R0-R3 changed.
++RCVMSG: BIC     #STRSYN,RXCSR(R5) ; from now on a 226 is data
++        MOV     R4,R2           ; R2 -> RBUF
++        ADD     #RBUF-BOOT,R2
++        MOV     R2,R3
++        CLR     CRCW
++        MOV     #8.,R1          ; the header with its CRC
++1$:     JSR     PC,RXCHR
++        BCS     9$
++        MOVB    R0,(R3)+
++        SOB     R1,1$
++        TST     CRCW            ; header CRC
++        BNE     9$
++        CMPB    (R2),#ENQ       ; control message: nothing more
++        BEQ     9$
++        MOVB    1(R2),R1        ; count (14 bits)
++        BIC     #177400,R1
++        MOVB    2(R2),R0
++        SWAB    R0
++        CLRB    R0
++        BIS     R0,R1
++        BIC     #140000,R1
++        MOV     R1,RCNT
++        ADD     #2,R1           ; data and its CRC
++        CLR     CRCW
++        CMP     R1,#RBLEN-8.
++        BHI     5$              ; too long: read and drop it
++3$:     JSR     PC,RXCHR
++        BCS     9$
++        MOVB    R0,(R3)+
++        SOB     R1,3$
++        TST     CRCW            ; data CRC
++        BNE     9$
++        CMPB    (R2),#DLE       ; a maintenance message is for us
++        BNE     9$
++        ADD     #8.,R2          ; R2 -> the MOP message
++        JSR     PC,RESYNC
++        CLC
++        RTS     PC
++5$:     JSR     PC,RXCHR
++        BCS     9$
++        SOB     R1,5$
++9$:     JSR     PC,RESYNC
++        SEC
++        RTS     PC
++
++; RESYNC: search sync off and on (the receiver hunts for sync characters
++; again), strip sync on, a character left in RXDBUF read
++RESYNC: BIC     #SCHSYN,RXCSR(R5)
++        TST     RXDBUF(R5)
++        BIS     #SCHSYN+STRSYN,RXCSR(R5)
++        RTS     PC
++
++; RXCHR: wait (at most BYTTMO polls) for a received character (the first
++; one of a message is already there): R0 = the character, added to
++; CRCW; C set if none came or it has a receive error.
++RXCHR:  MOV     R1,-(SP)
++        MOV     #BYTTMO,R1
++1$:     TSTB    RXCSR(R5)       ; RX done (bit 7)
++        BMI     2$
++        SOB     R1,1$
++        MOV     (SP)+,R1
++        SEC
++        RTS     PC
++2$:     MOV     RXDBUF(R5),R0
++        BMI     3$              ; receive error
++        BIC     #177400,R0
++        JSR     PC,CRCB
++        MOV     (SP)+,R1
++        CLC
++        RTS     PC
++3$:     MOV     (SP)+,R1
++        SEC
++        RTS     PC
++
++; ---------------------------------------------------------------- data
++        .EVEN
++CRCW:   .WORD   0               ; CRC being computed
++HBUF:   .BLKW   4               ; DDCMP header to send
++
++MOPPRT  = 3
++        .INCLUDE <pdp11_mop_boot.mac>
++
++        .END
+diff --git a/PDP11/pdp11_io_lib.c b/PDP11/pdp11_io_lib.c
+index ebd995fd..e4727f26 100644
+--- a/PDP11/pdp11_io_lib.c
++++ b/PDP11/pdp11_io_lib.c
+@@ -755,7 +755,7 @@ AUTO_CON auto_tab[] = {/*c  #v  am vm  fxa   fxv */
+     { { NULL },          1,  2,  8, 8 },                /* DQ11 */
+     { { NULL },          1,  2,  0, 8,
+       {012400} },                                       /* KW11W */
+-    { { NULL },          1,  2,  8, 8 },                /* DU11 */
++    { { "DU", "DUV" },   1,  2,  8, 8 },                /* DU11, DUV11 */
+     { { "DUP" },         1,  2,  8, 8 },                /* DUP11 */
+     { { NULL },          1,  3,  0, 8,
+       {015000, 015040, 015100, 015140, }},              /* DV11 */
+diff --git a/PDP11/pdp11_mop_boot.mac b/PDP11/pdp11_mop_boot.mac
+new file mode 100644
+index 00000000..598de8a1
+--- /dev/null
++++ b/PDP11/pdp11_mop_boot.mac
+@@ -0,0 +1,247 @@
++;
++; MOP part of SIMH's bootstraps for the synchronous line interfaces without
++; boot logic of their own: the DUP11 (BOOT DUPn, pdp11_dup_boot.mac) and the
++; DU11/DUV11 (BOOT DUn/DUVn, pdp11_duv_boot.mac).  Written for SIMH; not
++; derived from DEC code.  Design: docs/DUP11_boot_design.md,
++; docs/DUV11_design.md.
++;
++; A bootstrap includes this file four times, each time after setting MOPPRT:
++;   MOPPRT = 0  the constants (DDCMP characters, MOP codes, sizes)
++;   MOPPRT = 1  the parameter words SIMH fills in (at 0) and the variables
++;   MOPPRT = 2  the MOP layer: Request Program, the wait for an answer with
++;               resends, Memory Load, Memory Load / Parameter Load with
++;               Transfer Address, the start of the loaded program, CHKNUM,
++;               STORE
++;   MOPPRT = 3  stack, transmit buffer, receive buffer, CODLEN
++; The bootstrap itself provides, between the parts: START (line set-up,
++; then falls into REQPRG with R4 = its own address, R5 = CSR, SP = STKTOP),
++; XMIT (send the MOP message in XBUF, XLEN bytes, as a DDCMP maintenance
++; message), RCVMSG (the first character of a message is in RXDBUF: read
++; the message; C clear and R2 -> MOP message, RCNT = its length when it is
++; a maintenance message with good CRCs for us) and the register symbol
++; RXCSR (bit 7: a character is ready).
++;
++; The MOP layer:
++;   - sends MOP Request Program (8, device type, format 1, program type);
++;   - Memory Load (code 2): stores the data, answers Request Memory Load
++;     (code 10) with the next load number;
++;   - Memory Load with Transfer Address (code 0) or Parameter Load with
++;     Transfer Address (code 20): stores the data (code 0), then starts;
++;   - a load with the number of the previous load is answered again without
++;     storing; a load numbered 0 starts the load over; Enter MOP Mode and
++;     VMS's code 12 (sent when it has switched the circuit to maintenance)
++;     are answered by repeating the last message; other messages are
++;     ignored;
++;   - without an answer it sends the last message again after about 5 s
++;     (TICKS, set by SIMH from the simulated instruction rate); after 3
++;     repeats it starts over with Request Program;
++;   - start: R1 = CSR, SP = 1000, priority 7, JMP to the transfer address.
++; Loads must lie below the bootstrap (low 56 KB, no memory management).
++
++        .IF EQ MOPPRT
++; DDCMP
++SYN     = 226
++DLE     = 220                   ; maintenance message
++SOH     = 201                   ; data message
++ENQ     = 5                     ; control message
++QSYNSL  = 140000                ; count word: QSYNC and SELECT flags
++
++; MOP codes (decimal values in comments)
++M.MLT   = 0                     ; Memory Load with Transfer Address
++M.ML    = 2                     ; Memory Load
++M.RPG   = 10                    ; 8  Request Program
++M.RML   = 12                    ; 10 Request Memory Load
++M.PLT   = 24                    ; 20 Parameter Load with Transfer Address
++M.EMM   =       6               ; Enter MOP Mode
++M.RUN   =       12.             ; code 12, sent by VMS when it has switched
++                                ;   the circuit to maintenance
++
++BOOTSZ  = 20000                 ; size of the whole area (8192 bytes)
++BYTTMO  = 60000.                ; polls for the next byte of a message
++        .ENDC
++
++        .IF EQ MOPPRT-1
++; ---------------------------------------------------------------- parameters
++BOOT:   BR      START           ; 0: entry
++CSR:    .WORD   0               ; 2: the board's CSR (SIMH)
++DEVT:   .BYTE   0               ; 4: MOP device type (SIMH)
++PROGT:  .BYTE   0               ; 5: MOP program type (SET ... PROGRAM)
++TICKS:  .WORD   0               ; 6: wait loops of about 5 s (SIMH)
++
++; ---------------------------------------------------------------- variables
++NEXT:   .WORD   0               ; load number expected next (0-255)
++XLEN:   .WORD   0               ; length of the MOP message in XBUF
++RCNT:   .WORD   0               ; byte count of the received MOP message
++TCNT:   .WORD   0               ; wait loops left before a resend
++RETRY:  .WORD   0               ; repeats of the last message without an answer
++
++        .ENDC
++
++        .IF EQ MOPPRT-2
++; Request Program: 8, device type, format version 1, program type
++REQPRG: CLR     NEXT            ; the load (again) from the start
++        MOV     R4,R0
++        ADD     #XBUF-BOOT,R0
++        MOVB    #M.RPG,(R0)+
++        MOVB    DEVT,(R0)+
++        MOVB    #1,(R0)+
++        MOVB    PROGT,(R0)+
++        MOV     #4,XLEN
++
++; send XBUF (SEND: a new message; SEND2: a repeat)
++SEND:   CLR     RETRY
++SEND2:  JSR     PC,XMIT
++        MOV     TICKS,TCNT
++
++; wait for a received message; resend after TCNT wait loops
++WAIT:   MOV     #10000.,R3      ; one wait loop: 10000 polls
++1$:     TSTB    RXCSR(R5)       ; RXDONE: a message begins
++        BMI     2$
++        SOB     R3,1$
++        DEC     TCNT
++        BNE     WAIT
++        INC     RETRY           ; no answer: send again, after 3 repeats
++        CMP     RETRY,#3        ;   start over
++        BLO     SEND2
++        BR      REQPRG
++2$:     JSR     PC,RCVMSG       ; R2 -> MOP message, RCNT; C: none for us
++        BCS     WAIT
++        MOVB    (R2),R0         ; MOP code
++        BIC     #177400,R0
++        CMP     R0,#M.ML
++        BEQ     ML
++        CMP     R0,#M.MLT
++        BEQ     MLT
++        CMP     R0,#M.PLT
++        BEQ     PLT
++        CMP     R0,#M.EMM       ; Enter MOP Mode (NCP LOAD NODE), or
++        BEQ     SEND2
++        CMP     R0,#M.RUN       ;   VMS's code 12 after it switched the
++        BEQ     SEND2           ;   circuit to maintenance: the load host
++                                ;   waits for us, repeat at once
++        BR      WAIT            ; anything else: wait on
++
++; Memory Load: code, load number, address (4), data
++ML:     JSR     PC,CHKNUM       ; Z: the expected load, C: a repeated one
++        BCS     ACK
++        BNE     WAIT
++        MOV     RCNT,R1         ; data length = count - 6
++        SUB     #6,R1
++        BLT     WAIT
++        JSR     PC,STORE
++        BCS     LDERR
++        INCB    NEXT            ; next load number (0-255)
++ACK:    MOV     R4,R0           ; Request Memory Load: 10, number, 0
++        ADD     #XBUF-BOOT,R0
++        MOVB    #M.RML,(R0)+
++        MOVB    NEXT,(R0)+
++        CLRB    (R0)
++        MOV     #3,XLEN
++        BR      SEND
++LDERR:  MOV     R4,R0           ; not stored: ask again, error 1
++        ADD     #XBUF-BOOT,R0
++        MOVB    #M.RML,(R0)+
++        MOVB    NEXT,(R0)+
++        MOVB    #1,(R0)
++        MOV     #3,XLEN
++        BR      SEND
++
++; Memory Load with Transfer Address: code, number, address (4), data,
++; transfer address (4)
++MLT:    JSR     PC,CHKNUM
++        BNE     WAIT            ; (also a repeated one: it was started)
++        MOV     RCNT,R1         ; data length = count - 10
++        SUB     #10.,R1
++        BLT     WAIT
++        JSR     PC,STORE
++        BCS     LDERR
++        MOV     R2,R3           ; R3 -> transfer address
++        ADD     #6,R3
++        ADD     R1,R3
++        BR      GO
++
++; Parameter Load with Transfer Address: code, number, parameters (type,
++; length, value) up to a type 0, transfer address (4)
++PLT:    JSR     PC,CHKNUM
++        BNE     WAIT
++        MOV     R2,R3
++        ADD     #2,R3
++1$:     MOVB    (R3)+,R0        ; parameter type
++        BEQ     GO
++        MOVB    (R3)+,R0        ; its length
++        BIC     #177400,R0
++        ADD     R0,R3
++        BR      1$
++
++; start the loaded program; R3 -> transfer address (bytes, any alignment)
++GO:     MOVB    (R3)+,R0
++        BIC     #177400,R0
++        MOVB    (R3)+,R1
++        SWAB    R1
++        CLRB    R1
++        BIS     R1,R0
++        MOV     R0,R2           ; R2 = transfer address (low 16 bits)
++        MOV     R5,R1           ; R1 = CSR
++        MOV     #1000,SP
++        MOV     #340,@#177776   ; priority 7
++        JMP     (R2)            ; (macro11 v0.3 wrongly rejects JMP (R0))
++
++; ---------------------------------------------------------------- routines
++
++; CHKNUM: R2 -> message.  A load numbered 0 starts the load (over): NEXT
++; = 0.  Z set: its load number is NEXT; C set: it is NEXT-1 (a repeated
++; load); otherwise neither.
++CHKNUM: MOVB    1(R2),R0
++        BIC     #177400,R0
++        BNE     3$              ; load 0: the load starts (over)
++        CLR     NEXT
++3$:
++        MOV     NEXT,R1
++        CMP     R0,R1
++        BEQ     2$              ; Z set, C clear
++        DEC     R1
++        BIC     #177400,R1
++        CMP     R0,R1
++        BNE     1$
++        CLZ                     ; repeated: Z clear,
++        SEC                     ;   C set
++        RTS     PC
++1$:     CLC                     ; neither: Z clear, C clear
++2$:     RTS     PC
++
++; STORE: copy R1 data bytes from 6(R2) to the load address in 2(R2)-5(R2).
++; C set if the address is beyond 64 KB or the data would reach this
++; program.  R1, R2 kept.
++STORE:  TST     4(R2)           ; address bits 16-31 must be 0
++        BNE     2$
++        MOV     2(R2),R0        ; load address
++        MOV     R0,R3
++        ADD     R1,R3           ; end of the data
++        BCS     2$
++        CMP     R3,R4           ; must stay below this program
++        BHI     2$
++        MOV     R2,R3           ; R3 -> data
++        ADD     #6,R3
++        MOV     R1,-(SP)
++        BEQ     1$
++3$:     MOVB    (R3)+,(R0)+
++        DEC     R1
++        BNE     3$
++1$:     MOV     (SP)+,R1
++        CLC
++        RTS     PC
++2$:     SEC
++        RTS     PC
++
++        .ENDC
++
++        .IF EQ MOPPRT-3
++STACK:  .BLKW   40              ; own stack (32 words)
++STKTOP:
++XBUF:   .BLKW   10              ; MOP message to send
++RBUF:                           ; receive buffer up to the end of the area
++RBEND   = BOOTSZ
++RBLEN   = RBEND-RBUF
++CODLEN  = RBUF-BOOT             ; what SIMH copies: up to the receive buffer
++
++        .ENDC
+diff --git a/PDP11/pdp11_sys.c b/PDP11/pdp11_sys.c
+index c4074677..61fe7697 100644
+--- a/PDP11/pdp11_sys.c
++++ b/PDP11/pdp11_sys.c
+@@ -119,6 +119,8 @@ extern DEVICE kg_dev;
+ extern DEVICE dmc_dev;
+ extern DEVICE dup_dev;
+ extern DEVICE dpv_dev;
++extern DEVICE du_dev;
++extern DEVICE duv_dev;
+ extern DEVICE dmp_dev;
+ extern DEVICE dmv_dev;
+ extern DEVICE kmc_dev;
+@@ -208,6 +210,8 @@ DEVICE *sim_devices[] = {
+     &dmc_dev,
+     &dup_dev,
+     &dpv_dev,
++    &du_dev,
++    &duv_dev,
+     &dmp_dev,
+     &dmv_dev,
+     &kmc_dev,
+diff --git a/VAX/CMakeLists.txt b/VAX/CMakeLists.txt
+index 65dca329..b7fa3412 100644
+--- a/VAX/CMakeLists.txt
++++ b/VAX/CMakeLists.txt
+@@ -45,7 +45,8 @@ set(VAX
+     ${PDP11D}/pdp11_td.c
+     ${PDP11D}/pdp11_io_lib.c
+     ${PDP11D}/pdp11_dup.c
+-    ${PDP11D}/pdp11_dmc.c)
++    ${PDP11D}/pdp11_dmc.c
++    ${PDP11D}/pdp11_duv.c)
+ 
+ set(VAX420
+     ${VAXD}/vax_cpu.c
+@@ -127,7 +128,8 @@ set(VAX630
+     ${PDP11D}/pdp11_td.c
+     ${PDP11D}/pdp11_io_lib.c
+     ${PDP11D}/pdp11_dup.c
+-    ${PDP11D}/pdp11_dmc.c)
++    ${PDP11D}/pdp11_dmc.c
++    ${PDP11D}/pdp11_duv.c)
+ 
+ 
+ add_simulator(infoserver100
+@@ -227,7 +229,8 @@ add_simulator(microvax1
+         ${PDP11D}/pdp11_cr.c
+         ${PDP11D}/pdp11_td.c
+         ${PDP11D}/pdp11_io_lib.c
+-        ${PDP11D}/pdp11_dmc.c
++        ${PDP11D}/pdp11_dmc.c
++        ${PDP11D}/pdp11_duv.c
+     INCLUDES
+         ${CMAKE_CURRENT_SOURCE_DIR}
+         ${PDP11D}
+diff --git a/VAX/vax610_defs.h b/VAX/vax610_defs.h
+index 00b0bb87..550b980c 100644
+--- a/VAX/vax610_defs.h
++++ b/VAX/vax610_defs.h
+@@ -24,6 +24,7 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from the author(s).
+ 
++   29-Nov-2026  Ulli    DUV11 interrupts (DUVRX/DUVTX)
+    07-Nov-2026  Ulli    DMV11 interrupts (DMCRX/DMCTX)
+    15-Feb-2012  MB      First Version
+ 
+@@ -278,6 +279,8 @@ typedef struct {
+ #define INT_V_TDTX      23
+ #define INT_V_DMCRX     24                              /* DMV11 */
+ #define INT_V_DMCTX     25
++#define INT_V_DUVRX     26                              /* DUV11 */
++#define INT_V_DUVTX     27
+ 
+ #define INT_CLK         (1u << INT_V_CLK)
+ #define INT_RQ          (1u << INT_V_RQ)
+@@ -306,6 +309,8 @@ typedef struct {
+ #define INT_TDTX        (1u << INT_V_TDTX)
+ #define INT_DMCRX       (1u << INT_V_DMCRX)
+ #define INT_DMCTX       (1u << INT_V_DMCTX)
++#define INT_DUVRX       (1u << INT_V_DUVRX)
++#define INT_DUVTX       (1u << INT_V_DUVTX)
+ 
+ #define IPL_CLK         (0x16 - IPL_HMIN)                       /* relative IPL */
+ #define IPL_RQ          (0x14 - IPL_HMIN)
+@@ -332,6 +337,8 @@ typedef struct {
+ #define IPL_QVSS        (0x14 - IPL_HMIN)
+ #define IPL_TDRX        (0x14 - IPL_HMIN)
+ #define IPL_TDTX        (0x14 - IPL_HMIN)
++#define IPL_DUVRX       (0x14 - IPL_HMIN)
++#define IPL_DUVTX       (0x14 - IPL_HMIN)
+ #define IPL_DMCRX       (0x14 - IPL_HMIN)
+ #define IPL_DMCTX       (0x14 - IPL_HMIN)
+ 
+diff --git a/VAX/vax610_syslist.c b/VAX/vax610_syslist.c
+index 73b39519..ea97b8a6 100644
+--- a/VAX/vax610_syslist.c
++++ b/VAX/vax610_syslist.c
+@@ -24,6 +24,7 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from the author(s).
+ 
++   29-Nov-2026  Ulli    Added the DUV11 (DUV device)
+    07-Nov-2026  Ulli    Added the DMV11 (DMV device)
+    15-Feb-2012  MB      First version
+ */
+@@ -64,6 +65,7 @@ extern DEVICE vc_dev;
+ extern DEVICE lk_dev;
+ extern DEVICE vs_dev;
+ extern DEVICE dmv_dev;
++extern DEVICE duv_dev;
+ 
+ DEVICE *sim_devices[] = { 
+     &cpu_dev,
+@@ -94,6 +96,7 @@ DEVICE *sim_devices[] = {
+     &xq_dev,
+     &xqb_dev,
+     &dmv_dev,                                   /* DMV11 (the KA610 supports it) */
++    &duv_dev,                                   /* DUV11 */
+     NULL
+     };
+ 
+diff --git a/VAX/vax630_defs.h b/VAX/vax630_defs.h
+index 90786157..7d654099 100644
+--- a/VAX/vax630_defs.h
++++ b/VAX/vax630_defs.h
+@@ -24,6 +24,7 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from the author(s).
+ 
++   29-Nov-26    Ulli    DUV11 interrupts (DUVRX/DUVTX)
+    08-Nov-12    MB      First version
+ 
+    This file covers the KA630 ("Mayflower") Qbus system.
+@@ -344,6 +345,8 @@ typedef struct {
+ #define INT_V_DUPTX     25
+ #define INT_V_TDRX      26                              /* TU58 */
+ #define INT_V_TDTX      27
++#define INT_V_DUVRX     28                              /* DUV11 */
++#define INT_V_DUVTX     29
+ 
+ #define INT_CLK         (1u << INT_V_CLK)
+ #define INT_RQ          (1u << INT_V_RQ)
+@@ -374,6 +377,8 @@ typedef struct {
+ #define INT_DUPTX       (1u << INT_V_DUPTX)
+ #define INT_TDRX        (1u << INT_V_TDRX)
+ #define INT_TDTX        (1u << INT_V_TDTX)
++#define INT_DUVRX       (1u << INT_V_DUVRX)
++#define INT_DUVTX       (1u << INT_V_DUVTX)
+ 
+ #define IPL_CLK         (0x16 - IPL_HMIN)                       /* relative IPL */
+ #define IPL_RQ          (0x14 - IPL_HMIN)
+@@ -404,6 +409,8 @@ typedef struct {
+ #define IPL_DUPTX       (0x14 - IPL_HMIN)
+ #define IPL_TDRX        (0x14 - IPL_HMIN)
+ #define IPL_TDTX        (0x14 - IPL_HMIN)
++#define IPL_DUVRX       (0x14 - IPL_HMIN)
++#define IPL_DUVTX       (0x14 - IPL_HMIN)
+ 
+ #define IPL_HMAX        0x17                            /* highest hwre level */
+ #define IPL_HMIN        0x14                            /* lowest hwre level */
+diff --git a/VAX/vax630_syslist.c b/VAX/vax630_syslist.c
+index 3df9d0ca..505a70d7 100644
+--- a/VAX/vax630_syslist.c
++++ b/VAX/vax630_syslist.c
+@@ -24,6 +24,7 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from the author(s).
+ 
++   29-Nov-2026  Ulli    Added the DUV11 (DUV device)
+    08-Nov-2026  Ulli    Realistic CPU speed for the realism mode
+                         (MicroVAX II: THROTTLE 450K, provisional)
+    08-Nov-2012  MB      First version
+@@ -83,6 +84,7 @@ extern DEVICE vc_dev;
+ extern DEVICE lk_dev;
+ extern DEVICE vs_dev;
+ extern DEVICE dpv_dev;
++extern DEVICE duv_dev;
+ extern DEVICE dmv_dev;
+ 
+ DEVICE *sim_devices[] = { 
+@@ -118,6 +120,7 @@ DEVICE *sim_devices[] = {
+     &xqb_dev,
+ #if !defined(VAX_620)
+     &dpv_dev,
++    &duv_dev,
+     &dmv_dev,
+ #endif
+     NULL
+diff --git a/VAX/vax_syslist.c b/VAX/vax_syslist.c
+index 9b8f7288..5fc68cce 100644
+--- a/VAX/vax_syslist.c
++++ b/VAX/vax_syslist.c
+@@ -69,6 +69,7 @@ extern DEVICE vc_dev;
+ extern DEVICE lk_dev;
+ extern DEVICE vs_dev;
+ extern DEVICE dpv_dev;
++extern DEVICE duv_dev;
+ extern DEVICE dmv_dev;
+ 
+ extern UNIT cpu_unit;
+@@ -105,6 +106,7 @@ DEVICE *sim_devices[] = {
+     &xq_dev,
+     &xqb_dev,
+     &dpv_dev,
++    &duv_dev,
+     &dmv_dev,
+     NULL
+     };
+diff --git a/VAX/vaxmod_defs.h b/VAX/vaxmod_defs.h
+index 59e441d0..00136b10 100644
+--- a/VAX/vaxmod_defs.h
++++ b/VAX/vaxmod_defs.h
+@@ -372,6 +372,8 @@ typedef struct {
+ #define INT_V_DUPTX     25
+ #define INT_V_TDRX      26                              /* TU58 */
+ #define INT_V_TDTX      27
++#define INT_V_DUVRX     28                              /* DUV11 */
++#define INT_V_DUVTX     29
+ 
+ #define INT_CLK         (1u << INT_V_CLK)
+ #define INT_RQ          (1u << INT_V_RQ)
+@@ -402,6 +404,8 @@ typedef struct {
+ #define INT_DUPTX       (1u << INT_V_DUPTX)
+ #define INT_TDRX        (1u << INT_V_TDRX)
+ #define INT_TDTX        (1u << INT_V_TDTX)
++#define INT_DUVRX       (1u << INT_V_DUVRX)
++#define INT_DUVTX       (1u << INT_V_DUVTX)
+ 
+ #define IPL_CLK         (0x16 - IPL_HMIN)                       /* relative IPL */
+ #define IPL_RQ          (0x14 - IPL_HMIN)
+@@ -432,6 +436,8 @@ typedef struct {
+ #define IPL_DUPTX       (0x14 - IPL_HMIN)
+ #define IPL_TDRX        (0x14 - IPL_HMIN)
+ #define IPL_TDTX        (0x14 - IPL_HMIN)
++#define IPL_DUVRX       (0x14 - IPL_HMIN)
++#define IPL_DUVTX       (0x14 - IPL_HMIN)
+ 
+ #define IPL_HMAX        0x17                            /* highest hwre level */
+ #define IPL_HMIN        0x14                            /* lowest hwre level */
+diff --git a/Visual Studio Projects/MicroVAX1.vcproj b/Visual Studio Projects/MicroVAX1.vcproj
+index 873e4fc31398e2fffaaac469021154373bba6a25..73f4e7423a4fe823a9bd64dc9c4db41b89c7d3f8 100644
+GIT binary patch
+delta 19
+bcmbPOe7$(XIZ39{vdM+g&YRCl9+3wCT%HKA
+
+delta 12
+Tcmca!Jh6DgImyi;QitUMDnJFP
+
+diff --git a/Visual Studio Projects/MicroVAX1.vcxproj b/Visual Studio Projects/MicroVAX1.vcxproj
+index 5c615cb7..73dd396c 100755
+--- a/Visual Studio Projects/MicroVAX1.vcxproj	
++++ b/Visual Studio Projects/MicroVAX1.vcxproj	
+@@ -261,6 +261,7 @@
+     </ClCompile>
+     <ClCompile Include="..\PDP11\pdp11_cr.c" />
+     <ClCompile Include="..\PDP11\pdp11_dmc.c" />
++    <ClCompile Include="..\PDP11\pdp11_duv.c" />
+     <ClCompile Include="..\PDP11\pdp11_dz.c" />
+     <ClCompile Include="..\PDP11\pdp11_io_lib.c" />
+     <ClCompile Include="..\PDP11\pdp11_lp.c" />
+diff --git a/Visual Studio Projects/MicroVAX1.vcxproj.filters b/Visual Studio Projects/MicroVAX1.vcxproj.filters
+index 55315374..af615042 100755
+--- a/Visual Studio Projects/MicroVAX1.vcxproj.filters	
++++ b/Visual Studio Projects/MicroVAX1.vcxproj.filters	
+@@ -24,6 +24,9 @@
+     <ClCompile Include="..\PDP11\pdp11_dmc.c">
+       <Filter>Source Files</Filter>
+     </ClCompile>
++    <ClCompile Include="..\PDP11\pdp11_duv.c">
++      <Filter>Source Files</Filter>
++    </ClCompile>
+     <ClCompile Include="..\PDP11\pdp11_dz.c">
+       <Filter>Source Files</Filter>
+     </ClCompile>
+diff --git a/Visual Studio Projects/MicroVAX2.vcproj b/Visual Studio Projects/MicroVAX2.vcproj
+index 1996f97d4f29520cfa7a9b050b13c0bf0cc5fb5f..f1d9f2a6ce55f9e3e5a5abe671b647abb9bdfb1d 100644
+GIT binary patch
+delta 18
+acmaD@y1Z<|c}d2y$&ND4o6ky$C;|Xe$p?f0
+
+delta 12
+TcmZ2p_ONurdCAS9QbLLVDgFf^
+
+diff --git a/Visual Studio Projects/MicroVAX2.vcxproj b/Visual Studio Projects/MicroVAX2.vcxproj
+index 6f10e7d3..1244ba23 100755
+--- a/Visual Studio Projects/MicroVAX2.vcxproj	
++++ b/Visual Studio Projects/MicroVAX2.vcxproj	
+@@ -261,6 +261,7 @@
+     </ClCompile>
+     <ClCompile Include="..\PDP11\pdp11_cr.c" />
+     <ClCompile Include="..\PDP11\pdp11_dmc.c" />
++    <ClCompile Include="..\PDP11\pdp11_duv.c" />
+     <ClCompile Include="..\PDP11\pdp11_dup.c" />
+     <ClCompile Include="..\PDP11\pdp11_dz.c" />
+     <ClCompile Include="..\PDP11\pdp11_io_lib.c" />
+diff --git a/Visual Studio Projects/MicroVAX2.vcxproj.filters b/Visual Studio Projects/MicroVAX2.vcxproj.filters
+index c5fddbb8..cf881283 100755
+--- a/Visual Studio Projects/MicroVAX2.vcxproj.filters	
++++ b/Visual Studio Projects/MicroVAX2.vcxproj.filters	
+@@ -24,6 +24,9 @@
+     <ClCompile Include="..\PDP11\pdp11_dmc.c">
+       <Filter>Source Files</Filter>
+     </ClCompile>
++    <ClCompile Include="..\PDP11\pdp11_duv.c">
++      <Filter>Source Files</Filter>
++    </ClCompile>
+     <ClCompile Include="..\PDP11\pdp11_dup.c">
+       <Filter>Source Files</Filter>
+     </ClCompile>
+diff --git a/Visual Studio Projects/PDP11.vcproj b/Visual Studio Projects/PDP11.vcproj
+index 46ae15b223a090044089cda7a61f7fa2d6083adf..ee6a93f0dbc891d77a98b9ed1f2e85c3c714dcf4 100644
+GIT binary patch
+delta 15
+WcmeCGzfiw{NqVw?lFKIPE)@VXs|Bh6
+
+delta 12
+Tcmcam-&MbXNqVz~bcYH6C2$1j
+
+diff --git a/Visual Studio Projects/PDP11.vcxproj b/Visual Studio Projects/PDP11.vcxproj
+index 5dce26f7..a7f582ce 100755
+--- a/Visual Studio Projects/PDP11.vcxproj	
++++ b/Visual Studio Projects/PDP11.vcxproj	
+@@ -263,6 +263,7 @@
+     <ClCompile Include="..\PDP11\pdp11_dh.c" />
+     <ClCompile Include="..\PDP11\pdp11_dl.c" />
+     <ClCompile Include="..\PDP11\pdp11_dmc.c" />
++    <ClCompile Include="..\PDP11\pdp11_duv.c" />
+     <ClCompile Include="..\PDP11\pdp11_dup.c" />
+     <ClCompile Include="..\PDP11\pdp11_dz.c" />
+     <ClCompile Include="..\PDP11\pdp11_fp.c" />
+diff --git a/Visual Studio Projects/PDP11.vcxproj.filters b/Visual Studio Projects/PDP11.vcxproj.filters
+index 7af268cd..eaa89f2a 100755
+--- a/Visual Studio Projects/PDP11.vcxproj.filters	
++++ b/Visual Studio Projects/PDP11.vcxproj.filters	
+@@ -54,6 +54,9 @@
+     <ClCompile Include="..\PDP11\pdp11_dmc.c">
+       <Filter>Source Files</Filter>
+     </ClCompile>
++    <ClCompile Include="..\PDP11\pdp11_duv.c">
++      <Filter>Source Files</Filter>
++    </ClCompile>
+     <ClCompile Include="..\PDP11\pdp11_dup.c">
+       <Filter>Source Files</Filter>
+     </ClCompile>
+diff --git a/Visual Studio Projects/VAX.vcproj b/Visual Studio Projects/VAX.vcproj
+index 008ff46581ca94b899144051290ac95d1543246b..19ec23d7e908b97cc4ca9b3341c27b4f37ba3297 100644
+GIT binary patch
+delta 18
+ZcmeAuJ6E=WTbi+Ka-g*HW=`q<@&H9|2FCyZ
+
+delta 12
+TcmX?C)={>BTY7V#^j~=ZCD;X2
+
+diff --git a/Visual Studio Projects/VAX.vcxproj b/Visual Studio Projects/VAX.vcxproj
+index e4e59ca1..9c09cae1 100755
+--- a/Visual Studio Projects/VAX.vcxproj	
++++ b/Visual Studio Projects/VAX.vcxproj	
+@@ -269,6 +269,7 @@ Post-Build-Event.cmd VAX "$(TargetDir)$(TargetName).exe" vax-diag_test
+     </ClCompile>
+     <ClCompile Include="..\PDP11\pdp11_cr.c" />
+     <ClCompile Include="..\PDP11\pdp11_dmc.c" />
++    <ClCompile Include="..\PDP11\pdp11_duv.c" />
+     <ClCompile Include="..\PDP11\pdp11_dup.c" />
+     <ClCompile Include="..\PDP11\pdp11_dz.c" />
+     <ClCompile Include="..\PDP11\pdp11_io_lib.c" />
+diff --git a/Visual Studio Projects/VAX.vcxproj.filters b/Visual Studio Projects/VAX.vcxproj.filters
+index 16e6266f..d447a740 100755
+--- a/Visual Studio Projects/VAX.vcxproj.filters	
++++ b/Visual Studio Projects/VAX.vcxproj.filters	
+@@ -24,6 +24,9 @@
+     <ClCompile Include="..\PDP11\pdp11_dmc.c">
+       <Filter>Source Files</Filter>
+     </ClCompile>
++    <ClCompile Include="..\PDP11\pdp11_duv.c">
++      <Filter>Source Files</Filter>
++    </ClCompile>
+     <ClCompile Include="..\PDP11\pdp11_dup.c">
+       <Filter>Source Files</Filter>
+     </ClCompile>
+diff --git a/makefile b/makefile
+index f423552c..b2290c42 100644
+--- a/makefile
++++ b/makefile
+@@ -1563,7 +1563,7 @@ PDP11 = ${PDP11D}/pdp11_fp.c ${PDP11D}/pdp11_cpu.c ${PDP11D}/pdp11_dz.c \
+ 	${PDP11D}/pdp11_rh.c ${PDP11D}/pdp11_tu.c ${PDP11D}/pdp11_cpumod.c \
+ 	${PDP11D}/pdp11_cr.c ${PDP11D}/pdp11_rf.c ${PDP11D}/pdp11_dl.c \
+ 	${PDP11D}/pdp11_ta.c ${PDP11D}/pdp11_rc.c ${PDP11D}/pdp11_kg.c \
+-	${PDP11D}/pdp11_ke.c ${PDP11D}/pdp11_dc.c ${PDP11D}/pdp11_dmc.c \
++	${PDP11D}/pdp11_ke.c ${PDP11D}/pdp11_dc.c ${PDP11D}/pdp11_dmc.c ${PDP11D}/pdp11_duv.c \
+ 	${PDP11D}/pdp11_kmc.c ${PDP11D}/pdp11_dup.c ${PDP11D}/pdp11_rs.c \
+ 	${PDP11D}/pdp11_vt.c ${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_io_lib.c \
+ 	${PDP11D}/pdp11_rom.c ${PDP11D}/pdp11_ch.c ${PDP11D}/pdp11_dh.c \
+@@ -1594,7 +1594,7 @@ VAX = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c ${VAXD}/vax_io.c \
+ 	${PDP11D}/pdp11_dz.c ${PDP11D}/pdp11_lp.c ${PDP11D}/pdp11_tq.c \
+ 	${PDP11D}/pdp11_xq.c ${PDP11D}/pdp11_vh.c ${PDP11D}/pdp11_cr.c \
+ 	${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_dup.c \
+-	${PDP11D}/pdp11_dmc.c
++	${PDP11D}/pdp11_dmc.c ${PDP11D}/pdp11_duv.c
+ VAX_OPT = -DVM_VAX -DUSE_INT64 -DUSE_ADDR64 -DUSE_SIM_VIDEO -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${VIDEO_CCDEFS} ${VIDEO_LDFLAGS} ${AIO_CCDEFS}
+ 
+ 
+@@ -1667,7 +1667,7 @@ VAX610 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
+ 	${PDP11D}/pdp11_rl.c ${PDP11D}/pdp11_rq.c ${PDP11D}/pdp11_ts.c \
+ 	${PDP11D}/pdp11_dz.c ${PDP11D}/pdp11_lp.c ${PDP11D}/pdp11_tq.c \
+ 	${PDP11D}/pdp11_xq.c ${PDP11D}/pdp11_vh.c ${PDP11D}/pdp11_cr.c \
+-	${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_dmc.c
++	${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_dmc.c ${PDP11D}/pdp11_duv.c
+ VAX610_OPT = -DVM_VAX -DVAX_610 -DUSE_INT64 -DUSE_ADDR64 -DUSE_SIM_VIDEO -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${VIDEO_CCDEFS} ${VIDEO_LDFLAGS} \
+ 	     ${AIO_CCDEFS}
+ 
+@@ -1683,7 +1683,7 @@ VAX630 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
+ 	${PDP11D}/pdp11_dz.c ${PDP11D}/pdp11_lp.c ${PDP11D}/pdp11_tq.c \
+ 	${PDP11D}/pdp11_xq.c ${PDP11D}/pdp11_vh.c ${PDP11D}/pdp11_cr.c \
+ 	${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_dup.c \
+-	${PDP11D}/pdp11_dmc.c
++	${PDP11D}/pdp11_dmc.c ${PDP11D}/pdp11_duv.c
+ VAX620_OPT = -DVM_VAX -DVAX_620 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT}
+ VAX630_OPT = -DVM_VAX -DVAX_630 -DUSE_INT64 -DUSE_ADDR64 -DUSE_SIM_VIDEO -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${VIDEO_CCDEFS} ${VIDEO_LDFLAGS} \
+ 	     ${AIO_CCDEFS}
+-- 
+2.43.0
+

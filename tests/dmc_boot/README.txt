@@ -1,4 +1,4 @@
-open-simh-extended/tests/dmc_boot/README.txt  v4 (2026-11-25; v4: vmsdup.sh, BOOT DUPn with VMS V4.7 as the load host (patch 28); v3: deadconn.py and d1.ini (known issue 116, patch 25); PDPPEER default 21301 again; v2: PDPPEER, by default only the VAX's connection is used; system loads 3 of 3)
+open-simh-extended/tests/dmc_boot/README.txt  v5 (2026-11-29; v5: vmsduv.sh, BOOT DUVn with VMS V4.7 as the load host (patch 32); v4: vmsdup.sh, BOOT DUPn with VMS V4.7 as the load host (patch 28); v3: deadconn.py and d1.ini (known issue 116, patch 25); PDPPEER default 21301 again; v2: PDPPEER, by default only the VAX's connection is used; system loads 3 of 3)
 
 SIMH's BOOT DMCn with a real load host (patch 24, docs/DMV11_switches_boot_design.md
 section 10).  BOOT DMCn starts a small MOP bootstrap written for SIMH
@@ -80,3 +80,19 @@ SECONDARY with BRURL PASS (BRU's banner "RSX-11M/RSX-11M-PLUS STANDALONE
 COPY SYSTEM V4.8" and "Enter first device:").  Before the 126 fix
 SECONDARY failed: SECDUP never asked for TERDUP ("aborted service request,
 Line open error").
+
+vmsduv.sh (patch 32): BOOT DUVn with a real load host.  VMS V4.7 on a
+MicroVAX II (DMV11, circuit DMP-0; VAXDEV=DMV, the default) or a VAX-11/780
+(DMC11, DMC-0; VAXDEV=DMC) loads a PDP-11/73 (1 MB) over its DUV11 (SIMH's
+MOP bootstrap for the DU11/DUV11, software DDCMP framing and CRCs).  Needs
+DEC's SECDUV.SYS and TERDUV.SYS (DECnet-11M(-PLUS) DECKIT [136,54]; never in
+the repository) in LOADERS=dir; VMS node PDPDUV 1.23 with SERVICE DEVICE DU.
+
+  LOADERS=dir PROGRAM=SECONDARY ./vmsduv.sh BINDIR VMS047.R81
+      VMS sends SECDUV.SYS, it asks for TERDUV.SYS, that for HELLO.
+  LOADERS=dir PROGRAM=SYSTEM ./vmsduv.sh BINDIR VMS047.R81
+      VMS sends HELLO to the bootstrap directly.
+
+Results: not run yet (2026-11-29: VMS047.R81 not in the workspace).  The
+same chain with a Python load host passes (../duv11 B2, B4).
+

@@ -1,0 +1,247 @@
+; open-simh-extended/tests/duv11/u3.mac  v1
+; U3: the DUV11's maintenance modes, bit by bit (SIMH pdp11_duv.c).
+; CSR 160010.  Halts with R0 = 0 when all parts pass, else R0 = the part
+; number (1-5) and R1 = the step that failed; received characters of the
+; last part are stored from 3000 on.
+;   1  internal loop, single step clock: SYN SYN 'A' 'B' sent; the receiver
+;      synchronizes on the two SYN and frames 'A' then 'B'; receiver active
+;      set; DNA once the program stops loading (fill)
+;   2  internal loop, BREAK set, bits from MAINT DATA: SYN SYN 'Z'; RX INP
+;      shows every bit
+;   3  7 bits with even parity, sync 026: 'A' arrives as 101 (parity 0) and
+;      no parity error; with odd parity as 301
+;   4  isochronous 8 bits: 'B' with start and stop bit, no framing error
+;   5  system test mode (5 kHz test clock), strip sync: 'C' 'D' arrive
+        .TITLE  U3
+        .ASECT
+        .=1000
+CSR     = 160010
+RXCSR   = 0
+RXDBUF  = 2
+PARCSR  = 2
+TXCSR   = 4
+TXDBUF  = 6
+MSTRST  = 400
+SEND    = 20
+SSCLK   = 20000
+MDATA   = 40000
+BREAK   = 1
+INTLP   = 4000                  ; TXCSR maintenance mode 01
+SYSTST  = 14000                 ;                        11
+SCHSYN  = 20
+STRSYN  = 400
+RXACT   = 4000
+DNA     = 100000
+RXINP   = 2000
+INT8    = 36000                 ; internal sync, 8 bits
+
+START:  MOV     #1000,SP
+        MOV     #CSR,R5
+; ------------------------------------------------ part 1
+        MOV     #1,R0
+        MOV     #MSTRST,TXCSR(R5)
+        MOV     #INT8+226,PARCSR(R5)
+        MOV     #INTLP,TXCSR(R5)
+        MOV     #SCHSYN,RXCSR(R5)
+        BIS     #SEND,TXCSR(R5)
+        MOV     #T1CHR,R2       ; characters to send
+        MOV     #4,R3           ; how many
+        JSR     PC,STEPS        ; 120 clock pulses, collect into 3000
+        MOV     #1,R0
+        MOV     #1,R1
+        CMP     RCNT,#2         ; at least 'A' and 'B'
+        BHIS    .+6
+        JMP     FAIL
+        MOV     #2,R1
+        CMPB    @#3000,#101
+        BEQ     .+6
+        JMP     FAIL
+        MOV     #3,R1
+        CMPB    @#3001,#102
+        BEQ     .+6
+        JMP     FAIL
+        MOV     #4,R1
+        BIT     #RXACT,RXCSR(R5)
+        BNE     .+6
+        JMP     FAIL
+        MOV     #5,R1
+        TST     SAWDNA          ; DNA seen once the characters ran out
+        BNE     .+6
+        JMP     FAIL
+; ------------------------------------------------ part 2
+        MOV     #2,R0
+        MOV     #MSTRST,TXCSR(R5)
+        MOV     #INT8+226,PARCSR(R5)
+        MOV     #INTLP+BREAK,TXCSR(R5)
+        MOV     #SCHSYN,RXCSR(R5)
+        MOV     #T2CHR,R2
+        MOV     #3,R4           ; characters
+1$:     MOVB    (R2)+,R3        ; one character, 8 bits, LSB first
+        MOV     #8.,R1
+2$:     BIC     #MDATA,TXCSR(R5)
+        BIT     #1,R3
+        BEQ     3$
+        BIS     #MDATA,TXCSR(R5)
+3$:     BIT     #RXINP,TXCSR(R5) ; RX INP shows the bit
+        BEQ     4$
+        BIT     #1,R3
+        BNE     5$
+        MOV     #10,R1
+        JMP     FAIL
+4$:     BIT     #1,R3
+        BEQ     5$
+        MOV     #11,R1
+        JMP     FAIL
+5$:     BIS     #SSCLK,TXCSR(R5) ; one clock pulse
+        BIC     #SSCLK,TXCSR(R5)
+        ASR     R3
+        SOB     R1,2$
+        SOB     R4,1$
+        MOV     #12,R1
+        TSTB    RXCSR(R5)       ; RX done
+        BMI     .+6
+        JMP     FAIL
+        MOV     #13,R1
+        CMP     RXDBUF(R5),#132 ; 'Z', no error bits
+        BEQ     .+6
+        JMP     FAIL
+; ------------------------------------------------ part 3
+        MOV     #3,R0
+        MOV     #MSTRST,TXCSR(R5)
+        MOV     #30000+4000+1000+400+26,PARCSR(R5) ; int sync, 7 bits, parity even
+        MOV     #INTLP,TXCSR(R5)
+        MOV     #SCHSYN,RXCSR(R5)
+        BIS     #SEND,TXCSR(R5)
+        MOV     #T3CHR,R2
+        MOV     #3,R3
+        JSR     PC,STEPS
+        MOV     #3,R0
+        MOV     #1,R1
+        TST     RCNT
+        BNE     .+6
+        JMP     FAIL
+        MOV     #2,R1
+        CMP     RXW,#101        ; first word read: 'A', parity bit 0, no error
+        BEQ     .+6
+        JMP     FAIL
+        MOV     #MSTRST,TXCSR(R5) ; odd parity
+        MOV     #30000+4000+1000+26,PARCSR(R5)
+        MOV     #INTLP,TXCSR(R5)
+        MOV     #SCHSYN,RXCSR(R5)
+        BIS     #SEND,TXCSR(R5)
+        MOV     #T3CHR,R2
+        MOV     #3,R3
+        JSR     PC,STEPS
+        MOV     #3,R0
+        MOV     #3,R1
+        CMP     RXW,#301        ; parity bit 1 in bit 7
+        BEQ     .+6
+        JMP     FAIL
+; ------------------------------------------------ part 4
+        MOV     #4,R0
+        MOV     #MSTRST,TXCSR(R5)
+        MOV     #6000,PARCSR(R5) ; isochronous, 8 bits, no parity
+        MOV     #INTLP,TXCSR(R5)
+        MOV     #SCHSYN,RXCSR(R5)
+        BIS     #SEND,TXCSR(R5)
+        MOV     #T4CHR,R2
+        MOV     #1,R3
+        JSR     PC,STEPS
+        MOV     #4,R0
+        MOV     #1,R1
+        TST     RCNT
+        BNE     .+6
+        JMP     FAIL
+        MOV     #2,R1
+        CMP     RXW,#102        ; 'B', no framing error
+        BEQ     .+6
+        JMP     FAIL
+; ------------------------------------------------ part 5
+PART5:
+        MOV     #5,R0
+        MOV     #MSTRST,TXCSR(R5)
+        MOV     #INT8+226,PARCSR(R5)
+        MOV     #SYSTST,TXCSR(R5)
+        MOV     #SCHSYN+STRSYN,RXCSR(R5)
+        BIS     #SEND,TXCSR(R5)
+        MOV     #T5CHR,R2
+        MOV     #4,R3
+        CLR     RCNT
+        MOV     #3000,R4
+        MOV     #200.,R1        ; outer timeout loops
+1$:     CLR     R0
+2$:     TSTB    TXCSR(R5)       ; TX done: next character
+        BPL     3$
+        TST     R3
+        BEQ     3$
+        MOVB    (R2)+,TXDBUF(R5)
+        DEC     R3
+3$:     TSTB    RXCSR(R5)
+        BPL     4$
+        MOVB    RXDBUF(R5),(R4)+
+        INC     RCNT
+        CMP     RCNT,#2
+        BEQ     5$
+4$:     SOB     R0,2$
+        SOB     R1,1$
+        MOV     #5,R0
+        MOV     #1,R1           ; timeout
+        JMP     FAIL
+5$:     MOV     #5,R0
+        MOV     #2,R1
+        CMPB    @#3000,#103
+        BEQ     .+6
+        JMP     FAIL
+        MOV     #3,R1
+        CMPB    @#3001,#104
+        BEQ     .+6
+        JMP     FAIL
+        MOV     #MSTRST,TXCSR(R5)
+        CLR     R0
+        CLR     R1
+        HALT
+FAIL:   HALT
+
+; STEPS: 120 single step clock pulses; before each, load the next of R3
+; characters from (R2) when TX done; after each, store a received
+; character at 3000+ (RCNT, first RXDBUF word in RXW); SAWDNA when DNA was
+; set after all characters were loaded (R0 changed; one read of TXCSR
+; per pulse, as a read clears DNA)
+STEPS:  CLR     RCNT
+        CLR     SAWDNA
+        MOV     #3000,R4
+        MOV     #120.,R1
+1$:     TSTB    TXCSR(R5)       ; the first character goes in before
+        BPL     7$              ;   the first clock pulse
+        TST     R3
+        BEQ     7$
+        MOVB    (R2)+,TXDBUF(R5)
+        DEC     R3
+7$:     BIS     #SSCLK,TXCSR(R5) ; positive edge: the transmitter shifts
+        MOV     TXCSR(R5),R0    ; one read (it clears DNA): DNA
+        BPL     2$
+        TST     R3              ; DNA after the last character
+        BNE     2$
+        INC     SAWDNA
+2$:     BIC     #SSCLK,TXCSR(R5) ; negative edge: the receiver samples
+3$:     TSTB    RXCSR(R5)
+        BPL     4$
+        MOV     RXDBUF(R5),R0
+        TST     RCNT
+        BNE     5$
+        MOV     R0,RXW
+5$:     MOVB    R0,(R4)+
+        INC     RCNT
+4$:     SOB     R1,1$
+        RTS     PC
+
+RCNT:   .WORD   0
+RXW:    .WORD   0
+SAWDNA: .WORD   0
+T1CHR:  .BYTE   226,226,101,102
+T2CHR:  .BYTE   226,226,132
+T3CHR:  .BYTE   26,26,101
+T4CHR:  .BYTE   102
+T5CHR:  .BYTE   226,226,103,104
+        .EVEN
+        .END
