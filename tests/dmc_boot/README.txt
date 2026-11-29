@@ -1,4 +1,4 @@
-open-simh-extended/tests/dmc_boot/README.txt  v5 (2026-11-29; v5: vmsduv.sh, BOOT DUVn with VMS V4.7 as the load host (patch 32); v4: vmsdup.sh, BOOT DUPn with VMS V4.7 as the load host (patch 28); v3: deadconn.py and d1.ini (known issue 116, patch 25); PDPPEER default 21301 again; v2: PDPPEER, by default only the VAX's connection is used; system loads 3 of 3)
+open-simh-extended/tests/dmc_boot/README.txt  v6 (2026-11-29; v6: vmsduv.sh v2 results (MicroVAX II DMV11 SECONDARY and SYSTEM, VAX-11/780 DMC11 SECONDARY PASS); v5: vmsduv.sh, BOOT DUVn with VMS V4.7 as the load host (patch 32); v4: vmsdup.sh, BOOT DUPn with VMS V4.7 as the load host (patch 28); v3: deadconn.py and d1.ini (known issue 116, patch 25); PDPPEER default 21301 again; v2: PDPPEER, by default only the VAX's connection is used; system loads 3 of 3)
 
 SIMH's BOOT DMCn with a real load host (patch 24, docs/DMV11_switches_boot_design.md
 section 10).  BOOT DMCn starts a small MOP bootstrap written for SIMH
@@ -93,6 +93,12 @@ the repository) in LOADERS=dir; VMS node PDPDUV 1.23 with SERVICE DEVICE DU.
   LOADERS=dir PROGRAM=SYSTEM ./vmsduv.sh BINDIR VMS047.R81
       VMS sends HELLO to the bootstrap directly.
 
-Results: not run yet (2026-11-29: VMS047.R81 not in the workspace).  The
-same chain with a Python load host passes (../duv11 B2, B4).
+Results (2026-11-29, vmsduv.sh v2, VMS047.R81, about 6 minutes each):
+  VAXDEV=DMV PROGRAM=SECONDARY  PASS
+  VAXDEV=DMV PROGRAM=SYSTEM     PASS
+  VAXDEV=DMC PROGRAM=SECONDARY  PASS (VMS events: Load Successful for
+      SECDUV.SYS, TERDUV.SYS, DUVLOAD.TSK; then Maintenance -> Running)
+macro11 must be given (MACRO11=path); the copied disk is made writable (a
+read-only upload); the MicroVAX II boots through the KA630 console ROM
+(B DUA0).  The same chain with a Python load host passes (../duv11 B2, B4).
 

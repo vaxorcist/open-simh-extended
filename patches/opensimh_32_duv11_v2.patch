@@ -1,8 +1,8 @@
 From 98901a496ff26609b3e940dc7b191df099e1ea78 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 29 Nov 2026 09:47:39 +0100
-Subject: [PATCH] DU11/DUV11: single line synchronous interface (PDP-11, Qbus
- VAXen), BOOT DUn/DUVn
+Subject: [PATCH 1/2] DU11/DUV11: single line synchronous interface (PDP-11,
+ Qbus VAXen), BOOT DUn/DUVn
 
 New PDP11/pdp11_duv.c: the DU11 (Unibus, device DU) and DUV11 (Qbus,
 device DUV), one model as the boards are the same for the program
@@ -3322,6 +3322,42 @@ index f423552c..b2290c42 100644
  VAX620_OPT = -DVM_VAX -DVAX_620 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT}
  VAX630_OPT = -DVM_VAX -DVAX_630 -DUSE_INT64 -DUSE_ADDR64 -DUSE_SIM_VIDEO -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${VIDEO_CCDEFS} ${VIDEO_LDFLAGS} \
  	     ${AIO_CCDEFS}
+-- 
+2.43.0
+
+
+From 5aa3a6644ada81eeb7830a92a02e7a284e340400 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 10:36:06 +0100
+Subject: [PATCH 2/2] DU11/DUV11: HELP names the board of the device asked
+ about (known issue 141)
+
+HELP DU on a Qbus PDP-11 (the default 11/73) described "the DUV11 ... of
+the Qbus", and HELP DUV on a Unibus PDP-11 the DU11: the text followed the
+CPU's bus.  It now follows the device (DU: DU11, Unibus; DUV: DUV11, Qbus).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SuavtcfNXddpPXVkZBYnBh
+---
+ PDP11/pdp11_duv.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/PDP11/pdp11_duv.c b/PDP11/pdp11_duv.c
+index f96b0323..d8539c91 100644
+--- a/PDP11/pdp11_duv.c
++++ b/PDP11/pdp11_duv.c
+@@ -1741,7 +1741,10 @@ char devcount[16];
+ 
+ snprintf (devcount, sizeof (devcount), "%d", DUV_LINES);
+ return scp_help (st, dptr, uptr, flag, helpString, cptr,
+-                 (UNIBUS) ? "DU11" : "DUV11", (UNIBUS) ? "Unibus" : "Qbus", devcount);
++                 /* name the board of the device asked about (DU or DUV), not of
++                    the CPU's bus: HELP DU on a Qbus system describes the DU11 */
++                 (dptr == &du_dev) ? "DU11" : "DUV11",
++                 (dptr == &du_dev) ? "Unibus" : "Qbus", devcount);
+ }
+ 
+ static t_stat duv_help_attach (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 -- 
 2.43.0
 

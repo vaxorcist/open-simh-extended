@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/DUV11_design.md  v2, 2026-11-29 (v2: built and tested as patch 32: section 5; the DU11 manuals confirm 1.2; v1: design before coding: relation to DU11/DUP11/DPV11, model, reuse, boot, tests; Ulli's decisions of 2026-11-29) -->
+<!-- open-simh-extended/docs/DUV11_design.md  v3, 2026-11-29 (v3: VMS V4.7 as the load host tested (section 5), HELP fix (known issue 141); v2: built and tested as patch 32: section 5; the DU11 manuals confirm 1.2; v1: design before coding: relation to DU11/DUP11/DPV11, model, reuse, boot, tests; Ulli's decisions of 2026-11-29) -->
 # DUV11 and DU11 for SIMH (design)
 
 Ulli asked (2026-11-29) for the DUV11 (Qbus single-line synchronous
@@ -273,6 +273,24 @@ system load; 384 KB and more work, a PDP-11/34 with 64 KB works: the same
 picture as TERDUP on an 11/84 with 64 KB (known issue 130, unsettled).
 DUP11: known issues 134-138 (fixed).
 
-**Not tested (no material here):** VMS V4.7 as the load host
-(`tests/dmc_boot/vmsduv.sh` is ready; needs VMS047.R81), DDCMP run mode with
-RSX DECnet over a DU/DUV line, DEC's DUV11 diagnostics.
+**VMS V4.7 as the load host (B3, `tests/dmc_boot/vmsduv.sh` v2, VMS047.R81,
+2026-11-29):** a PDP-11/73 (1 MB) boots with `BOOT DUV0` over its DUV11; VMS
+node PDPDUV 1.23, SERVICE DEVICE DU, loads it over the line:
+
+| VAX side | PROGRAM | Result |
+|---|---|---|
+| MicroVAX II, DMV11 (circuit DMP-0, DDCMP POINT) | SECONDARY: SECDUV, TERDUV, HELLO | PASS |
+| MicroVAX II, DMV11 | SYSTEM: HELLO directly | PASS |
+| VAX-11/780, DMC11 (circuit DMC-0) | SECONDARY | PASS; VMS's events: Load Successful for SECDUV.SYS (secondary), TERDUV.SYS (tertiary), DUVLOAD.TSK (operating system), then the circuit Maintenance → Running |
+
+vmsduv.sh v1 had two script faults (no simulator bug): the copy of a
+read-only upload stayed read-only, and the MicroVAX II was started with
+`BOOT RQ0` ("Invalid argument"; the KA630 boots through its console ROM,
+`B DUA0`).  v2 fixes both.  The `tests/duv11` suite was run again after
+the HELP fix: U1-U3, V1, B1-B4, K1 PASS.
+
+**HELP:** `HELP DU` on a Qbus PDP-11 described the DUV11 (the text followed
+the CPU's bus); fixed in patch 32 v2 (known issue 141).
+
+**Not tested (no material here):** DDCMP run mode with RSX DECnet over a
+DU/DUV line, DEC's DUV11 diagnostics.
