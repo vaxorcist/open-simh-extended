@@ -30,6 +30,9 @@
 
   Modification history:
 
+  29-Nov-26  Ulli A reset of the disabled DMP or DMV no longer sizes the DIB
+                  they share: on the PDP-11 the DMV's reset made every DMP
+                  line from 1 on answer as line 0 (known issue 143)
   28-Nov-26  Ulli SET DMCn/DMPn/DMVn NOPEER clears the peer address
                   (known issue 131)
   20-Nov-26  Ulli DMV11: switch packs E101/E113 (SET DMVn MODE, TRIBUTARY,
@@ -7466,8 +7469,12 @@ if (0 == dmc_units[0].flags) {       /* First Time Initializations */
 
 /* The DMP (Unibus) and DMV (Qbus) share their units and so one DIB.  Size
    it for the variant being reset: 8 bytes per DMP line, 16 per DMV line
-   (the DMV adds BSEL10-BSEL17 for the Q22 address and count fields). */
-if ((dptr == &dmp_dev) || (dptr == &dmv_dev)) {
+   (the DMV adds BSEL10-BSEL17 for the Q22 address and count fields).
+   Only the enabled variant may do so: the PDP-11 has both devices, and
+   a reset of the disabled DMV after the DMP set the DMP's unit length
+   to 16, so every DMP line from 1 on was decoded as line 0 (known
+   issue 143). */
+if (((dptr == &dmp_dev) || (dptr == &dmv_dev)) && !(dptr->flags & DEV_DIS)) {
     dmp_dib.ulnt = (dptr == &dmv_dev) ? IOLN_DMV : IOLN_DMP;
     dmp_dib.lnt = (dptr->numunits - 2) * dmp_dib.ulnt;
     }
