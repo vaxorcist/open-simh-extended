@@ -24,6 +24,9 @@
                  follow the KDP's was refused ("interrupt vector conflict with
                  KDP") and the slots after KMCB got vectors.  SHOW KDP
                  VECTOR shows the vectors of all KMCs (kmc_showVector).
+                 A transmit kill that finds no transmission in progress
+                 reports the descriptor in use (or the oldest list queued)
+                 in its Kill complete, not 0: RSX crashed on 0.
   05-Jun-13  TL   Massive rewrite to split KMC/DUP, add missing functions, and
                   restructure so TOPS-10/20 & RSX are happy.  Support multiple
                   KMCs.
@@ -2074,6 +2077,7 @@ static void kdp_receive(int32 dupidx, int count) {
 void kmc_txBufferIn(dupstate *d, int32 ba, uint16 sel6v) {
     int32 k = d->kmc;
     BDL *qe;
+    uint32 bda;
 
     if (d->line == UNASSIGNED_LINE)
         return;
@@ -2091,6 +2095,19 @@ void kmc_txBufferIn(dupstate *d, int32 ba, uint16 sel6v) {
        * completion of the kill.  A partial message that has been buffered, but
        * not handed to the DUP can be stopped here.
        */
+        /* Kill complete reports "the address of the buffer descriptor in use
+         * when the kill was executed" (COMM IOP-DUP Programming Manual
+         * AA-5670A-TC, CONTROL OUT): the descriptor the walker has taken (it
+         * may be waiting for CTS), else the first one of the oldest list
+         * queued, else 0.  RSX's KDP driver crashed the system (IOT) when a
+         * transmit kill on a line without a connection reported 0.
+         */
+        if (d->txstate > TXDONE)
+            bda = d->tx.bda;
+        else if (d->txavail > 0)                /* BDL: queue header first */
+            bda = ((BDL *)d->txqh.next)->ba;
+        else
+            bda = 0;
         while ((qe = (BDL *)remqueue (d->txqh.next, &d->txavail)) != NULL) {
             ASSURE (insqueue (&qe->hdr, d->bdqh.prev, &d->bdavail, DIM(d->bdq)));
         }
@@ -2099,7 +2116,7 @@ void kmc_txBufferIn(dupstate *d, int32 ba, uint16 sel6v) {
             d->txstate = TXIDLE;
 
             if (!(sel6v & SEL6_BI_ENABLE)) {
-                kmc_ctrlOut (k, SEL6_CO_KDONE, 0, d->line, 0);
+                kmc_ctrlOut (k, SEL6_CO_KDONE, 0, d->line, bda);
                 return;
             }
             /* Continue to replace buffer */
