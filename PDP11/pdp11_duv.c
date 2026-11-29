@@ -1741,7 +1741,10 @@ char devcount[16];
 
 snprintf (devcount, sizeof (devcount), "%d", DUV_LINES);
 return scp_help (st, dptr, uptr, flag, helpString, cptr,
-                 (UNIBUS) ? "DU11" : "DUV11", (UNIBUS) ? "Unibus" : "Qbus", devcount);
+                 /* name the board of the device asked about (DU or DUV), not of
+                    the CPU's bus: HELP DU on a Qbus system describes the DU11 */
+                 (dptr == &du_dev) ? "DU11" : "DUV11",
+                 (dptr == &du_dev) ? "Unibus" : "Qbus", devcount);
 }
 
 static t_stat duv_help_attach (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
