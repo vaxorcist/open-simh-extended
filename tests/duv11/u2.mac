@@ -1,4 +1,4 @@
-; open-simh-extended/tests/duv11/u2.mac  v1
+; open-simh-extended/tests/duv11/u2.mac  v2 (v2: part 4 discards the second fill character of part 2, which arrives after the first one; v1 relied on it overrunning the first)
 ; U2: two DUV11 lines joined by a TCP line (SIMH pdp11_duv.c): DDCMP
 ; messages sent and received character by character by the program, as
 ; DEC's DUV11 drivers do (software framing and CRCs).  Line 0 CSR 160010,
@@ -156,6 +156,8 @@ P3:     MOV     #3,R0
         JSR     PC,SENDHD
         MOV     R5,R1           ; line 1 must get nothing
         MOV     #DTR+RTS+STRSYN+SCHSYN,RXCSR(R5)
+        TST     RXDBUF(R5)      ; discard part 2's second fill character: it
+                                ; arrives after the first, which part 2 read
         JSR     PC,RXONE
         MOV     #4,R0
         MOV     #1,R1

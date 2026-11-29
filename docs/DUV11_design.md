@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/DUV11_design.md  v3, 2026-11-29 (v3: VMS V4.7 as the load host tested (section 5), HELP fix (known issue 141); v2: built and tested as patch 32: section 5; the DU11 manuals confirm 1.2; v1: design before coding: relation to DU11/DUP11/DPV11, model, reuse, boot, tests; Ulli's decisions of 2026-11-29) -->
+<!-- open-simh-extended/docs/DUV11_design.md  v4, 2026-11-29 (v4: section 6, DDCMP run mode with RSX-11M-PLUS DECnet: receive preamble and character time (patch 33, known issue 145); v3: VMS V4.7 as the load host tested (section 5), HELP fix (known issue 141); v2: built and tested as patch 32: section 5; the DU11 manuals confirm 1.2; v1: design before coding: relation to DU11/DUP11/DPV11, model, reuse, boot, tests; Ulli's decisions of 2026-11-29) -->
 # DUV11 and DU11 for SIMH (design)
 
 Ulli asked (2026-11-29) for the DUV11 (Qbus single-line synchronous
@@ -147,8 +147,9 @@ software, Ulli only); SIMH's `pdp11_dup.c`, `pdp11_ddcmp.h`.
   Both are counted and traced.
 - **Receive (normal mode):** a message is taken from the line when the
   receiver is enabled (search sync, and not half duplex with SEND) and
-  idle. In internal sync mode its leading sync characters (implied)
-  synchronise the receiver (receiver active); its bytes and two trailing
+  idle. In internal sync mode it is preceded by 8 sync characters
+  (since patch 33; before, they were implied), in which the receiver hunts
+  (receiver active after two in a row, one with ONESYNC); its bytes and two trailing
   sync characters (fill) are delivered one per character time with strip
   sync, overrun, parity (5-7 bits) as on the board; then the line is idle
   and an internal-sync receiver hunts again. External sync and
@@ -292,5 +293,40 @@ the HELP fix: U1-U3, V1, B1-B4, K1 PASS.
 **HELP:** `HELP DU` on a Qbus PDP-11 described the DUV11 (the text followed
 the CPU's bus); fixed in patch 32 v2 (known issue 141).
 
-**Not tested (no material here):** DDCMP run mode with RSX DECnet over a
-DU/DUV line, DEC's DUV11 diagnostics.
+**Not tested (no material here):** DEC's DUV11 diagnostics.  DDCMP run
+mode with RSX DECnet: section 6.
+
+## 6. DDCMP run mode with RSX-11M-PLUS DECnet (patch 33, 2026-11-29)
+
+Ulli's RSX-11M-PLUS V4.6 (PDP-11/94, DECnet-RSX router) was regenerated
+with DU-0 and DU-1 among all SIMH sync lines (`tests/rsx_decnet/`) and
+tested against VMS V4.7 on a VAX-11/780 DMC11.  The first run: adjacency
+up on both DU lines, `LOOP NODE` failed, DDCMP NAKs with reason 9
+(receive overrun).
+
+**Why (RSX's DU driver, seen in DEBUG=RCV;XMT;PKT):** after every received
+message it turns search sync off and on again to resynchronize.  Patch 32
+went "receiver active" at once for the next message (its sync characters
+were implied) and delivered its first byte right after the previous one's
+two fill characters, so with messages back to back (ACK, ACK, data) the
+driver's resync cut the second one.  And at `SPEED=0` the fixed character
+time of 400 instructions was too short for the driver's interrupt path.
+
+**Change (patch 33, `pdp11_duv.c`):**
+
+- A message received in internal sync mode is preceded by `DUV_LEADSYN`
+  (8) sync characters, as a DDCMP sender sends them.  The receiver hunts in
+  them as on the board: two contiguous sync characters (one with
+  `ONESYNC`) give receiver active; with strip sync they are not delivered.
+- If search sync goes off while the preamble is still running, the message
+  is kept and found again when search sync comes on (`duv_rx_start`
+  resumes it): the driver's resync no longer loses it.
+- `DUV_WAIT` (character time at `SPEED=0`) 1000 instructions; HELP DU/DUV
+  Speed says so.
+
+**Results:** DU-0 and DU-1: adjacency, `LOOP NODE VAX COUNT 10 LENGTH 100`
+and an NFT directory listing from VMS PASS, no overruns; all 12 RSX lines
+PASS (`tests/rsx_decnet/README.txt`).  `tests/duv11`: U2 v2 reads the
+second fill character of its earlier message before checking that nothing
+else arrives (with the preamble it arrives after the first one, where v1
+relied on it overrunning the first); U1-U3, V1, B1-B4, K1 PASS.

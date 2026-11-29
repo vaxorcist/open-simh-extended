@@ -1,0 +1,410 @@
+From bef9f643e595fef68b938600a74bb9bf9692bc96 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 21:14:58 +0100
+Subject: KMC11: the DIB's vector count is per KMC (known issue 142)
+
+SET KDP DEVICES=n set the DIB's vnum to 2n, but the I/O library already
+multiplies vnum by the number of KMCs (lnt/ulnt), so the conflict check,
+SHOW CPU IOSPACE and the interrupt slot loop counted 4n vectors.  With
+two KMCs a device whose vectors follow the KDP's (the DMP11, for example)
+was refused at RESET, BOOT and GO: "Device DMP interrupt vector conflict
+with KDP at 0550"; the slot loop also put vectors into the interrupt bits
+after KMCB (UCB, CH).  vnum is now 2 (vectors A and B of one KMC), and
+SHOW KDP VECTOR shows the vectors of all KMCs (kmc_showVector, as the DZ
+does with dz_show_vec).
+
+Found configuring DECnet-RSX with every SIMH synchronous device.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SuavtcfNXddpPXVkZBYnBh
+---
+ PDP11/pdp11_kmc.c | 27 +++++++++++++++++++++++----
+ 1 file changed, 23 insertions(+), 4 deletions(-)
+
+diff --git a/PDP11/pdp11_kmc.c b/PDP11/pdp11_kmc.c
+index e3ce408b..0df7a63a 100644
+--- a/PDP11/pdp11_kmc.c
++++ b/PDP11/pdp11_kmc.c
+@@ -17,6 +17,13 @@
+ 
+   Modification history:
+ 
++  29-Nov-26  Ulli The DIB's vector count is per KMC (2): the I/O library
++                 multiplies it by the number of KMCs (lnt/ulnt).  SET KDP
++                 DEVICES=n set it to 2n, so the conflict check, SHOW and the
++                 interrupt slot loop counted 4n vectors: a device whose vectors
++                 follow the KDP's was refused ("interrupt vector conflict with
++                 KDP") and the slots after KMCB got vectors.  SHOW KDP
++                 VECTOR shows the vectors of all KMCs (kmc_showVector).
+   05-Jun-13  TL   Massive rewrite to split KMC/DUP, add missing functions, and
+                   restructure so TOPS-10/20 & RSX are happy.  Support multiple
+                   KMCs.
+@@ -491,6 +498,7 @@ static t_stat kmc_showDeviceCount (FILE *st, UNIT *txup, int32 val, CONST void *
+ static t_stat kmc_setLineSpeed (UNIT *txup, int32 val, CONST char *cptr, void *desc);
+ static t_stat kmc_showLineSpeed (FILE *st, UNIT *txup, int32 val, CONST void *desc);
+ static t_stat kmc_showStatus (FILE *st, UNIT *up, int32 v, CONST void *dp);
++static t_stat kmc_showVector (FILE *st, UNIT *up, int32 v, CONST void *dp);
+ 
+ static t_stat kmc_help (FILE *st, DEVICE *dptr,
+                         UNIT *uptr, int32 flag, const char *cptr); 
+@@ -511,7 +519,8 @@ static DIB kmc_dib = {
+     IOLN_KMC * INITIAL_KMCS,                    /* lnt - Length */
+     &kmc_readCsr,                               /* rd - read IO */
+     &kmc_writeCsr,                              /* wr - write IO */
+-    2 * INITIAL_KMCS,                           /* vnum - number of Interrupt vectors */
++    2,                                          /* vnum - interrupt vectors per KMC (A and B); */
++                                                /* the I/O library multiplies by lnt/ulnt */
+     IVCL (KMCA),                                /* vloc - vector locator */
+     VEC_AUTO,                                   /* vec - auto */
+     {&kmc_AintAck,                              /* ack - iack routines */
+@@ -610,7 +619,7 @@ MTAB kmc_mod[] = {
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 010, "ADDRESS", "ADDRESS",
+         &set_addr, &show_addr, NULL, "Bus address" },
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "VECTOR", "VECTOR",
+-        &set_vec, &show_vec, NULL, "Interrupt vector" },
++        &set_vec, &kmc_showVector, NULL, "Interrupt vector" },
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR|MTAB_NMO, 0, "SPEED", "SPEED=dup=bps",
+         &kmc_setLineSpeed, &kmc_showLineSpeed, NULL, "Line speed (bps)" },
+     { MTAB_XTD|MTAB_VUN|MTAB_NMO, 1, "STATUS", NULL, NULL, &kmc_showStatus, NULL, "Display KMC status" },
+@@ -2816,13 +2825,23 @@ static t_stat kmc_setDeviceCount (UNIT *txup, int32 val, CONST char *cptr, void
+         return r;
+     if (newln == 0)
+         return SCPE_ARG;
+-    kmc_dib.lnt = newln * IOLN_KMC;             /* set length */
+-    kmc_dib.vnum = newln * 2;                   /* set vectors */
++    kmc_dib.lnt = newln * IOLN_KMC;             /* set length; the 2 vectors (vnum) */
++                                                /* are per KMC: lnt/ulnt counts the KMCs */
+     dptr->numunits = newln;
+     return kmc_reset (dptr);                    /* setup devices and auto config */
+ }
+ #endif
+ 
++/* Show the interrupt vectors of all KMCs: the DIB's vnum (2) is per KMC,
++ * so the generic show_vec gets the total, as the DZ does with dz_show_vec.
++ */
++
++static t_stat kmc_showVector (FILE *st, UNIT *up, int32 v, CONST void *dp) {
++    DEVICE *dev = find_dev_from_unit (up);
++
++    return show_vec (st, up, 2 * ((dev && dev->numunits)? dev->numunits: 1), dp);
++}
++
+ /* Report number of configured KMCs */
+ 
+ #if KMC_UNITS > 1
+-- 
+2.43.0
+
+
+From 04b6b649156a092e9333fc1d680cbc332b41f707 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 21:32:08 +0100
+Subject: DMP/DMV: a disabled sibling's reset no longer sizes the shared DIB
+ (known issue 143)
+
+The DMP11 (Unibus) and DMV11 (Qbus) share their units and one DIB, and
+dmc_reset sized it for the device being reset.  The PDP-11 simulator has
+both devices; a reset of the disabled DMV after the DMP's set the unit
+length to the DMV's 16 bytes, so every DMP line from 1 on was decoded as
+line 0 after the first RESET (SHOW CPU IOSPACE: "DMP ... 1" instead of
+2 units).  Only the enabled variant sizes the DIB now.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SuavtcfNXddpPXVkZBYnBh
+---
+ PDP11/pdp11_dmc.c | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/PDP11/pdp11_dmc.c b/PDP11/pdp11_dmc.c
+index 0feff510..cd7d5e61 100644
+--- a/PDP11/pdp11_dmc.c
++++ b/PDP11/pdp11_dmc.c
+@@ -30,6 +30,9 @@
+ 
+   Modification history:
+ 
++  29-Nov-26  Ulli A reset of the disabled DMP or DMV no longer sizes the DIB
++                  they share: on the PDP-11 the DMV's reset made every DMP
++                  line from 1 on answer as line 0 (known issue 143)
+   28-Nov-26  Ulli SET DMCn/DMPn/DMVn NOPEER clears the peer address
+                   (known issue 131)
+   20-Nov-26  Ulli DMV11: switch packs E101/E113 (SET DMVn MODE, TRIBUTARY,
+@@ -7466,8 +7469,12 @@ if (0 == dmc_units[0].flags) {       /* First Time Initializations */
+ 
+ /* The DMP (Unibus) and DMV (Qbus) share their units and so one DIB.  Size
+    it for the variant being reset: 8 bytes per DMP line, 16 per DMV line
+-   (the DMV adds BSEL10-BSEL17 for the Q22 address and count fields). */
+-if ((dptr == &dmp_dev) || (dptr == &dmv_dev)) {
++   (the DMV adds BSEL10-BSEL17 for the Q22 address and count fields).
++   Only the enabled variant may do so: the PDP-11 has both devices, and
++   a reset of the disabled DMV after the DMP set the DMP's unit length
++   to 16, so every DMP line from 1 on was decoded as line 0 (known
++   issue 143). */
++if (((dptr == &dmp_dev) || (dptr == &dmv_dev)) && !(dptr->flags & DEV_DIS)) {
+     dmp_dib.ulnt = (dptr == &dmv_dev) ? IOLN_DMV : IOLN_DMP;
+     dmp_dib.lnt = (dptr->numunits - 2) * dmp_dib.ulnt;
+     }
+-- 
+2.43.0
+
+
+From 5c9b8b6d71b80a88756a6c5836a24f0b77510424 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 22:19:41 +0100
+Subject: KMC11: a transmit kill reports the descriptor in use (known issue
+ 144)
+
+A TX BUFFER IN with Kill (no Buffer Enable) on a line that was not
+transmitting answered with CONTROL OUT 26 (Kill complete) and buffer
+descriptor address 0.  The COMM IOP-DUP Programming Manual (AA-5670A-TC)
+says the address is that of the descriptor in use when the kill was
+executed.  RSX-11M-PLUS DECnet's KDP driver kills a transmit that cannot
+go out (a line without a connection: the walker waits for CTS) and then
+crashed the system (IOT) on address 0.  The report now carries the
+descriptor the walker has taken, else the first one of the oldest list
+queued, else 0; the deferred kill (transmission in progress) already
+reported the descriptor.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SuavtcfNXddpPXVkZBYnBh
+---
+ PDP11/pdp11_kmc.c | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/PDP11/pdp11_kmc.c b/PDP11/pdp11_kmc.c
+index 0df7a63a..622de03a 100644
+--- a/PDP11/pdp11_kmc.c
++++ b/PDP11/pdp11_kmc.c
+@@ -24,6 +24,9 @@
+                  follow the KDP's was refused ("interrupt vector conflict with
+                  KDP") and the slots after KMCB got vectors.  SHOW KDP
+                  VECTOR shows the vectors of all KMCs (kmc_showVector).
++                 A transmit kill that finds no transmission in progress
++                 reports the descriptor in use (or the oldest list queued)
++                 in its Kill complete, not 0: RSX crashed on 0.
+   05-Jun-13  TL   Massive rewrite to split KMC/DUP, add missing functions, and
+                   restructure so TOPS-10/20 & RSX are happy.  Support multiple
+                   KMCs.
+@@ -2074,6 +2077,7 @@ static void kdp_receive(int32 dupidx, int count) {
+ void kmc_txBufferIn(dupstate *d, int32 ba, uint16 sel6v) {
+     int32 k = d->kmc;
+     BDL *qe;
++    uint32 bda;
+ 
+     if (d->line == UNASSIGNED_LINE)
+         return;
+@@ -2091,6 +2095,19 @@ void kmc_txBufferIn(dupstate *d, int32 ba, uint16 sel6v) {
+        * completion of the kill.  A partial message that has been buffered, but
+        * not handed to the DUP can be stopped here.
+        */
++        /* Kill complete reports "the address of the buffer descriptor in use
++         * when the kill was executed" (COMM IOP-DUP Programming Manual
++         * AA-5670A-TC, CONTROL OUT): the descriptor the walker has taken (it
++         * may be waiting for CTS), else the first one of the oldest list
++         * queued, else 0.  RSX's KDP driver crashed the system (IOT) when a
++         * transmit kill on a line without a connection reported 0.
++         */
++        if (d->txstate > TXDONE)
++            bda = d->tx.bda;
++        else if (d->txavail > 0)                /* BDL: queue header first */
++            bda = ((BDL *)d->txqh.next)->ba;
++        else
++            bda = 0;
+         while ((qe = (BDL *)remqueue (d->txqh.next, &d->txavail)) != NULL) {
+             ASSURE (insqueue (&qe->hdr, d->bdqh.prev, &d->bdavail, DIM(d->bdq)));
+         }
+@@ -2099,7 +2116,7 @@ void kmc_txBufferIn(dupstate *d, int32 ba, uint16 sel6v) {
+             d->txstate = TXIDLE;
+ 
+             if (!(sel6v & SEL6_BI_ENABLE)) {
+-                kmc_ctrlOut (k, SEL6_CO_KDONE, 0, d->line, 0);
++                kmc_ctrlOut (k, SEL6_CO_KDONE, 0, d->line, bda);
+                 return;
+             }
+             /* Continue to replace buffer */
+-- 
+2.43.0
+
+
+From 23db7440437ccde47562ee5bd3f0f7ff60e41dae Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 23:06:01 +0100
+Subject: DU11/DUV11: sync characters before each received message (known issue
+ 145)
+
+RSX-11M-PLUS DECnet's DU driver resynchronizes its receiver after every
+message (search sync off and on).  The model delivered the next message
+right after the previous one's two fill characters, so with messages
+arriving back to back (ACK, ACK, data) the driver cut the second one off:
+the adjacency came up, LOOP NODE failed.  In internal sync mode a received
+message is now preceded by 8 sync characters, as a DDCMP sender sends
+them; the receiver hunts in them (two in a row, one with ONESYNC, give
+receiver active), and a message whose preamble is still running when
+search sync goes off waits and is found when it comes on again.
+The fixed character time at SPEED=0 is 1000 instructions (was 400:
+RSX's driver had receive overruns, DDCMP NAK reason 9); HELP says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SuavtcfNXddpPXVkZBYnBh
+---
+ PDP11/pdp11_duv.c | 79 ++++++++++++++++++++++++++++++++++++++---------
+ 1 file changed, 65 insertions(+), 14 deletions(-)
+
+diff --git a/PDP11/pdp11_duv.c b/PDP11/pdp11_duv.c
+index d8539c91..24b5eed6 100644
+--- a/PDP11/pdp11_duv.c
++++ b/PDP11/pdp11_duv.c
+@@ -54,6 +54,12 @@
+    clock bit, system test by the board's 5 kHz test clock; nothing goes to
+    the line in these modes.
+ 
++   29-Nov-26    Ulli    Received messages are preceded by sync characters in
++                        internal sync mode and the receiver hunts in them: a
++                        program that resynchronizes between two messages (RSX
++                        DECnet's DU driver) no longer loses the second one;
++                        SPEED=0 character time 1000 instructions (was 400:
++                        RSX's DU driver had receive overruns) (known issue 145)
+    29-Nov-26    Ulli    Initial implementation (DU11 and DUV11, BOOT)
+ */
+ 
+@@ -79,11 +85,17 @@
+ #define INITIAL_DUV_LINES 1
+ #define IOLN_DUV        010                             /* bytes of I/O space per line */
+ 
+-#define DUV_WAIT        400     /* character time at SPEED=0 (instructions) */
++#define DUV_WAIT        1000    /* character time at SPEED=0 (instructions): about
++                                   9600 bit/s on a 1-MIPS PDP-11; 400 gave RSX DECnet's
++                                   DU driver receive overruns (known issue 145) */
+ #define DUV_WAIT_MIN    20      /* shortest character time (instructions) */
+ #define DUV_CONNECT_POLL 2      /* seconds between connection polls (no connection) */
+ #define DUV_TSTCLK      5000    /* system test clock (Hz) */
+ #define DUV_TRAILSYN    2       /* fill characters delivered after a received message */
++#define DUV_LEADSYN     8       /* sync characters before a received message (internal
++                                   sync): a DDCMP sender sends them before every message,
++                                   and a receiver that a program resynchronizes between
++                                   two messages hunts for sync in them */
+ #define DUV_MAXMSG      (DDCMP_HEADER_SIZE + 0x3FFF + DDCMP_CRC_SIZE)
+ 
+ extern int32 IREQ (HLVL);
+@@ -258,6 +270,9 @@ typedef struct {
+     /* receiver (normal mode, character level) */
+     uint8       *rbuf;                          /* message being received (+ fill) */
+     uint32      rlen, rpos;                     /* its length, next byte */
++    uint32      rlead;                          /* leading sync characters in rbuf */
++    uint32      rhunt;                          /* internal sync: sync characters seen
++                                                   in a row while hunting */
+     uint32      rxmsgs;                         /* messages received */
+     /* interrupt request edges */
+     t_bool      rxcond, txcond;
+@@ -628,7 +643,11 @@ switch (reg) {
+             duv_set_modem (l);
+         if ((orig & RXCSR_M_SCHSYN) && !(dl->rxcsr & RXCSR_M_SCHSYN)) {   /* search sync off */
+             dl->rxcsr &= ~RXCSR_M_RXACT;        /*   synchronization lost */
+-            if (dl->rlen) {
++            dl->rhunt = 0;
++            if (dl->rlen && (dl->rpos < dl->rlead)) {   /* still in the sync characters */
++                sim_cancel (DUV_RXUNIT (l));    /*   before the message: it waits, */
++                }                               /*   the receiver hunts again on */
++            else if (dl->rlen) {
+                 sim_debug (DBG_PKT, DUVDPTR, "line %d: receiver off, rest of the message (%d bytes) lost\n",
+                            l, dl->rlen - dl->rpos);
+                 dl->rlen = dl->rpos = 0;
+@@ -994,9 +1013,13 @@ return SCPE_OK;
+ }
+ 
+ /* Receiver, normal mode: take the next message from the line when the
+-   receiver is enabled and idle.  In internal sync mode the sync
+-   characters that precede a message on a real line give receiver
+-   active; the message is followed by DUV_TRAILSYN fill characters. */
++   receiver is enabled and idle.  In internal sync mode the message is
++   preceded by DUV_LEADSYN sync characters, as on a real line: the
++   receiver hunts in them (two sync characters in a row, one with
++   ONESYNC, give receiver active); a program that turns search sync off
++   and on again before the message starts finds it.  The message is
++   followed by DUV_TRAILSYN fill characters.  A message kept while the
++   receiver was off continues when it is on again. */
+ 
+ static void duv_rx_start (int32 l)
+ {
+@@ -1006,22 +1029,28 @@ const uint8 *buf;
+ uint16 size;
+ int32 i;
+ 
+-if (dl->rlen || !duv_rx_enabled (l) || (duv_maint (l) != MAINT_NORMAL) || !lp->conn)
++if (dl->rlen) {                                 /* kept while the receiver was off */
++    if (duv_rx_enabled (l) && (duv_maint (l) == MAINT_NORMAL) && !sim_is_active (DUV_RXUNIT (l)))
++        sim_activate (DUV_RXUNIT (l), duv_ctime (l));
++    return;
++    }
++if (!duv_rx_enabled (l) || (duv_maint (l) != MAINT_NORMAL) || !lp->conn)
+     return;
+ if ((ddcmp_tmxr_get_packet_ln (lp, &buf, &size, dl->corruption) != SCPE_OK) || (buf == NULL))
+     return;
+ if (dl->rbuf == NULL)
+-    dl->rbuf = (uint8 *)calloc (DUV_MAXMSG + DUV_TRAILSYN, 1);
++    dl->rbuf = (uint8 *)calloc (DUV_LEADSYN + DUV_MAXMSG + DUV_TRAILSYN, 1);
+ if (size > DUV_MAXMSG)
+     size = DUV_MAXMSG;
+-memcpy (dl->rbuf, buf, size);
++dl->rlead = (duv_mode (l) == MODE_INTSYN) ? DUV_LEADSYN : 0;
++for (i = 0; i < (int32)dl->rlead; i++)
++    dl->rbuf[i] = DDCMP_SYN;
++memcpy (dl->rbuf + dl->rlead, buf, size);
+ for (i = 0; i < DUV_TRAILSYN; i++)
+-    dl->rbuf[size + i] = DDCMP_SYN;
+-dl->rlen = size + DUV_TRAILSYN;
++    dl->rbuf[dl->rlead + size + i] = DDCMP_SYN;
++dl->rlen = dl->rlead + size + DUV_TRAILSYN;
+ dl->rpos = 0;
+ ++dl->rxmsgs;
+-if (duv_mode (l) == MODE_INTSYN)
+-    dl->rxcsr |= RXCSR_M_RXACT;                 /* synchronized by the leading sync characters */
+ sim_activate (DUV_RXUNIT (l), duv_ctime (l));
+ }
+ 
+@@ -1034,10 +1063,30 @@ uint8 c;
+ if ((dl->rlen == 0) || (duv_maint (l) != MAINT_NORMAL))
+     return SCPE_OK;
+ if (!duv_rx_enabled (l)) {                      /* receiver turned off meanwhile */
+-    dl->rlen = dl->rpos = 0;
++    if (dl->rpos >= dl->rlead)                  /*   in the message: lost; in the */
++        dl->rlen = dl->rpos = 0;                /*   leading syncs: waits */
+     return SCPE_OK;
+     }
+ c = dl->rbuf[dl->rpos++];
++if ((duv_mode (l) == MODE_INTSYN) && !(dl->rxcsr & RXCSR_M_RXACT)) {   /* hunting for sync */
++    uint32 mask = (1u << duv_wlen (l)) - 1;
++
++    if ((c & mask) == (dl->parcsr & PARCSR_M_SYNC & mask)) {
++        if (++dl->rhunt >= (dl->onesync ? 1u : 2u)) {
++            dl->rxcsr |= RXCSR_M_RXACT;         /* synchronized: characters from now on */
++            dl->rhunt = 0;
++            }
++        }
++    else
++        dl->rhunt = 0;                          /* not in sync: the character is lost */
++    if (dl->rpos < dl->rlen)
++        sim_activate (uptr, duv_ctime (l));
++    else {
++        dl->rlen = dl->rpos = 0;
++        duv_rx_start (l);
++        }
++    return SCPE_OK;
++    }
+ if (duv_parity (l) && (duv_wlen (l) < 8))
+     duv_rx_char (l, c, (c >> duv_wlen (l)) & 1, FALSE);
+ else
+@@ -1629,7 +1678,9 @@ const char helpString[] =
+     "\n"
+     " n is the line's bit rate; it sets the character time, so a program that\n"
+     " is too slow sees overruns and fill characters (DNA) as on a real line.\n"
+-    " SPEED=0 (the default) uses a short fixed character time.\n"
++    " SPEED=0 (the default) uses a fixed character time of 1000 instructions,\n"
++    " about 9600 bit/s on a 1-MIPS PDP-11, fast enough for the boot and slow\n"
++    " enough for a driver that takes an interrupt per character (RSX DECnet).\n"
+     "3 Corruption\n"
+     "+sim> SET %U CORRUPTION=n\n"
+     "\n"
+-- 
+2.43.0
+

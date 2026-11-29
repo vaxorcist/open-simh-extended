@@ -1,4 +1,4 @@
-open-simh-extended/tests/duv11/README.txt  v1 (2026-11-29, patch 32)
+open-simh-extended/tests/duv11/README.txt  v2 (2026-11-29; v2: U2 v2 for patch 33 (known issue 145); v1: patch 32)
 
 DU11 (Unibus, device DU) and DUV11 (Qbus, device DUV) tests: PDP11/pdp11_duv.c,
 BOOT DUn/DUVn (PDP11/pdp11_duv_boot.mac), and the DUP11 fixes found on the
@@ -27,7 +27,10 @@ U2  two DUV11 lines of one PDP-11/73 joined by TCP (u2.mac): a DDCMP
     sync off); a control message sent full duplex ends with DNA; a message
     with a bad header CRC is not sent (SHOW DUV0 STATISTICS: dropped=2,
     the bad header and the unfinished "message" begun by the 201 among the
-    extra characters).
+    extra characters).  u2.mac v2 (patch 33): before the "line 1 gets nothing" check
+    the second fill character of the earlier message is read and dropped;
+    with the receive preamble of known issue 145 it arrives after the first
+    instead of overrunning it.
 U3  maintenance modes bit by bit (u3.mac): internal loop with the single
     step clock (sync on two SYN, 'A' 'B', DNA when the program stops
     loading), MAINT DATA with BREAK and RX INP, 7 bits with even and odd
