@@ -1,4 +1,4 @@
-open-simh-extended/tests/rsx_decnet/README.txt  v1 (2026-11-29, patch 33)
+open-simh-extended/tests/rsx_decnet/README.txt  v2 (2026-11-30; v2: loopconn.py, circuit loopback with ATTACH ... LOOPBACK; v1: 2026-11-29, patch 33)
 
 DECnet-RSX with every SIMH synchronous device
 =============================================
@@ -48,10 +48,14 @@ Files
                     NFT directory listing of VAX::SYS$MANAGER:*.COM
   crashfind.py  v2  boots once per device group to find a line that crashes
                     RSX (used for known issue 144)
+  loopconn.py   v2  circuit loopback test with a software loopback connector
+                    (AA-EB28B-TC 4.2.3): each line ATTACHed with LOOPBACK,
+                    circuit in SERVICE, NCP LOOP CIRCUIT ... COUNT 10 LENGTH 32
 
   python3 -I ngdrive.py BINDIR/pdp11 ngrun.ini netgen.log     (in a copy of
                                                   the image's directory)
   python3 -I synctest.py BINDIR RSXDISK VMS047.R81 WORKDIR [LINES] [DEBUG]
+  python3 -I loopconn.py BINDIR RSXDISK WORKDIR [LINES] [DEV=FLAGS,...]
 
 Needs pexpect (pip install --break-system-packages pexpect).
 
@@ -66,3 +70,10 @@ Found on the way (docs/SIMH_known_issues.md): 142 KMC11 DIB vector count
 (DMP-1 dead), 144 KMC11 kill report without descriptor (RSX crash, IOT),
 145 DU11/DUV11 receive preamble (DU loop failed, overruns).  All fixed in
 patch 33.
+
+loopconn.py v1 (2026-11-30): DUP-0 and KDP-0-0 PASS; DMC-0, DMC-2 (DMR11),
+DMP-0 and DU-0 FAIL ("Loop failed, line communication error, Receiver
+Unlooped count = 10"): the DMC/DMP and the DU11 cancel the attach option
+LOOPBACK when the board runs or is reset (known issues 146, 147; the DMR11
+cannot do LOOP CIRCUIT with a connector on real hardware either, AA-EB28B-TC
+Table 4-1).  A DMP/DMV without a PEER refuses LOOPBACK (149).
