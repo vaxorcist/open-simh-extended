@@ -1,0 +1,2069 @@
+From 2e6dc467497722bbe8aec9eaefdd6422e5f45822 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 16:31:35 +0100
+Subject: [PATCH 1/2] HELP and SHOW: unit settings, line ends, attach help,
+ descriptions (known issues 153-157)
+
+From the HELP/SHOW audit of every PDP-11 and VAX simulator
+(docs/HELP_SHOW_audit.md in the notes branch), Ulli's decisions of
+2026-12-01:
+
+- scp.c: HELP <dev> SET lists the unit settings of a device of several
+  units of which only unit 0 is enabled, as "set DMC0 ..." (DMC, DMP,
+  DMV, DUP, DPV, DU, DUV with LINES=1; known issue 153).
+- DMC/DMP/DMV: every setting in the plain SHOW of a line (MODE,
+  TRIBUTARY, BOOTUNIT, POWERONBOOT, REMOTELOAD, PROGRAM, BOOTOFFSET,
+  PASSWORD, CORRUPTION) as the DUP and DU show theirs; the DMC's SHOW
+  name CORRUPTION; no stray line ends; HELP says where they are shown
+  (known issue 154).
+- SHOW RLn OPEN and LOAD (155), SHOW CPU NOAUTOBOOT on the MicroVAX II,
+  rtVAX 1000 and MicroVAX 3900 (156) end their line.
+- HELP VH offers the DHV mode only where it exists, not on the Unibus
+  VAXen (157).
+- Attach help for CLK/TODR, NVR, CS, LPT, PTR, PTP, CR, RF, RS, RX, RY,
+  TC, TDC, RD (sim_disk), UW (multiplexer); descriptions of BI, KA0, CSI,
+  CSO, RZB, TTI, TTO; help texts of the SET items that had none (CPU
+  memory sizes of the KA4x simulators, CLK/PCLK 50HZ/60HZ, DCO parity and
+  dataset, DLI, RHx/RX/XU ADDRESS/VECTOR/AUTOCONFIGURE, RA8U, DZ LOG).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SuavtcfNXddpPXVkZBYnBh
+---
+ PDP11/pdp11_cr.c     | 19 ++++++++++++++-
+ PDP11/pdp11_dc.c     | 11 +++++----
+ PDP11/pdp11_dl.c     |  7 +++---
+ PDP11/pdp11_dmc.c    | 55 +++++++++++++++++++++++++-------------------
+ PDP11/pdp11_lp.c     | 15 +++++++++++-
+ PDP11/pdp11_pclk.c   | 11 +++++----
+ PDP11/pdp11_pt.c     | 28 ++++++++++++++++++++--
+ PDP11/pdp11_rf.c     | 17 +++++++++++++-
+ PDP11/pdp11_rh.c     | 13 ++++++-----
+ PDP11/pdp11_rl.c     |  6 +++--
+ PDP11/pdp11_rq.c     |  3 ++-
+ PDP11/pdp11_rs.c     | 17 +++++++++++++-
+ PDP11/pdp11_rx.c     | 22 ++++++++++++++----
+ PDP11/pdp11_ry.c     | 18 ++++++++++++++-
+ PDP11/pdp11_stddev.c | 23 ++++++++++++++----
+ PDP11/pdp11_tc.c     | 19 ++++++++++++++-
+ PDP11/pdp11_td.c     | 16 ++++++++++++-
+ PDP11/pdp11_vh.c     |  7 ++++++
+ PDP11/pdp11_xu.c     |  7 +++---
+ VAX/is1000_defs.h    |  2 +-
+ VAX/vax410_defs.h    | 16 ++++++-------
+ VAX/vax420_defs.h    | 16 ++++++-------
+ VAX/vax43_defs.h     | 16 ++++++-------
+ VAX/vax440_defs.h    | 26 ++++++++++-----------
+ VAX/vax4nn_stddev.c  | 17 +++++++++++++-
+ VAX/vax4xx_dz.c      |  2 +-
+ VAX/vax4xx_rd.c      |  2 +-
+ VAX/vax4xx_rz80.c    |  3 ++-
+ VAX/vax4xx_stddev.c  | 17 +++++++++++++-
+ VAX/vax630_sysdev.c  | 25 ++++++++++++++++++--
+ VAX/vax730_stddev.c  | 18 ++++++++++++++-
+ VAX/vax750_stddev.c  | 18 ++++++++++++++-
+ VAX/vax780_stddev.c  | 33 ++++++++++++++++++++++++--
+ VAX/vax820_bi.c      |  8 ++++++-
+ VAX/vax820_ka.c      |  9 +++++++-
+ VAX/vax820_stddev.c  | 33 ++++++++++++++++++++++++--
+ VAX/vax860_stddev.c  | 34 +++++++++++++++++++++++++--
+ VAX/vax_stddev.c     | 18 ++++++++++++++-
+ VAX/vax_sysdev.c     | 31 +++++++++++++++++++++----
+ VAX/vax_uw.c         |  3 ++-
+ scp.c                | 13 ++++++++---
+ 41 files changed, 544 insertions(+), 130 deletions(-)
+
+diff --git a/PDP11/pdp11_cr.c b/PDP11/pdp11_cr.c
+index b75932b0..fef93e8f 100644
+--- a/PDP11/pdp11_cr.c
++++ b/PDP11/pdp11_cr.c
+@@ -100,6 +100,7 @@
+     ECOs (at least) for Data Buffer status and augmented image mode.
+ 
+   Revision History:
++   01-Dec-26    Ulli    HELP CR ATTACH (attach help routine) (HELP/SHOW audit)
+    19-Jan-17    RMS     CR11 is BR6, CD11 is BR4
+    14-Mar-16    RMS     Added UC15 support (CR11 only)
+    23-Feb-13    JGP     Added DEC version of the 026 codepage
+@@ -472,6 +473,7 @@ t_stat cr_show_eof (FILE *, UNIT *, int32, CONST void *);
+ t_stat cr_set_trans (UNIT *, int32, CONST char*, void *);
+ t_stat cr_show_trans (FILE *, UNIT *, int32, CONST void *);
+ static t_stat cr_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++static t_stat cr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ const char *cr_description (DEVICE *dptr);
+ void cr_set_int (void);
+ void cr_clr_int (void);
+@@ -587,7 +589,7 @@ DEVICE cr_dev = {
+     NULL, NULL, &cr_reset,
+     NULL, &cr_attach, &cr_detach,
+     &cr_dib, DEV_DISABLE | DEV_DIS | DFLT_QB | DEV_UBUS | DEV_DEBUG, 0,
+-    NULL, NULL, NULL, &cr_help, NULL, NULL,
++    NULL, NULL, NULL, &cr_help, &cr_attach_help, NULL,
+     &cr_description
+     };
+ 
+@@ -1991,6 +1993,21 @@ fprint_reg_help (st, dptr);
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the card reader */
++
++static t_stat cr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH {-A|-B|-I} %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Loads a card deck from <file>; the file is always attached read-only.\n");
++fprintf (st, "    -A  the file is ASCII text\n");
++fprintf (st, "    -B  the file is column binary\n");
++fprintf (st, "    -I  the file is in card image format\n");
++fprintf (st, "  Without a switch the format follows the file extension (see HELP %s).\n", dptr->name);
++fprintf (st, "  Set the controller type before attaching a deck.\n");
++return SCPE_OK;
++}
++
+ const char *cr_description (DEVICE *dptr)
+ {
+   /* Not thread-safe, but malloc() would be leak. */
+diff --git a/PDP11/pdp11_dc.c b/PDP11/pdp11_dc.c
+index 313f50be..96717acc 100644
+--- a/PDP11/pdp11_dc.c
++++ b/PDP11/pdp11_dc.c
+@@ -25,6 +25,7 @@
+ 
+    dci,dco    DC11 terminal input/output
+ 
++   01-Dec-2026  Ulli    Help texts of the parity and dataset settings (HELP/SHOW audit)
+    11-Oct-2013  RMS     Poll DCI immediately after attach to pick up connect
+    18-Apr-2012  RMS     Modified to use clock coscheduling
+    17-Aug-2011  RMS     Added AUTOCONFIGURE modifier
+@@ -241,11 +242,11 @@ MTAB dco_mod[] = {
+     { TT_MODE, TT_MODE_7B, "7b", "7B", NULL, NULL, NULL, "7 bit mode" },
+     { TT_MODE, TT_MODE_8B, "8b", "8B", NULL, NULL, NULL, "8 bit mode" },
+     { TT_MODE, TT_MODE_7P, "7p", "7P", NULL, NULL, NULL, "7 bit mode - non printing suppressed" },
+-    { DCX_OPAR+DCX_EPAR, 0,        "no parity",   "NOPARITY",   NULL },
+-    { DCX_OPAR+DCX_EPAR, DCX_OPAR, "odd parity",  "ODDPARITY",  NULL },
+-    { DCX_OPAR+DCX_EPAR, DCX_EPAR, "even parity", "EVENPARITY", NULL },
+-    { DCX_MDM, 0,       "no dataset", "NODATASET", NULL },
+-    { DCX_MDM, DCX_MDM, "dataset",    "DATASET",   NULL },
++    { DCX_OPAR+DCX_EPAR, 0,        "no parity",   "NOPARITY",   NULL, NULL, NULL, "No parity" },
++    { DCX_OPAR+DCX_EPAR, DCX_OPAR, "odd parity",  "ODDPARITY",  NULL, NULL, NULL, "Odd parity" },
++    { DCX_OPAR+DCX_EPAR, DCX_EPAR, "even parity", "EVENPARITY", NULL, NULL, NULL, "Even parity" },
++    { DCX_MDM, 0,       "no dataset", "NODATASET", NULL, NULL, NULL, "No modem control (dataset) signals" },
++    { DCX_MDM, DCX_MDM, "dataset",    "DATASET",   NULL, NULL, NULL, "Modem control (dataset) signals" },
+     { MTAB_XTD|MTAB_VUN, 1, NULL, "DISCONNECT",
+         &tmxr_dscln, NULL, &dcx_desc, "Disconnect a specific line" },
+     { MTAB_XTD|MTAB_VUN|MTAB_NC, 0, NULL, "LOG=file",
+diff --git a/PDP11/pdp11_dl.c b/PDP11/pdp11_dl.c
+index 368a780f..6a061e06 100644
+--- a/PDP11/pdp11_dl.c
++++ b/PDP11/pdp11_dl.c
+@@ -25,6 +25,7 @@
+ 
+    dli,dlo      DL11 terminal input/output
+ 
++   01-Dec-2026  Ulli    Help texts of SET DLI DISCONNECT, AUTOCONFIGURE, LINES (HELP/SHOW audit)
+    01-Dec-2026  Ulli    Maintenance bit (XCSR bit 2): the transmitted character
+                         goes to the line's own receiver (done, overrun,
+                         interrupt) instead of the line, and the line's input
+@@ -152,7 +153,7 @@ MTAB dli_mod[] = {
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 1, "VECTOR", "VECTOR",
+       &set_vec, &show_vec_mux, (void *) &dlx_desc, "Interrupt vector"  },
+     { MTAB_XTD | MTAB_VDV, 1, NULL, "DISCONNECT",
+-      &tmxr_dscln, NULL, &dlx_desc },
++      &tmxr_dscln, NULL, &dlx_desc, "Disconnect a specific line" },
+     { UNIT_ATT, UNIT_ATT, "summary", NULL,
+       NULL, &tmxr_show_summ, (void *) &dlx_desc },
+     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 1, "CONNECTIONS", NULL,
+@@ -160,9 +161,9 @@ MTAB dli_mod[] = {
+     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, "STATISTICS", NULL,
+       NULL, &tmxr_show_cstat, (void *) &dlx_desc },
+     { MTAB_XTD | MTAB_VDV, 0, NULL, "AUTOCONFIGURE",
+-      &set_addr_flt, NULL, NULL },
++      &set_addr_flt, NULL, NULL, "Enable autoconfiguration of address & vector" },
+     { MTAB_XTD | MTAB_VDV, 0, "LINES", "LINES",
+-      &dlx_set_lines, &tmxr_show_lines, (void *) &dlx_desc },
++      &dlx_set_lines, &tmxr_show_lines, (void *) &dlx_desc, "Display number of lines" },
+     { 0 }
+     };
+ 
+diff --git a/PDP11/pdp11_dmc.c b/PDP11/pdp11_dmc.c
+index 5b4421c6..720ea220 100644
+--- a/PDP11/pdp11_dmc.c
++++ b/PDP11/pdp11_dmc.c
+@@ -30,6 +30,11 @@
+ 
+   Modification history:
+ 
++  01-Dec-26  Ulli Every setting in the plain SHOW of a line (MODE,
++                  TRIBUTARY, BOOTUNIT, POWERONBOOT, REMOTELOAD, PROGRAM,
++                  BOOTOFFSET, PASSWORD, CORRUPTION), as the DUP and DU show
++                  theirs; the DMC's SHOW name CORRUPTION (was CORRUPT, while
++                  SET takes CORRUPTION); no stray line ends (known issue 154)
+   01-Dec-26  Ulli ATTACH DMCn/DMPn/DMVn LOOPBACK (a loopback test connector):
+                   no PEER or port needed, also a DMP/DMV listens on no hub;
+                   the connector stays while the program switches the
+@@ -1662,22 +1667,22 @@ REG dmv_reg[] = {
+    number switches, ponsw the power-on boot and rldsw the remote load detect
+    switch, pk1 and pk2 the two packs. */
+ #define DMX_SWITCH_MTAB(modesw, unitsw, unitrange, ponsw, rldsw, pk1, pk2)                                    \
+-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "MODE",                                                        \
++    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "MODE",                                                        \
+       "MODE={SOFTWARE|HDXDMC|FDXDMC|HDXPOINT|FDXPOINT|HDXCONTROL|FDXCONTROL|HDXTRIBUTARY|FDXTRIBUTARY}",      \
+         &dmv_set_mode, &dmv_show_mode, NULL, "Mode switches " modesw },                                       \
+-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "TRIBUTARY", "TRIBUTARY=n (0-255)",                            \
++    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "TRIBUTARY", "TRIBUTARY=n (0-255)",                            \
+         &dmv_set_tributary, &dmv_show_tributary, NULL, "Tributary address/password switches " pk2 },         \
+-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "BOOTUNIT", "BOOTUNIT=" unitrange,                             \
++    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "BOOTUNIT", "BOOTUNIT=" unitrange,                             \
+         &dmv_set_bootunit, &dmv_show_bootunit, NULL, "Unit number for booting, " unitsw },                   \
+-    { MTAB_XTD|MTAB_VUN|MTAB_NMO, DMX_SW_POWERON, "POWERONBOOT", "POWERONBOOT",                               \
++    { MTAB_XTD|MTAB_VUN, DMX_SW_POWERON, "POWERONBOOT", "POWERONBOOT",                                        \
+         &dmv_set_bootswitch, &dmv_show_bootswitch, NULL, "Power-on boot, " ponsw },                           \
+     { MTAB_XTD|MTAB_VUN, DMX_SW_POWERON|DMX_SW_NO, NULL, "NOPOWERONBOOT",                                     \
+         &dmv_set_bootswitch, NULL, NULL, "No power-on boot, " ponsw },                                        \
+-    { MTAB_XTD|MTAB_VUN|MTAB_NMO, DMX_SW_REMOTELOAD, "REMOTELOAD", "REMOTELOAD",                              \
++    { MTAB_XTD|MTAB_VUN, DMX_SW_REMOTELOAD, "REMOTELOAD", "REMOTELOAD",                                       \
+         &dmv_set_bootswitch, &dmv_show_bootswitch, NULL, "Remote load detect, " rldsw },                      \
+     { MTAB_XTD|MTAB_VUN, DMX_SW_REMOTELOAD|DMX_SW_NO, NULL, "NOREMOTELOAD",                                   \
+         &dmv_set_bootswitch, NULL, NULL, "No remote load detect, " rldsw },                                   \
+-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "PROGRAM", "PROGRAM={SECONDARY|TERTIARY|SYSTEM}",              \
++    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "PROGRAM", "PROGRAM={SECONDARY|TERTIARY|SYSTEM}",                       \
+         &dmv_set_program, &dmv_show_program, NULL, "MOP program type the boot requests (not a switch)" },     \
+     { MTAB_XTD|MTAB_VUN|MTAB_NMO, 0, "SWITCHES", NULL,                                                        \
+         NULL, &dmv_show_switches, NULL, "Display the switch packs " pk1 " and " pk2 " and the boot state" }
+@@ -1706,7 +1711,7 @@ MTAB dmc_mod[] = {
+         NULL, &dmc_showddcmp, NULL, "Display DDCMP state information" },
+     { MTAB_XTD|MTAB_VDV,          0, "CONNECTPOLL", "CONNECTPOLL=seconds",
+         &dmc_setconnectpoll, &dmc_showconnectpoll, (void *) &dmc_connect_poll, "Display connection poll interval" },
+-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "CORRUPT", "CORRUPTION=factor (0=uncorrupted)" ,
++    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "CORRUPTION", "CORRUPTION=factor (0=uncorrupted)" ,
+       &dmc_setcorrupt, &dmc_showcorrupt, NULL, "Display corruption factor (0.1% of packets)" },
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR,        020, "ADDRESS", "ADDRESS",
+         &set_addr, &show_addr, NULL, "Bus address" },
+@@ -1716,11 +1721,11 @@ MTAB dmc_mod[] = {
+       NULL, &tmxr_show_sync, NULL, "Display attachable DDCMP synchronous links" },
+     /* DMC11 (line unit switch packs 2 and 3) and DMR11 (E121 and E134):
+        the switches of the remote load detect boot */
+-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "BOOTOFFSET", "BOOTOFFSET=n (octal 0-377)",
++    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "BOOTOFFSET", "BOOTOFFSET=n (octal 0-377)",
+         &dmr_set_switchbyte, &dmr_show_switchbyte, NULL, "Boot ROM offset (DMC11 pack 3: words, DMR11 E121: bytes from 173000)" },
+-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 1, "PASSWORD", "PASSWORD=n (octal 0-377; 377: no remote load detect)",
++    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 1, "PASSWORD", "PASSWORD=n (octal 0-377; 377: no remote load detect)",
+         &dmr_set_switchbyte, &dmr_show_switchbyte, NULL, "Remote load detect password (DMC11 pack 2, DMR11 E134)" },
+-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "PROGRAM", "PROGRAM={SECONDARY|TERTIARY|SYSTEM}",
++    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "PROGRAM", "PROGRAM={SECONDARY|TERTIARY|SYSTEM}",
+         &dmv_set_program, &dmv_show_program, NULL, "MOP program type the board's own load requests (not a switch)" },
+     { MTAB_XTD|MTAB_VUN|MTAB_NMO, 0, "SWITCHES", NULL,
+         NULL, &dmv_show_switches, NULL, "Display the switch packs and the boot state" },
+@@ -1745,7 +1750,7 @@ MTAB dmp_mod[] = {
+         NULL, &dmc_showddcmp, NULL, "Display DDCMP state information" },
+     { MTAB_XTD|MTAB_VDV,          0, "CONNECTPOLL", "CONNECTPOLL=seconds",
+         &dmc_setconnectpoll, &dmc_showconnectpoll, (void *) &dmp_connect_poll, "Display connection poll interval" },
+-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "CORRUPTION", "CORRUPTION=factor (0=uncorrupted)" ,
++    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "CORRUPTION", "CORRUPTION=factor (0=uncorrupted)" ,
+       &dmc_setcorrupt, &dmc_showcorrupt, NULL, "Display corruption factor (0.1% of packets)" },
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR,        020, "ADDRESS", "ADDRESS",
+         &set_addr, &show_addr, NULL, "Bus address" },
+@@ -1776,7 +1781,7 @@ MTAB dmv_mod[] = {
+         &dmc_setconnectpoll, &dmc_showconnectpoll, (void *) &dmp_connect_poll, "Display connection poll interval" },
+     /* as on the DMP: the corruption troll for this line (shares dmp_corruption,
+        since the DMP and DMV devices share their lines) */
+-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "CORRUPTION", "CORRUPTION=factor (0=uncorrupted)" ,
++    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "CORRUPTION", "CORRUPTION=factor (0=uncorrupted)" ,
+       &dmc_setcorrupt, &dmc_showcorrupt, NULL, "Display corruption factor (0.1% of packets)" },
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR,        020, "ADDRESS", "ADDRESS",
+         &set_addr, &show_addr, NULL, "Bus address" },
+@@ -2493,7 +2498,8 @@ const char helpDmvSet[] =
+     " be set:\n"
+     " %9s.\n"
+     " The bus address and vector are set with SET %D ADDRESS and SET %D\n"
+-    " VECTOR.\n"
++    " VECTOR.  SHOW %U lists the switch settings and PROGRAM with the line's\n"
++    " other settings.\n"
+     "\n"
+     "+sim> SHOW %U SWITCHES\n"
+     "\n"
+@@ -2522,7 +2528,8 @@ const char helpDmrSet[] =
+     " load (see Booting).  The DMR11's E121 SW9 (DMC11 line compatible),\n"
+     " E121 SW10 (line speed) and E134 SW9 (auto answer) have no effect in the\n"
+     " simulation; E134 SW10 is the microdiagnostics switch: SET %U\n"
+-    " MICRODIAG=ENABLE is the switch OFF.\n"
++    " MICRODIAG=ENABLE is the switch OFF.  SHOW %U lists the three settings\n"
++    " with the line's other settings.\n"
+     "\n"
+     "+sim> SHOW %U SWITCHES\n"
+     "\n"
+@@ -2539,7 +2546,7 @@ const char helpMid[] =
+     " The troll selects messages with a probablility selected by the SET %U\n"
+     " CORRUPTION command.  The units are 0.1%%; that is, a value of 1 means that\n"
+     " every message has a 1/1000 chance of being selected to be corrupted\n"
+-    " or discarded.\n"
++    " or discarded.  SHOW %U (or SHOW %U CORRUPTION) displays the factor.\n"
+      /****************************************************************************/
+ #define DMC_HLP_ATTACH "Configuration Attach"
+     "2 Attach\n"
+@@ -2741,7 +2748,7 @@ const char helpMonitor[] =
+     " The troll selects messages with a probablility selected by the SET %U\n"
+     " CORRUPTION command.  The units are 0.1%%; that is, a value of 1 means that\n"
+     " every message has a 1/1000 chance of being selected to be corrupted\n"
+-    " or discarded.\n"
++    " or discarded.  SHOW %U (or SHOW %U CORRUPTION) displays the factor.\n"
+     ;
+ const char helpMp[] =
+     "1 Multipoint\n"
+@@ -6376,9 +6383,9 @@ const DMX_BOARD *b;
+ 
+ DMX_UNIT_BOARD (uptr, controller, b);
+ if (dmv_mode_from_switches (controller))
+-    fprintf (st, "MODE=%s\n", dmv_mode_names[dmv_switch_mode (controller)]);
++    fprintf (st, "mode=%s", dmv_mode_names[dmv_switch_mode (controller)]);
+ else
+-    fprintf (st, "MODE=SOFTWARE\n");
++    fprintf (st, "mode=SOFTWARE");
+ return SCPE_OK;
+ }
+ 
+@@ -6407,7 +6414,7 @@ CTLR *controller;
+ const DMX_BOARD *b;
+ 
+ DMX_UNIT_BOARD (uptr, controller, b);
+-fprintf (st, "TRIBUTARY=%d\n", dmv_switch_address (controller));
++fprintf (st, "tributary=%d", dmv_switch_address (controller));
+ return SCPE_OK;
+ }
+ 
+@@ -6442,7 +6449,7 @@ CTLR *controller;
+ const DMX_BOARD *b;
+ 
+ DMX_UNIT_BOARD (uptr, controller, b);
+-fprintf (st, "BOOTUNIT=%d\n", (*dmx_pack (controller, 0) & b->m_unit) >> b->v_unit);
++fprintf (st, "bootunit=%d", (*dmx_pack (controller, 0) & b->m_unit) >> b->v_unit);
+ return SCPE_OK;
+ }
+ 
+@@ -6473,7 +6480,7 @@ CTLR *controller;
+ const DMX_BOARD *b;
+ 
+ DMX_UNIT_BOARD (uptr, controller, b);
+-fprintf (st, "PROGRAM=%s\n", dmv_program_names[*dmx_program (controller) % 3]);
++fprintf (st, "program=%s", dmv_program_names[*dmx_program (controller) % 3]);
+ return SCPE_OK;
+ }
+ 
+@@ -6517,9 +6524,9 @@ const DMX_BOARD *b;
+ 
+ DMX_UNIT_BOARD (uptr, controller, b);
+ if (val == DMX_SW_POWERON)
+-    fprintf (st, "%sPOWERONBOOT\n", dmx_poweron (controller) ? "" : "NO");
++    fprintf (st, "%spoweronboot", dmx_poweron (controller) ? "" : "no");
+ else
+-    fprintf (st, "%sREMOTELOAD\n", dmx_remoteload (controller) ? "" : "NO");
++    fprintf (st, "%sremoteload", dmx_remoteload (controller) ? "" : "no");
+ return SCPE_OK;
+ }
+ 
+@@ -6552,7 +6559,7 @@ CTLR *controller;
+ const DMX_BOARD *b;
+ 
+ DMX_UNIT_BOARD (uptr, controller, b);
+-fprintf (st, "%s=%03o\n", val ? "PASSWORD" : "BOOTOFFSET", *dmx_pack (controller, val) & 0xFF);
++fprintf (st, "%s=%03o", val ? "password" : "bootoffset", *dmx_pack (controller, val) & 0xFF);
+ return SCPE_OK;
+ }
+ 
+diff --git a/PDP11/pdp11_lp.c b/PDP11/pdp11_lp.c
+index fb139dce..48935de9 100644
+--- a/PDP11/pdp11_lp.c
++++ b/PDP11/pdp11_lp.c
+@@ -25,6 +25,7 @@
+ 
+    lpt          LP11 line printer
+ 
++   01-Dec-26    Ulli    HELP LPT ATTACH (attach help routine) (HELP/SHOW audit)
+    20-Mar-21    RMS     Reverted use of ftell for pipe compatibility
+    19-Jan-07    RMS     Added UNIT_TEXT flag
+    07-Jul-05    RMS     Removed extraneous externs
+@@ -62,6 +63,7 @@ t_stat lpt_reset (DEVICE *dptr);
+ t_stat lpt_attach (UNIT *uptr, CONST char *ptr);
+ t_stat lpt_detach (UNIT *uptr);
+ t_stat lpt_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat lpt_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ const char *lpt_description (DEVICE *dptr);
+ 
+ /* LPT data structures
+@@ -111,7 +113,7 @@ DEVICE lpt_dev = {
+     NULL, NULL, &lpt_reset,
+     NULL, &lpt_attach, &lpt_detach,
+     &lpt_dib, DEV_DISABLE | DEV_UBUS | DEV_QBUS, 0,
+-    NULL, NULL, NULL, &lpt_help, NULL, NULL, 
++    NULL, NULL, NULL, &lpt_help, &lpt_attach_help, NULL, 
+     &lpt_description
+     };
+ 
+@@ -222,6 +224,17 @@ fprintf (st, "    OS I/O error  x          report error and stop\n");
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the line printer */
++
++t_stat lpt_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH {-N} %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  The printer output goes to <file>.  It is added at the end of an existing\n");
++fprintf (st, "  file; with -N a new file is created (an existing one is overwritten).\n");
++return SCPE_OK;
++}
++
+ const char *lpt_description (DEVICE *dptr)
+ {
+ return (UNIBUS) ? "LP11 line printer" :
+diff --git a/PDP11/pdp11_pclk.c b/PDP11/pdp11_pclk.c
+index 8905af6a..74992449 100644
+--- a/PDP11/pdp11_pclk.c
++++ b/PDP11/pdp11_pclk.c
+@@ -26,6 +26,7 @@
+ 
+    pclk         KW11P line frequency clock
+ 
++   01-Dec-26    Ulli    Help texts of the PCLK settings (HELP/SHOW audit)
+    20-May-08    RMS     Standardized clock delay at 1mips
+    18-Jun-07    RMS     Added UNIT_IDLE flag
+    07-Jul-05    RMS     Removed extraneous externs
+@@ -218,13 +219,13 @@ REG pclk_reg[] = {
+     };
+ 
+ MTAB pclk_mod[] = {
+-    { UNIT_LINE50HZ, UNIT_LINE50HZ, "50 Hz Line Frequency", "50HZ", &pclk_set_line },
+-    { UNIT_LINE50HZ,             0, "60 Hz Line Frequency", "60HZ", &pclk_set_line },
+-    { MTAB_XTD|MTAB_VDV,         0, "FREQUENCY",            NULL,   NULL, &pclk_show_freq, NULL },
++    { UNIT_LINE50HZ, UNIT_LINE50HZ, "50 Hz Line Frequency", "50HZ", &pclk_set_line, NULL, NULL, "Set the line frequency to 50 Hz" },
++    { UNIT_LINE50HZ,             0, "60 Hz Line Frequency", "60HZ", &pclk_set_line, NULL, NULL, "Set the line frequency to 60 Hz" },
++    { MTAB_XTD|MTAB_VDV,         0, "FREQUENCY",            NULL,   NULL, &pclk_show_freq, NULL, "Display the clock frequency" },
+     { MTAB_XTD|MTAB_VDV, 0, "ADDRESS", NULL,
+-      NULL, &show_addr, NULL },
++      NULL, &show_addr, NULL, "Bus address" },
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "VECTOR", "VECTOR",
+-      &set_vec, &show_vec, NULL },
++      &set_vec, &show_vec, NULL, "Interrupt vector" },
+     { 0 }
+     };
+ 
+diff --git a/PDP11/pdp11_pt.c b/PDP11/pdp11_pt.c
+index 7b0b63ef..f4c4ab04 100644
+--- a/PDP11/pdp11_pt.c
++++ b/PDP11/pdp11_pt.c
+@@ -26,6 +26,7 @@
+    ptr          paper tape reader
+    ptp          paper tape punch
+ 
++   01-Dec-26    Ulli    HELP PTR ATTACH, HELP PTP ATTACH (attach help routines) (HELP/SHOW audit)
+    07-Jul-05    RMS     Removed extraneous externs
+    19-May-03    RMS     Revised for new conditional compilation scheme
+    25-Apr-03    RMS     Revised for extended file support
+@@ -60,6 +61,7 @@ t_stat ptr_wr (int32 data, int32 PA, int32 access);
+ t_stat ptr_svc (UNIT *uptr);
+ t_stat ptr_reset (DEVICE *dptr);
+ t_stat ptr_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat ptr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ const char *ptr_description (DEVICE *dptr);
+ t_stat ptr_attach (UNIT *uptr, CONST char *ptr);
+ t_stat ptr_detach (UNIT *uptr);
+@@ -68,6 +70,7 @@ t_stat ptp_wr (int32 data, int32 PA, int32 access);
+ t_stat ptp_svc (UNIT *uptr);
+ t_stat ptp_reset (DEVICE *dptr);
+ t_stat ptp_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat ptp_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ const char *ptp_description (DEVICE *dptr);
+ t_stat ptp_attach (UNIT *uptr, CONST char *ptr);
+ t_stat ptp_detach (UNIT *uptr);
+@@ -123,7 +126,7 @@ DEVICE ptr_dev = {
+     NULL, NULL, &ptr_reset,
+     NULL, &ptr_attach, &ptr_detach,
+     &ptr_dib, DEV_DISABLE | PT_DIS | DEV_UBUS | DEV_QBUS, 0,
+-    NULL, NULL, NULL, &ptr_help, NULL, NULL,
++    NULL, NULL, NULL, &ptr_help, &ptr_attach_help, NULL,
+     &ptr_description
+     };
+ 
+@@ -174,7 +177,7 @@ DEVICE ptp_dev = {
+     NULL, NULL, &ptp_reset,
+     NULL, &ptp_attach, &ptp_detach,
+     &ptp_dib, DEV_DISABLE | PT_DIS | DEV_UBUS | DEV_QBUS, 0,
+-    NULL, NULL, NULL, &ptp_help, NULL, NULL,
++    NULL, NULL, NULL, &ptp_help, &ptp_attach_help, NULL,
+     &ptp_description
+     };
+ 
+@@ -396,6 +399,16 @@ fprintf (st, "    OS I/O error  x          report error and stop\n");
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the paper tape reader */
++
++t_stat ptr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Loads the paper tape <file> into the reader; it is read from the start.\n");
++return SCPE_OK;
++}
++
+ const char *ptr_description (DEVICE *dptr)
+ {
+ return "PC11 paper tape reader";
+@@ -420,6 +433,17 @@ fprintf (st, "    OS I/O error  x          report error and stop\n");
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the paper tape punch */
++
++t_stat ptp_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH {-N} %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  The punched tape goes to <file>.  It is added at the end of an existing\n");
++fprintf (st, "  file; with -N a new file is created (an existing one is overwritten).\n");
++return SCPE_OK;
++}
++
+ const char *ptp_description (DEVICE *dptr)
+ {
+ return "PC11 paper tape punch";
+diff --git a/PDP11/pdp11_rf.c b/PDP11/pdp11_rf.c
+index b449639e..e8195d14 100644
+--- a/PDP11/pdp11_rf.c
++++ b/PDP11/pdp11_rf.c
+@@ -25,6 +25,7 @@
+ 
+    rf           RF11 fixed head disk
+ 
++   01-Dec-26    Ulli    HELP RF ATTACH (attach help routine) (HELP/SHOW audit)
+    13-Feb-17    RMS     Fixed CSR address in boot code (Paul Koning)
+    23-Oct-13    RMS     Revised for new boot setup routine
+    03-Sep-13    RMS     Added explicit void * cast
+@@ -133,6 +134,7 @@ t_stat rf_attach (UNIT *uptr, CONST char *cptr);
+ t_stat rf_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ uint32 update_rfcs (uint32 newcs, uint32 newdae);
+ t_stat rf_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat rf_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ const char *rf_description (DEVICE *dptr);
+ 
+ /* RF11 data structures
+@@ -199,7 +201,7 @@ DEVICE rf_dev = {
+     NULL, NULL, &rf_reset,
+     &rf_boot, &rf_attach, NULL,
+     &rf_dib, DEV_DISABLE | DEV_DIS | DEV_UBUS | DEV_DEBUG, 0,
+-    NULL, NULL, NULL, &rf_help, NULL, NULL,
++    NULL, NULL, NULL, &rf_help, &rf_attach_help, NULL,
+     &rf_description
+     };
+ 
+@@ -564,6 +566,19 @@ fprintf (st, "%s", text3);
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the RF11 fixed head disk */
++
++t_stat rf_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Attaches the disk image <file> to the RF11 fixed head disk.  Its size is\n");
++fprintf (st, "  set with SET %s 1P to 8P (one to eight platters) before the ATTACH.  A\n", dptr->name);
++fprintf (st, "  file that does not exist is created (with -E it must exist, with -R it is\n");
++fprintf (st, "  read only).\n");
++return SCPE_OK;
++}
++
+ const char *rf_description (DEVICE *dptr)
+ {
+ return "RF11-A Fixed Head Disk controller";
+diff --git a/PDP11/pdp11_rh.c b/PDP11/pdp11_rh.c
+index 7b13108b..afd3d6cd 100644
+--- a/PDP11/pdp11_rh.c
++++ b/PDP11/pdp11_rh.c
+@@ -25,6 +25,7 @@
+ 
+    rha, rhb, rhc        RH11/RH70 Massbus adapter
+ 
++   01-Dec-26    Ulli    Help texts of SET RHx ADDRESS, VECTOR (HELP/SHOW audit)
+    02-Sep-13    RMS     Added third Massbus adapter, debug printouts
+    19-Mar-12    RMS     Fixed declaration of cpu_opt (Mark Pizzolato)
+    02-Feb-08    RMS     Fixed DMA memory address limit test (John Dundas)
+@@ -227,9 +228,9 @@ REG mba0_reg[] = {
+ 
+ MTAB mba0_mod[] = {
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0100, "ADDRESS", "ADDRESS",
+-      &set_addr, &show_addr, NULL },
++      &set_addr, &show_addr, NULL, "Bus address" },
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "VECTOR", "VECTOR",
+-      &set_vec, &show_vec, NULL },
++      &set_vec, &show_vec, NULL, "Interrupt vector" },
+     { 0 }
+     };
+ 
+@@ -260,9 +261,9 @@ REG mba1_reg[] = {
+ 
+ MTAB mba1_mod[] = {
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0040, "ADDRESS", "ADDRESS",
+-      &set_addr, &show_addr, NULL },
++      &set_addr, &show_addr, NULL, "Bus address" },
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "VECTOR", "VECTOR",
+-      &set_vec, &show_vec, NULL },
++      &set_vec, &show_vec, NULL, "Interrupt vector" },
+     { 0 }
+     };
+ 
+@@ -293,9 +294,9 @@ REG mba2_reg[] = {
+ 
+ MTAB mba2_mod[] = {
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0040, "ADDRESS", "ADDRESS",
+-      &set_addr, &show_addr, NULL },
++      &set_addr, &show_addr, NULL, "Bus address" },
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "VECTOR", "VECTOR",
+-      &set_vec, &show_vec, NULL },
++      &set_vec, &show_vec, NULL, "Interrupt vector" },
+     { 0 }
+     };
+ 
+diff --git a/PDP11/pdp11_rl.c b/PDP11/pdp11_rl.c
+index 2d68f4eb..13149761 100644
+--- a/PDP11/pdp11_rl.c
++++ b/PDP11/pdp11_rl.c
+@@ -25,6 +25,8 @@
+ 
+    rl           RL11(RLV12)/RL01/RL02 cartridge disk
+ 
++   01-Dec-26    Ulli    SHOW RLn OPEN and SHOW RLn LOAD end their line (shown
++                        by name only, SCP adds no line end; known issue 155)
+    07-Nov-26    Ulli    Help: seek sounds fall back to sound/default_disk
+    03-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): SET RLn ONLINE
+                         and LOAD spin the drive up, OFFLINE and UNLOAD spin it
+@@ -1210,7 +1212,7 @@ t_stat rl_set_cover (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+ 
+ t_stat rl_show_cover (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+ {
+-    fprintf (st, "cover %s", (uptr->STAT & RLDS_CVO) ? "open" : "closed");
++    fprintf (st, "cover %s\n", (uptr->STAT & RLDS_CVO) ? "open" : "closed"); /* MTAB_NMO: own line end */
+     return (SCPE_OK);
+ }
+ 
+@@ -1241,7 +1243,7 @@ t_stat rl_set_load (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+ 
+ t_stat rl_show_load (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+ {
+-    fprintf (st, "load %s",
++    fprintf (st, "load %s\n",                         /* MTAB_NMO: own line end */
+         ((uptr->STAT & RLDS_M_STATE) != RLDS_LOAD) ? "set" : "reset");
+     return (SCPE_OK);
+ }
+diff --git a/PDP11/pdp11_rq.c b/PDP11/pdp11_rq.c
+index 446acbc2..9d1705b2 100644
+--- a/PDP11/pdp11_rq.c
++++ b/PDP11/pdp11_rq.c
+@@ -26,6 +26,7 @@
+ 
+    rq           MSCP disk controller
+ 
++   01-Dec-26    Ulli    Help text of SET RQn RA8U (HELP/SHOW audit)
+    17-Nov-26    Ulli    Realism mode: SET SOUND ENABLED checks the rules on
+                         a snapshot first (dry run), so that a refusal by
+                         another device leaves the RQ units as they were
+@@ -1756,7 +1757,7 @@ MTAB rq_mod[] = {
+     { MTAB_XTD|MTAB_VUN|MTAB_VALR, RA8U_DTYPE, NULL, "RAUSER=SizeInMB",
+       &rq_set_type, NULL, NULL, "Set RAUSER Disk Type and its size" },
+     { MTAB_XTD|MTAB_VUN, RA8U_DTYPE, NULL, "RA8U",
+-      &rq_set_type, NULL, NULL, NULL },
++      &rq_set_type, NULL, NULL, "Set the user defined disk type (as RAUSER)" },
+     { MTAB_XTD|MTAB_VUN, 0, "TYPE", NULL,
+       NULL, &rq_show_type, NULL, "Display device type" },
+     { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "UNIT", "UNIT=val (0-65534)",
+diff --git a/PDP11/pdp11_rs.c b/PDP11/pdp11_rs.c
+index ac070c19..e7eb9d12 100644
+--- a/PDP11/pdp11_rs.c
++++ b/PDP11/pdp11_rs.c
+@@ -25,6 +25,7 @@
+ 
+    rs           RS03/RS04 fixed head disks
+ 
++   01-Dec-26    Ulli    HELP RS ATTACH (attach help routine) (HELP/SHOW audit)
+    13-Mar-17    RMS     Annotated intentional fall through in switch
+    23-Oct-13    RMS     Revised for new boot setup routine
+ */
+@@ -186,6 +187,7 @@ t_stat rs_go (int32 drv);
+ t_stat rs_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ int32 rs_abort (void);
+ t_stat rs_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat rs_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ const char *rs_description (DEVICE *dptr);
+ 
+ /* RS data structures
+@@ -262,7 +264,7 @@ DEVICE rs_dev = {
+     NULL, NULL, &rs_reset,
+     &rs_boot, &rs_attach, &rs_detach,
+     &rs_dib, DEV_DISABLE|DEV_DIS|DEV_UBUS|DEV_QBUS|DEV_MBUS|DEV_DEBUG, 0,
+-    NULL, NULL, NULL, &rs_help, NULL, NULL,
++    NULL, NULL, NULL, &rs_help, &rs_attach_help, NULL,
+     &rs_description
+     };
+ 
+@@ -718,6 +720,19 @@ fprintf (st, "errors cannot occur.\n");
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the RS03/RS04 fixed head disks */
++
++t_stat rs_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %sn <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Attaches the disk image <file> to an RS03/RS04 fixed head disk drive.\n");
++fprintf (st, "  With AUTOSIZE (the default) the drive type follows the size of an\n");
++fprintf (st, "  existing file; for a new file set the type first (SET %sn RS03 or RS04).\n", dptr->name);
++fprintf (st, "  With -E the file must exist, with -R it is read only.\n");
++return SCPE_OK;
++}
++
+ const char *rs_description (DEVICE *dptr)
+ {
+ return "RS03/RS04 Massbus disk controller";
+diff --git a/PDP11/pdp11_rx.c b/PDP11/pdp11_rx.c
+index 9fb07546..a18b13d2 100644
+--- a/PDP11/pdp11_rx.c
++++ b/PDP11/pdp11_rx.c
+@@ -25,6 +25,7 @@
+ 
+    rx           RX11/RX01 floppy disk
+ 
++   01-Dec-26    Ulli    HELP RX ATTACH (attach help routine) (HELP/SHOW audit)
+    11-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): realistic
+                         timing from the RX01 maintenance manual (stepping,
+                         head load after the steps, head unload, rotational
+@@ -160,6 +161,7 @@ t_stat rx_attach (UNIT *uptr, CONST char *cptr);
+ t_stat rx_detach (UNIT *uptr);
+ t_stat rx_show_drive (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ t_stat rx_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat rx_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ const char *rx_description (DEVICE *dptr);
+ static void rx_xfer (UNIT *uptr);
+ static double rx_rw_us (UNIT *uptr);
+@@ -226,11 +228,11 @@ MTAB rx_mod[] = {
+         NULL, &rx_show_drive, NULL, "Display the drive mechanics (realism mode)" },
+ #if defined (VM_PDP11)
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 004, "ADDRESS", "ADDRESS",
+-      &set_addr, &show_addr, NULL },
++      &set_addr, &show_addr, NULL, "Bus address" },
+     { MTAB_XTD|MTAB_VDV, 0, NULL, "AUTOCONFIGURE",
+-      &set_addr_flt, NULL, NULL },
++      &set_addr_flt, NULL, NULL, "Enable autoconfiguration of address & vector" },
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "VECTOR", "VECTOR",
+-      &set_vec, &show_vec, NULL },
++      &set_vec, &show_vec, NULL, "Interrupt vector" },
+ #else
+     { MTAB_XTD|MTAB_VDV, 004, "ADDRESS", NULL,
+       NULL, &show_addr, NULL },
+@@ -246,7 +248,7 @@ DEVICE rx_dev = {
+     NULL, NULL, &rx_reset,
+     &rx_boot, &rx_attach, &rx_detach,
+     &rx_dib, DEV_DISABLE | DEV_UBUS | DEV_QBUS | DEV_DEBUG, 0,
+-    rx_deb, NULL, NULL, &rx_help, NULL, NULL,
++    rx_deb, NULL, NULL, &rx_help, &rx_attach_help, NULL,
+     &rx_description
+     };
+ 
+@@ -666,6 +668,18 @@ t_stat rx_show_drive (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+ return sim_floppy_show (st, &rx_flp[uptr - rx_unit]);
+ }
+ 
++/* ATTACH help of the RX11/RXV11 floppy disk */
++
++t_stat rx_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %sn <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Inserts the RX01 diskette image <file> (77 tracks of 26 sectors of 128\n");
++fprintf (st, "  bytes, 256,256 bytes) into drive n.  DETACH removes it.  With -E the file\n");
++fprintf (st, "  must exist, with -R it is read only (see HELP %s for the realism mode).\n", dptr->name);
++return SCPE_OK;
++}
++
+ const char *rx_description (DEVICE *dptr)
+ {
+ return "RX11/RX01 floppy disk controller";
+diff --git a/PDP11/pdp11_ry.c b/PDP11/pdp11_ry.c
+index 94c5ee06..f3b96bab 100644
+--- a/PDP11/pdp11_ry.c
++++ b/PDP11/pdp11_ry.c
+@@ -25,6 +25,7 @@
+ 
+    ry           RX211/RXV21/RX02 floppy disk
+ 
++   01-Dec-26    Ulli    HELP RY ATTACH (attach help routine) (HELP/SHOW audit)
+    11-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): realistic
+                         timing from the RX02 technical manual (stepping,
+                         head load and unload, rotational position from
+@@ -195,6 +196,7 @@ static double ry_rw_us (UNIT *uptr, int32 bps);
+ static double ry_init_us (void);
+ static double ry_sden_us (UNIT *uptr);
+ t_stat ry_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat ry_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ const char *ry_description (DEVICE *dptr);
+ 
+ 
+@@ -292,7 +294,7 @@ DEVICE ry_dev = {
+     NULL, NULL, &ry_reset,
+     &ry_boot, &ry_attach, &ry_detach,
+     &ry_dib, DEV_DISABLE | DEV_DISI | DEV_UBUS | DEV_Q18 | DEV_DEBUG, 0,
+-    ry_deb, NULL, NULL, &ry_help, NULL, NULL,
++    ry_deb, NULL, NULL, &ry_help, &ry_attach_help, NULL,
+     &ry_description
+     };
+ 
+@@ -955,6 +957,20 @@ fprintf (st, "    traces every command with its time.\n");
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the RX211/RXV21 floppy disk */
++
++t_stat ry_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %sn <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Inserts the RX02 diskette image <file> into drive n: single density\n");
++fprintf (st, "  256,256 bytes, double density 512,512 bytes.  With AUTOSIZE (the default)\n");
++fprintf (st, "  the density follows the size of an existing file; a new file gets the\n");
++fprintf (st, "  drive's density (SET %sn SINGLE or DOUBLE).  DETACH removes the diskette.\n", dptr->name);
++fprintf (st, "  With -E the file must exist, with -R it is read only.\n");
++return SCPE_OK;
++}
++
+ const char *ry_description (DEVICE *dptr)
+ {
+ return (UNIBUS) ? "RX211 floppy disk controller" : 
+diff --git a/PDP11/pdp11_stddev.c b/PDP11/pdp11_stddev.c
+index bc9fe4aa..e86fcb50 100644
+--- a/PDP11/pdp11_stddev.c
++++ b/PDP11/pdp11_stddev.c
+@@ -26,6 +26,7 @@
+    tti,tto      DL11 terminal input/output
+    clk          KW11L (and other) line frequency clock
+ 
++   01-Dec-26    Ulli    Help texts of SET CLK 50HZ/60HZ; TTI and TTO descriptions (HELP/SHOW audit)
+    22-Nov-26    Claude  Console DL11 maintenance loopback (XCSR<2>); a reset
+                         lets the character being sent go out; the TTI debug
+                         line prints non-printable characters as '.'
+@@ -108,6 +109,8 @@ t_stat clk_reset (DEVICE *dptr);
+ t_stat clk_set_freq (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ t_stat clk_show_freq (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ const char *clk_description (DEVICE *dptr);
++const char *tti_description (DEVICE *dptr);
++const char *tto_description (DEVICE *dptr);
+ 
+ 
+ /* TTI data structures
+@@ -173,7 +176,8 @@ DEVICE tti_dev = {
+     1, 10, 31, 1, 8, 8,
+     NULL, NULL, &tti_reset,
+     NULL, NULL, NULL,
+-    &tti_dib, DEV_DEBUG | DEV_UBUS | DEV_QBUS | DEV_DISABLE, 0, tti_debug
++    &tti_dib, DEV_DEBUG | DEV_UBUS | DEV_QBUS | DEV_DISABLE, 0, tti_debug,
++    NULL, NULL, NULL, NULL, NULL, &tti_description
+     };
+ 
+ /* TTO data structures
+@@ -225,7 +229,8 @@ DEVICE tto_dev = {
+     1, 10, 31, 1, 8, 8,
+     NULL, NULL, &tto_reset,
+     NULL, NULL, NULL,
+-    &tto_dib, DEV_UBUS | DEV_QBUS | DEV_DISABLE
++    &tto_dib, DEV_UBUS | DEV_QBUS | DEV_DISABLE, 0, NULL,
++    NULL, NULL, NULL, NULL, NULL, &tto_description
+     };
+ 
+ /* CLK data structures
+@@ -266,9 +271,9 @@ REG clk_reg[] = {
+ 
+ MTAB clk_mod[] = {
+     { MTAB_XTD|MTAB_VDV, 50, NULL, "50HZ",
+-      &clk_set_freq, NULL, NULL },
++      &clk_set_freq, NULL, NULL, "Set the line clock to 50 Hz" },
+     { MTAB_XTD|MTAB_VDV, 60, NULL, "60HZ",
+-      &clk_set_freq, NULL, NULL },
++      &clk_set_freq, NULL, NULL, "Set the line clock to 60 Hz" },
+     { MTAB_XTD|MTAB_VDV, 0, "FREQUENCY", NULL,
+       NULL, &clk_show_freq, NULL },
+     { MTAB_XTD|MTAB_VDV, 0, "ADDRESS", NULL,
+@@ -621,6 +626,16 @@ fprintf (st, "%dHz", clk_tps);
+ return SCPE_OK;
+ }
+ 
++const char *tti_description (DEVICE *dptr)
++{
++return "console terminal input";
++}
++
++const char *tto_description (DEVICE *dptr)
++{
++return "console terminal output";
++}
++
+ const char *clk_description (DEVICE *dptr)
+ {
+ return "KW11-L line frequency clock";
+diff --git a/PDP11/pdp11_tc.c b/PDP11/pdp11_tc.c
+index 1524e07a..24ebdfe8 100644
+--- a/PDP11/pdp11_tc.c
++++ b/PDP11/pdp11_tc.c
+@@ -25,6 +25,7 @@
+ 
+    tc           TC11/TU56 DECtape
+ 
++   01-Dec-26    Ulli    HELP TC ATTACH (attach help routine) (HELP/SHOW audit)
+    15-Mar-17    RMS     Fixed to defer error interrupts (Paul Koning)
+    14-Mar-17    RMS     Fixed spurious interrupt when setting GO (Paul Koning)
+    04-Dec-16    RMS     Revised to model TCCM correctly (Josh Dersch)
+@@ -313,6 +314,7 @@ int32 dt_gethdr (UNIT *uptr, int32 blk, int32 relpos);
+ t_stat dt_set_writelock (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ t_stat dt_show_writelock (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ t_stat dt_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat dt_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ const char *dt_description (DEVICE *dptr);
+ 
+ /* DT data structures
+@@ -407,7 +409,7 @@ DEVICE dt_dev = {
+     NULL, NULL, &dt_reset,
+     &dt_boot, &dt_attach, &dt_detach,
+     &dt_dib, DEV_DISABLE | DEV_DIS | DEV_UBUS | DEV_DEBUG, 0,
+-    dt_deb, NULL, NULL, &dt_help, NULL, NULL,
++    dt_deb, NULL, NULL, &dt_help, &dt_attach_help, NULL,
+     &dt_description
+     };
+ 
+@@ -1565,6 +1567,21 @@ fprintf (st, "%s", text2);
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the TC11 DECtape */
++
++t_stat dt_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH {-T|-F|-A} %sn <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Mounts the DECtape image <file> on drive n.  The image is taken as PDP-11\n");
++fprintf (st, "  format unless a switch says otherwise:\n");
++fprintf (st, "    -T  PDP-8 format\n");
++fprintf (st, "    -F  18b format\n");
++fprintf (st, "    -A  format chosen by the file size\n");
++fprintf (st, "  With -R the tape is read only.\n");
++return SCPE_OK;
++}
++
+ const char *dt_description (DEVICE *dptr)
+ {
+ return "TC11/TU56 DECtape controller";
+diff --git a/PDP11/pdp11_td.c b/PDP11/pdp11_td.c
+index 22d2d982..2fc5cd6d 100644
+--- a/PDP11/pdp11_td.c
++++ b/PDP11/pdp11_td.c
+@@ -25,6 +25,7 @@
+ 
+    td           TU58 DECtape
+ 
++   01-Dec-26    Ulli    HELP TDC ATTACH (attach help routine) (HELP/SHOW audit)
+    26-Jun-15    MP      Initial Unibus/Qbus implemention merged from 
+                         vax730_stddev.c (done by Matt Burke) and pdp11_dl.c
+                         Added support for multiple concurrent TU58 devices
+@@ -693,6 +694,7 @@ static t_stat td_set_ctrls (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+ static t_stat td_show_ctlrs (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ static t_stat td_boot (int32 unitno, DEVICE *dptr);
+ static t_stat td_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++static t_stat td_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ static void tdi_set_int (int32 ctlr, t_bool val);
+ static int32 tdi_iack (void);
+ static void tdo_set_int (int32 ctlr, t_bool val);
+@@ -773,7 +775,7 @@ DEVICE tdc_dev = {
+     NULL, NULL, &td_reset,
+     &td_boot, &td_attach, &td_detach,
+     &td_dib, DEV_DISABLE | DEV_DIS | DEV_UBUS | DEV_QBUS | DEV_DEBUG, 0,
+-    td_deb, NULL, NULL, &td_help, NULL, NULL,
++    td_deb, NULL, NULL, &td_help, &td_attach_help, NULL,
+     &td_description
+     };
+ 
+@@ -1576,6 +1578,18 @@ sim_sound_register_storage (&tdc_dev);          /* not DEV_DISK: SET SOUND guard
+ return auto_config (tdc_dev.name, td_ctrls);    /* auto config */
+ }
+ 
++/* ATTACH help of the TU58 cartridges */
++
++static t_stat td_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %sn <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Inserts the TU58 cartridge image <file> (512 blocks of 512 bytes) into\n");
++fprintf (st, "  drive n; DETACH removes it.  With -E the file must exist, with -R it is\n");
++fprintf (st, "  read only (see HELP %s for the realism mode).\n", dptr->name);
++return SCPE_OK;
++}
++
+ static const char *td_description (DEVICE *dptr)
+ {
+ return "TU58 cartridge";
+diff --git a/PDP11/pdp11_vh.c b/PDP11/pdp11_vh.c
+index 5da44202..5c3fca87 100644
+--- a/PDP11/pdp11_vh.c
++++ b/PDP11/pdp11_vh.c
+@@ -26,6 +26,8 @@
+ 
+    vh           DHQ11 asynch multiplexor for SIMH
+ 
++   01-Dec-26    Ulli    HELP VH: the Unibus-only VAXen have the DHU mode only,
++                        no SET VHn DHV (known issue 157)
+    01-Dec-26    Ulli    Maintenance modes of LNCTRL bits 7-6 as the DHU11 User's
+                         Guide describes them: automatic echo (01) retransmits
+                         every received character and also gives it to the
+@@ -1943,11 +1945,16 @@ fprintf (st, "16-, 18-, and 22-bit addressing.  The %s can be programmed to filt
+ fprintf (st, "and/or handle XON/XOFF characters independently of the processor.\n");
+ fprintf (st, "The %s supports programmable bit width (between 5 and 8) for the input\n", devtype);
+ fprintf (st, "and output of characters.\n\n");
++#if !UNIBUS                                             /* as the DHV entry of vh_mod */
+ fprintf (st, "By default, the DHV11 mode is selected, though DHU11 mode is recommended\n");
+ fprintf (st, "for applications that can support it.  The %s controller may be adjusted\n", dptr->name);
+ fprintf (st, "on a per controller basis as follows:\n\n");
+ fprintf (st, "   sim> SET %sn DHU               use the DHU programming mode\n", dptr->name);
+ fprintf (st, "   sim> SET %sn DHV               use the DHV programming mode\n\n", dptr->name);
++#else                                                   /* Unibus-only machine: a DHU11 */
++fprintf (st, "On this Unibus machine the %s controllers are DHU11s and always use the\n", dptr->name);
++fprintf (st, "DHU programming mode (SET %sn DHU); the DHV mode is not available.\n\n", dptr->name);
++#endif
+ fprintf (st, "DMA output is supported.  In a real %s, DMA is not initiated immediately\n", devtype);
+ fprintf (st, "upon receipt of TX.DMA.START but is dependent upon some internal processes.\n");
+ fprintf (st, "The %s controller mimics this behavior by default.  It may be desirable to\n", dptr->name);
+diff --git a/PDP11/pdp11_xu.c b/PDP11/pdp11_xu.c
+index 9a347533..328ddf59 100644
+--- a/PDP11/pdp11_xu.c
++++ b/PDP11/pdp11_xu.c
+@@ -62,6 +62,7 @@
+ 
+   Modification history:
+ 
++  01-Dec-26  Ulli    Help texts of SET XU ADDRESS, AUTOCONFIGURE, VECTOR (HELP/SHOW audit)
+   23-Nov-26  Claude  BOOT XU/XUB (PDP-11): a built-in bootstrap as DEC's 'XE'
+                    ROM; HELP XU Booting topic
+   22-Nov-26  Claude  BOOT port command: primary load of a secondary loader, then
+@@ -171,11 +172,11 @@ struct xu_device    xua = {
+ MTAB xu_mod[] = {
+ #if defined (VM_PDP11)
+   { MTAB_XTD|MTAB_VDV|MTAB_VALR, 010, "ADDRESS", "ADDRESS",
+-    &set_addr, &show_addr, NULL },
++    &set_addr, &show_addr, NULL, "Bus address" },
+   { MTAB_XTD|MTAB_VDV, 0, NULL, "AUTOCONFIGURE",
+-    &set_addr_flt, NULL, NULL },
++    &set_addr_flt, NULL, NULL, "Enable autoconfiguration of address & vector" },
+   { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "VECTOR", "VECTOR",
+-    &set_vec, &show_vec, NULL },
++    &set_vec, &show_vec, NULL, "Interrupt vector" },
+ #else
+   { MTAB_XTD|MTAB_VDV, 0, "ADDRESS", NULL,
+     NULL, &show_addr, NULL, "Unibus address" },
+diff --git a/VAX/is1000_defs.h b/VAX/is1000_defs.h
+index 93953c0e..3b05ac6f 100644
+--- a/VAX/is1000_defs.h
++++ b/VAX/is1000_defs.h
+@@ -90,7 +90,7 @@
+ #define INITMEMSIZE     (1 << 24)                       /* initial memory size */
+ #define MEMSIZE         (cpu_unit.capac)
+ #define ADDR_IS_MEM(x)  (((uint32) (x)) < MEMSIZE)
+-#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 22), NULL, "4M", &cpu_set_size }
++#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 22), NULL, "4M", &cpu_set_size, NULL, NULL, "Set Memory to 4M bytes" }
+ 
+ /* Read only memory */
+ 
+diff --git a/VAX/vax410_defs.h b/VAX/vax410_defs.h
+index 70ce7e40..989947e8 100644
+--- a/VAX/vax410_defs.h
++++ b/VAX/vax410_defs.h
+@@ -95,14 +95,14 @@
+ #define INITMEMSIZE     (1 << 24)                       /* initial memory size */
+ #define MEMSIZE         (cpu_unit.capac)
+ #define ADDR_IS_MEM(x)  (((uint32) (x)) < MEMSIZE)
+-#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 21), NULL, "2M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 21) + (1u << 20), NULL, "3M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 22), NULL, "4M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 22) + (1u << 21), NULL, "6M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 23) + (1u << 21), NULL, "10M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 23) + (1u << 22) + (1u << 21), NULL, "14M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 24), NULL, "16M", &cpu_set_size }
++#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 21), NULL, "2M", &cpu_set_size, NULL, NULL, "Set Memory to 2M bytes" }, \
++                        { UNIT_MSIZE, (1u << 21) + (1u << 20), NULL, "3M", &cpu_set_size, NULL, NULL, "Set Memory to 3M bytes" }, \
++                        { UNIT_MSIZE, (1u << 22), NULL, "4M", &cpu_set_size, NULL, NULL, "Set Memory to 4M bytes" }, \
++                        { UNIT_MSIZE, (1u << 22) + (1u << 21), NULL, "6M", &cpu_set_size, NULL, NULL, "Set Memory to 6M bytes" }, \
++                        { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size, NULL, NULL, "Set Memory to 8M bytes" }, \
++                        { UNIT_MSIZE, (1u << 23) + (1u << 21), NULL, "10M", &cpu_set_size, NULL, NULL, "Set Memory to 10M bytes" }, \
++                        { UNIT_MSIZE, (1u << 23) + (1u << 22) + (1u << 21), NULL, "14M", &cpu_set_size, NULL, NULL, "Set Memory to 14M bytes" }, \
++                        { UNIT_MSIZE, (1u << 24), NULL, "16M", &cpu_set_size, NULL, NULL, "Set Memory to 16M bytes" }
+ 
+ /* Config/test register */
+ 
+diff --git a/VAX/vax420_defs.h b/VAX/vax420_defs.h
+index 83b7a5a7..6d5d1436 100644
+--- a/VAX/vax420_defs.h
++++ b/VAX/vax420_defs.h
+@@ -106,14 +106,14 @@
+ #define INITMEMSIZE     (1 << 24)                       /* initial memory size */
+ #define MEMSIZE         (cpu_unit.capac)
+ #define ADDR_IS_MEM(x)  (((uint32) (x)) < MEMSIZE)
+-#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 22), NULL, "4M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 23) + (1u << 22), NULL, "12M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 24), NULL, "16M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 24) + (1u << 22), NULL, "20M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 24) + (1u << 23), NULL, "24M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 24) + (1u << 23) + (1u << 22), NULL, "28M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 25), NULL, "32M", &cpu_set_size }
++#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 22), NULL, "4M", &cpu_set_size, NULL, NULL, "Set Memory to 4M bytes" }, \
++                        { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size, NULL, NULL, "Set Memory to 8M bytes" }, \
++                        { UNIT_MSIZE, (1u << 23) + (1u << 22), NULL, "12M", &cpu_set_size, NULL, NULL, "Set Memory to 12M bytes" }, \
++                        { UNIT_MSIZE, (1u << 24), NULL, "16M", &cpu_set_size, NULL, NULL, "Set Memory to 16M bytes" }, \
++                        { UNIT_MSIZE, (1u << 24) + (1u << 22), NULL, "20M", &cpu_set_size, NULL, NULL, "Set Memory to 20M bytes" }, \
++                        { UNIT_MSIZE, (1u << 24) + (1u << 23), NULL, "24M", &cpu_set_size, NULL, NULL, "Set Memory to 24M bytes" }, \
++                        { UNIT_MSIZE, (1u << 24) + (1u << 23) + (1u << 22), NULL, "28M", &cpu_set_size, NULL, NULL, "Set Memory to 28M bytes" }, \
++                        { UNIT_MSIZE, (1u << 25), NULL, "32M", &cpu_set_size, NULL, NULL, "Set Memory to 32M bytes" }
+ 
+ /* Config/test register */
+ 
+diff --git a/VAX/vax43_defs.h b/VAX/vax43_defs.h
+index 8427717a..cafcef15 100644
+--- a/VAX/vax43_defs.h
++++ b/VAX/vax43_defs.h
+@@ -104,14 +104,14 @@
+ #define INITMEMSIZE     (1 << 24)                       /* initial memory size */
+ #define MEMSIZE         (cpu_unit.capac)
+ #define ADDR_IS_MEM(x)  (((uint32) (x)) < MEMSIZE)
+-#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 22), NULL, "4M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 23) + (1u << 22), NULL, "12M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 24), NULL, "16M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 24) + (1u << 22), NULL, "20M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 24) + (1u << 23), NULL, "24M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 24) + (1u << 23) + (1u << 22), NULL, "28M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 25), NULL, "32M", &cpu_set_size }
++#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 22), NULL, "4M", &cpu_set_size, NULL, NULL, "Set Memory to 4M bytes" }, \
++                        { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size, NULL, NULL, "Set Memory to 8M bytes" }, \
++                        { UNIT_MSIZE, (1u << 23) + (1u << 22), NULL, "12M", &cpu_set_size, NULL, NULL, "Set Memory to 12M bytes" }, \
++                        { UNIT_MSIZE, (1u << 24), NULL, "16M", &cpu_set_size, NULL, NULL, "Set Memory to 16M bytes" }, \
++                        { UNIT_MSIZE, (1u << 24) + (1u << 22), NULL, "20M", &cpu_set_size, NULL, NULL, "Set Memory to 20M bytes" }, \
++                        { UNIT_MSIZE, (1u << 24) + (1u << 23), NULL, "24M", &cpu_set_size, NULL, NULL, "Set Memory to 24M bytes" }, \
++                        { UNIT_MSIZE, (1u << 24) + (1u << 23) + (1u << 22), NULL, "28M", &cpu_set_size, NULL, NULL, "Set Memory to 28M bytes" }, \
++                        { UNIT_MSIZE, (1u << 25), NULL, "32M", &cpu_set_size, NULL, NULL, "Set Memory to 32M bytes" }
+ 
+ /* Cache diagnostic space */
+ 
+diff --git a/VAX/vax440_defs.h b/VAX/vax440_defs.h
+index a82fb4b7..f918cb72 100644
+--- a/VAX/vax440_defs.h
++++ b/VAX/vax440_defs.h
+@@ -113,20 +113,20 @@
+ #define MEMSIZE         (cpu_unit.capac)
+ #define ADDR_IS_MEM(x)  (((uint32) (x)) < MEMSIZE)
+ #if defined (VAX_46) || defined (VAX_47)
+-#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 24), NULL, "16M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 24) + (1u << 23), NULL, "24M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 25), NULL, "32M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 25) + (1u << 23), NULL, "40M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 25) + (1u << 24), NULL, "48M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 25) + (1u << 24) + (1u << 23), NULL, "56M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 26) + (1u << 23), NULL, "72M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 26) + (1u << 24), NULL, "80M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 26) + (1u << 25) + (1u << 23), NULL, "104M", &cpu_set_size }
++#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size, NULL, NULL, "Set Memory to 8M bytes" }, \
++                        { UNIT_MSIZE, (1u << 24), NULL, "16M", &cpu_set_size, NULL, NULL, "Set Memory to 16M bytes" }, \
++                        { UNIT_MSIZE, (1u << 24) + (1u << 23), NULL, "24M", &cpu_set_size, NULL, NULL, "Set Memory to 24M bytes" }, \
++                        { UNIT_MSIZE, (1u << 25), NULL, "32M", &cpu_set_size, NULL, NULL, "Set Memory to 32M bytes" }, \
++                        { UNIT_MSIZE, (1u << 25) + (1u << 23), NULL, "40M", &cpu_set_size, NULL, NULL, "Set Memory to 40M bytes" }, \
++                        { UNIT_MSIZE, (1u << 25) + (1u << 24), NULL, "48M", &cpu_set_size, NULL, NULL, "Set Memory to 48M bytes" }, \
++                        { UNIT_MSIZE, (1u << 25) + (1u << 24) + (1u << 23), NULL, "56M", &cpu_set_size, NULL, NULL, "Set Memory to 56M bytes" }, \
++                        { UNIT_MSIZE, (1u << 26) + (1u << 23), NULL, "72M", &cpu_set_size, NULL, NULL, "Set Memory to 72M bytes" }, \
++                        { UNIT_MSIZE, (1u << 26) + (1u << 24), NULL, "80M", &cpu_set_size, NULL, NULL, "Set Memory to 80M bytes" }, \
++                        { UNIT_MSIZE, (1u << 26) + (1u << 25) + (1u << 23), NULL, "104M", &cpu_set_size, NULL, NULL, "Set Memory to 104M bytes" }
+ #elif defined (VAX_48)
+-#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 24), NULL, "16M", &cpu_set_size }, \
+-                        { UNIT_MSIZE, (1u << 24) + (1u << 23), NULL, "24M", &cpu_set_size }
++#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size, NULL, NULL, "Set Memory to 8M bytes" }, \
++                        { UNIT_MSIZE, (1u << 24), NULL, "16M", &cpu_set_size, NULL, NULL, "Set Memory to 16M bytes" }, \
++                        { UNIT_MSIZE, (1u << 24) + (1u << 23), NULL, "24M", &cpu_set_size, NULL, NULL, "Set Memory to 24M bytes" }
+ #endif
+ 
+ /* DMA map */
+diff --git a/VAX/vax4nn_stddev.c b/VAX/vax4nn_stddev.c
+index abefca58..71e09d96 100644
+--- a/VAX/vax4nn_stddev.c
++++ b/VAX/vax4nn_stddev.c
+@@ -56,6 +56,7 @@ t_stat nvr_ex (t_value *vptr, t_addr exta, UNIT *uptr, int32 sw);
+ t_stat nvr_dep (t_value val, t_addr exta, UNIT *uptr, int32 sw);
+ t_stat nvr_reset (DEVICE *dptr);
+ t_stat nvr_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat nvr_attach (UNIT *uptr, CONST char *cptr);
+ t_stat nvr_detach (UNIT *uptr);
+ const char *nvr_description (DEVICE *dptr);
+@@ -113,7 +114,7 @@ DEVICE nvr_dev = {
+     1, 16, NVRAWIDTH, 4, 16, 8,
+     &nvr_ex, &nvr_dep, &nvr_reset,
+     NULL, &nvr_attach, &nvr_detach,
+-    NULL, 0, 0, NULL, NULL, NULL, &nvr_help, NULL, NULL,
++    NULL, 0, 0, NULL, NULL, NULL, &nvr_help, &nvr_attach_help, NULL,
+     &nvr_description
+     };
+ 
+@@ -352,6 +353,20 @@ if ((uptr->flags & UNIT_ATT) == 0) {
+ return r;
+ }
+ 
++/* ATTACH help of the non-volatile memory */
++
++t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Keeps the contents of the non-volatile memory in <file>, so that they are\n");
++fprintf (st, "  preserved across simulator runs; a successful ATTACH clears the battery-low\n");
++fprintf (st, "  indicator.  Without a file the NVR is saved and restored with the other\n");
++fprintf (st, "  memories (SAVE, RESTORE).  A file that does not exist is created (with -E\n");
++fprintf (st, "  it must exist).\n");
++return SCPE_OK;
++}
++
+ const char *nvr_description (DEVICE *dptr)
+ {
+ return "non-volatile memory";
+diff --git a/VAX/vax4xx_dz.c b/VAX/vax4xx_dz.c
+index 4c9a92ba..ca11d373 100644
+--- a/VAX/vax4xx_dz.c
++++ b/VAX/vax4xx_dz.c
+@@ -294,7 +294,7 @@ MTAB dz_mod[] = {
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "LINES", NULL,
+         NULL, &tmxr_show_lines, (void *) &dz_desc, "Display number of lines" },
+     { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, NULL, "LOG=n=file",
+-        &dz_set_log, NULL, &dz_desc },
++        &dz_set_log, NULL, &dz_desc, "Enable logging on designated line" },
+     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, NULL, "NOLOG=n",
+         &dz_set_nolog, NULL, &dz_desc, "Disable logging on designated line" },
+     { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "LOG", NULL,
+diff --git a/VAX/vax4xx_rd.c b/VAX/vax4xx_rd.c
+index f84d5ad6..9bc27d17 100644
+--- a/VAX/vax4xx_rd.c
++++ b/VAX/vax4xx_rd.c
+@@ -382,7 +382,7 @@ DEVICE rd_dev = {
+     NULL, NULL, &rd_reset,
+     NULL, &rd_attach, &rd_detach,
+     &rd_dib, DEV_DEBUG | RD_FLAGS, 0,
+-    rd_debug, NULL, NULL, &rd_help, NULL, NULL,
++    rd_debug, NULL, NULL, &rd_help, &sim_disk_attach_help, NULL,
+     &rd_description
+     };
+ 
+diff --git a/VAX/vax4xx_rz80.c b/VAX/vax4xx_rz80.c
+index be01eeda..70c5a179 100644
+--- a/VAX/vax4xx_rz80.c
++++ b/VAX/vax4xx_rz80.c
+@@ -326,7 +326,8 @@ DEVICE rzb_dev = {
+     NULL, &rz_attach, &scsi_detach,
+     &rzb_dib, DEV_DEBUG | DEV_DISK | DEV_SECTORS | RZB_FLAGS,
+     0, rz_debug, NULL, NULL,
+-    &rz_help, NULL                                      /* help and attach_help routines */
++    &rz_help, NULL,                                     /* help and attach_help routines */
++    NULL, &rz_description
+     };
+ 
+ static DEVICE *rz_devmap[RZ_NUMCT] = {
+diff --git a/VAX/vax4xx_stddev.c b/VAX/vax4xx_stddev.c
+index af3c4700..0fffff3c 100644
+--- a/VAX/vax4xx_stddev.c
++++ b/VAX/vax4xx_stddev.c
+@@ -57,6 +57,7 @@ t_stat nvr_ex (t_value *vptr, t_addr exta, UNIT *uptr, int32 sw);
+ t_stat nvr_dep (t_value val, t_addr exta, UNIT *uptr, int32 sw);
+ t_stat nvr_reset (DEVICE *dptr);
+ t_stat nvr_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat nvr_attach (UNIT *uptr, CONST char *cptr);
+ t_stat nvr_detach (UNIT *uptr);
+ const char *nvr_description (DEVICE *dptr);
+@@ -116,7 +117,7 @@ DEVICE nvr_dev = {
+     1, 16, NVRAWIDTH, 4, 16, 32,
+     &nvr_ex, &nvr_dep, &nvr_reset,
+     NULL, &nvr_attach, &nvr_detach,
+-    NULL, 0, 0, NULL, NULL, NULL, &nvr_help, NULL, NULL,
++    NULL, 0, 0, NULL, NULL, NULL, &nvr_help, &nvr_attach_help, NULL,
+     &nvr_description
+     };
+ 
+@@ -390,6 +391,20 @@ if ((uptr->flags & UNIT_ATT) == 0) {
+ return r;
+ }
+ 
++/* ATTACH help of the non-volatile memory */
++
++t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Keeps the contents of the non-volatile memory in <file>, so that they are\n");
++fprintf (st, "  preserved across simulator runs; a successful ATTACH clears the battery-low\n");
++fprintf (st, "  indicator.  Without a file the NVR is saved and restored with the other\n");
++fprintf (st, "  memories (SAVE, RESTORE).  A file that does not exist is created (with -E\n");
++fprintf (st, "  it must exist).\n");
++return SCPE_OK;
++}
++
+ const char *nvr_description (DEVICE *dptr)
+ {
+ return "non-volatile memory";
+diff --git a/VAX/vax630_sysdev.c b/VAX/vax630_sysdev.c
+index e2c09620..bbf7dec9 100644
+--- a/VAX/vax630_sysdev.c
++++ b/VAX/vax630_sysdev.c
+@@ -30,6 +30,8 @@
+    nvr          non-volatile RAM (no registers)
+    sysd         system devices
+ 
++   01-Dec-2026  Ulli    HELP NVR ATTACH (attach help routine) (HELP/SHOW audit)
++   01-Dec-2026  Ulli    SHOW CPU NOAUTOBOOT ends its line (known issue 156)
+    08-Nov-2012  MB      First version
+ */
+ 
+@@ -145,6 +147,7 @@ t_stat nvr_ex (t_value *vptr, t_addr exta, UNIT *uptr, int32 sw);
+ t_stat nvr_dep (t_value val, t_addr exta, UNIT *uptr, int32 sw);
+ t_stat nvr_reset (DEVICE *dptr);
+ t_stat nvr_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat nvr_attach (UNIT *uptr, CONST char *cptr);
+ t_stat nvr_detach (UNIT *uptr);
+ const char *nvr_description (DEVICE *dptr);
+@@ -238,7 +241,7 @@ DEVICE nvr_dev = {
+     1, 16, NVRAWIDTH, 4, 16, 32,
+     &nvr_ex, &nvr_dep, &nvr_reset,
+     NULL, &nvr_attach, &nvr_detach,
+-    NULL, DEV_DEBUG, 0, nvr_debug, NULL, NULL, &nvr_help, NULL, NULL, 
++    NULL, DEV_DEBUG, 0, nvr_debug, NULL, NULL, &nvr_help, &nvr_attach_help, NULL, 
+     &nvr_description
+     };
+ 
+@@ -531,6 +534,20 @@ if ((uptr->flags & UNIT_ATT) == 0) {
+ return r;
+ }
+ 
++/* ATTACH help of the non-volatile memory */
++
++t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Keeps the contents of the non-volatile memory in <file>, so that they are\n");
++fprintf (st, "  preserved across simulator runs; a successful ATTACH clears the battery-low\n");
++fprintf (st, "  indicator.  Without a file the NVR is saved and restored with the other\n");
++fprintf (st, "  memories (SAVE, RESTORE).  A file that does not exist is created (with -E\n");
++fprintf (st, "  it must exist).\n");
++return SCPE_OK;
++}
++
+ const char *nvr_description (DEVICE *dptr)
+ {
+ return "non-volatile memory";
+@@ -955,9 +972,13 @@ ka_hltenab = val;
+ return SCPE_OK;
+ }
+ 
++/* Shows the autoboot state: the AUTOBOOT item (match 0) in the plain SHOW CPU
++   and by name, the NOAUTOBOOT item (match 1, MTAB_NMO) by name only; SCP adds
++   no line end to an MTAB_NMO item, so that one ends its line itself. */
++
+ t_stat sysd_show_halt (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+ {
+-fprintf(st, "%s", ka_hltenab ? "NOAUTOBOOT" : "AUTOBOOT");
++fprintf(st, "%s%s", ka_hltenab ? "NOAUTOBOOT" : "AUTOBOOT", (val == 1) ? "\n" : "");
+ return SCPE_OK;
+ }
+ 
+diff --git a/VAX/vax730_stddev.c b/VAX/vax730_stddev.c
+index d797d5bc..c684d05b 100644
+--- a/VAX/vax730_stddev.c
++++ b/VAX/vax730_stddev.c
+@@ -30,6 +30,7 @@
+    todr         TODR clock
+    tmr          interval timer
+ 
++   01-Dec-26    Ulli    HELP TODR ATTACH (attach help routine) (HELP/SHOW audit)
+    28-Sep-11    MP      Generalized setting TODR for all OSes.  
+                         Unbound the TODR value from the 100hz clock tick 
+                         interrupt.  TODR now behaves like the original 
+@@ -207,6 +208,7 @@ const char *td_description (DEVICE *dptr);
+ t_stat tti_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat tto_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat clk_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat clk_attach (UNIT *uptr, CONST char *cptr);
+ t_stat clk_detach (UNIT *uptr);
+ t_stat tmr_reset (DEVICE *dptr);
+@@ -314,7 +316,7 @@ DEVICE clk_dev = {
+     1, 0, 8, 4, 0, 32,
+     NULL, NULL, &clk_reset,
+     NULL, &clk_attach, &clk_detach,
+-    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, NULL, NULL, 
++    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, &clk_attach_help, NULL, 
+     &clk_description
+     };
+ 
+@@ -833,6 +835,20 @@ fprint_reg_help (st, dptr);
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the time-of-year clock (battery backup file) */
++
++t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Keeps the time-of-year clock (TODR) in <file>, a battery backup state\n");
++fprintf (st, "  file (e.g. sim> ATTACH %s TOY_CLOCK).  This selects the OS agnostic\n", dptr->name);
++fprintf (st, "  mode of the TODR described in HELP %s: with a new file the clock starts\n", dptr->name);
++fprintf (st, "  counting from 0, and it keeps its time across simulator runs.  A file\n");
++fprintf (st, "  that does not exist is created (with -E it must exist).\n");
++return SCPE_OK;
++}
++
+ const char *clk_description (DEVICE *dptr)
+ {
+ return "time of year clock";
+diff --git a/VAX/vax750_stddev.c b/VAX/vax750_stddev.c
+index 9a64aa79..a5ea62b1 100644
+--- a/VAX/vax750_stddev.c
++++ b/VAX/vax750_stddev.c
+@@ -30,6 +30,7 @@
+    todr         TODR clock
+    tmr          interval timer
+ 
++   01-Dec-26    Ulli    HELP TODR ATTACH (attach help routine) (HELP/SHOW audit)
+    22-Oct-12    MP      Generalized setting TODR for all OSes.  
+                         Unbound the TODR value from the 100hz clock tick 
+                         interrupt.  TODR now behaves like the original 
+@@ -194,6 +195,7 @@ const char *clk_description (DEVICE *dptr);
+ t_stat tti_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat tto_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat clk_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat clk_attach (UNIT *uptr, CONST char *cptr);
+ t_stat clk_detach (UNIT *uptr);
+ t_stat tmr_reset (DEVICE *dptr);
+@@ -306,7 +308,7 @@ DEVICE clk_dev = {
+     1, 0, 8, 4, 0, 32,
+     NULL, NULL, &clk_reset,
+     NULL, &clk_attach, &clk_detach,
+-    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, NULL, NULL, 
++    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, &clk_attach_help, NULL, 
+     &clk_description
+     };
+ 
+@@ -828,6 +830,20 @@ fprint_reg_help (st, dptr);
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the time-of-year clock (battery backup file) */
++
++t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Keeps the time-of-year clock (TODR) in <file>, a battery backup state\n");
++fprintf (st, "  file (e.g. sim> ATTACH %s TOY_CLOCK).  This selects the OS agnostic\n", dptr->name);
++fprintf (st, "  mode of the TODR described in HELP %s: with a new file the clock starts\n", dptr->name);
++fprintf (st, "  counting from 0, and it keeps its time across simulator runs.  A file\n");
++fprintf (st, "  that does not exist is created (with -E it must exist).\n");
++return SCPE_OK;
++}
++
+ const char *clk_description (DEVICE *dptr)
+ {
+ return "time of year clock";
+diff --git a/VAX/vax780_stddev.c b/VAX/vax780_stddev.c
+index bba1057f..45af46b3 100644
+--- a/VAX/vax780_stddev.c
++++ b/VAX/vax780_stddev.c
+@@ -29,6 +29,7 @@
+    todr         TODR clock
+    tmr          interval timer
+ 
++   01-Dec-26    Ulli    HELP TODR ATTACH, HELP CS ATTACH (attach help routines) (HELP/SHOW audit)
+    11-Nov-26    Ulli    Console floppy (CS): sound realism mode (SET SOUND
+                         ENABLED): the RX01 drive of the console subsystem
+                         with realistic timing (stepping, head load, rotational
+@@ -251,6 +252,7 @@ const char *fl_description (DEVICE *dptr);
+ t_stat tti_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat tto_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat clk_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat clk_attach (UNIT *uptr, CONST char *cptr);
+ t_stat clk_detach (UNIT *uptr);
+ t_stat tmr_reset (DEVICE *dptr);
+@@ -266,6 +268,7 @@ t_stat fl_attach (UNIT *uptr, CONST char *cptr);
+ t_stat fl_detach (UNIT *uptr);
+ t_stat fl_show_drive (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ t_stat fl_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat fl_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ static double fl_rw_us (UNIT *uptr, t_bool wr);
+ 
+ /* Realism mode (SET REALISM ENABLED): the console floppy is an RX01
+@@ -389,7 +392,7 @@ DEVICE clk_dev = {
+     1, 0, 8, 4, 0, 32,
+     NULL, NULL, &clk_reset,
+     NULL, &clk_attach, &clk_detach,
+-    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, NULL, NULL, 
++    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, &clk_attach_help, NULL, 
+     &clk_description
+     };
+ 
+@@ -476,7 +479,7 @@ DEVICE fl_dev = {
+     1, DEV_RDX, 20, 1, DEV_RDX, 8,
+     NULL, NULL, &fl_reset,
+     NULL, &fl_attach, &fl_detach,
+-    NULL, DEV_DEBUG, 0, fl_deb, NULL, NULL, &fl_help, NULL, NULL, 
++    NULL, DEV_DEBUG, 0, fl_deb, NULL, NULL, &fl_help, &fl_attach_help, NULL, 
+     &fl_description
+     };
+ 
+@@ -837,6 +840,20 @@ fprint_reg_help (st, dptr);
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the time-of-year clock (battery backup file) */
++
++t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Keeps the time-of-year clock (TODR) in <file>, a battery backup state\n");
++fprintf (st, "  file (e.g. sim> ATTACH %s TOY_CLOCK).  This selects the OS agnostic\n", dptr->name);
++fprintf (st, "  mode of the TODR described in HELP %s: with a new file the clock starts\n", dptr->name);
++fprintf (st, "  counting from 0, and it keeps its time across simulator runs.  A file\n");
++fprintf (st, "  that does not exist is created (with -E it must exist).\n");
++return SCPE_OK;
++}
++
+ const char *clk_description (DEVICE *dptr)
+ {
+ return "time of year clock";
+@@ -1395,6 +1412,18 @@ fprintf (st, "    traces every drive operation with its time.\n");
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the console floppy (RX01) */
++
++t_stat fl_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Inserts the RX01 diskette image <file> (256,256 bytes) into the console\n");
++fprintf (st, "  floppy drive; DETACH removes it.  With -E the file must exist, with -R it\n");
++fprintf (st, "  is read only (see HELP %s).\n", dptr->name);
++return SCPE_OK;
++}
++
+ const char *fl_description (DEVICE *dptr)
+ {
+ return "console floppy";
+diff --git a/VAX/vax820_bi.c b/VAX/vax820_bi.c
+index 49290885..54fd692e 100644
+--- a/VAX/vax820_bi.c
++++ b/VAX/vax820_bi.c
+@@ -149,12 +149,18 @@ MTAB bi_mod[] = {
+     { 0 }
+     };
+ 
++static const char *bi_description (DEVICE *dptr)
++{
++return "VAXBI bus";
++}
++
+ DEVICE bi_dev = {
+     "BI", &bi_unit, bi_reg, bi_mod,
+     1, 16, 16, 1, 16, 8,
+     NULL, NULL, &bi_reset,
+     NULL, NULL, NULL,
+-    NULL, 0
++    NULL, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL,
++    &bi_description
+     };
+ 
+ /* Special boot command, overrides regular boot */
+diff --git a/VAX/vax820_ka.c b/VAX/vax820_ka.c
+index 1f1b2a76..17b7dff2 100644
+--- a/VAX/vax820_ka.c
++++ b/VAX/vax820_ka.c
+@@ -91,6 +91,7 @@ t_stat ka_wrreg (int32 val, int32 pa, int32 mode);
+ t_stat ka_svc (UNIT *uptr);
+ t_stat ka1_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ const char *ka1_description (DEVICE *dptr);
++const char *ka0_description (DEVICE *dptr);
+ 
+ #if defined (VAX_MP)
+ extern void cpu_setreg (int32 cpu, int32 rg, int32 val);
+@@ -233,6 +234,11 @@ const char *ka1_description (DEVICE *dptr)
+ return "KA820 attached processor";
+ }
+ 
++const char *ka0_description (DEVICE *dptr)
++{
++return "KA820 primary processor";
++}
++
+ /* Debug flags (on KA1: the second processor and its console traffic) */
+ 
+ #define DBG_RXCD        0x0001                          /* RXCD characters */
+@@ -250,7 +256,8 @@ DEVICE ka_dev[] = {
+     1, 16, 16, 1, 16, 8,
+     NULL, NULL, &ka_reset,
+     NULL, NULL, NULL,
+-    &ka0_dib, DEV_NEXUS
++    &ka0_dib, DEV_NEXUS, 0, NULL,
++    NULL, NULL, NULL, NULL, NULL, &ka0_description
+     },
+     {
+     "KA1", &ka1_unit, ka1_reg, ka1_mod,
+diff --git a/VAX/vax820_stddev.c b/VAX/vax820_stddev.c
+index a2fe6432..73ab89eb 100644
+--- a/VAX/vax820_stddev.c
++++ b/VAX/vax820_stddev.c
+@@ -30,6 +30,7 @@
+    todr         TODR clock
+    tmr          interval timer
+ 
++   01-Dec-26    Ulli    HELP TODR ATTACH, HELP CS ATTACH (attach help routines) (HELP/SHOW audit)
+    12-Nov-26    Ulli    Console floppy: physical track 0 (logical track 79,
+                         blocks 790-799) gave a negative disk address and
+                         crashed SIMH (VMS STABACKIT on CSA1)
+@@ -256,6 +257,7 @@ const char *fl_description (DEVICE *dptr);
+ t_stat tti_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat tto_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat clk_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat clk_attach (UNIT *uptr, CONST char *cptr);
+ t_stat clk_detach (UNIT *uptr);
+ t_stat tmr_reset (DEVICE *dptr);
+@@ -271,6 +273,7 @@ t_stat fl_attach (UNIT *uptr, CONST char *cptr);
+ t_stat fl_detach (UNIT *uptr);
+ t_stat fl_show_drive (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ t_stat fl_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat fl_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ 
+ /* Realism mode (SET REALISM ENABLED): CS0 and CS1 are the two
+    diskette slots of the console's RX50 drive: one spindle motor switched
+@@ -388,7 +391,7 @@ DEVICE clk_dev = {
+     1, 0, 8, 4, 0, 32,
+     NULL, NULL, &clk_reset,
+     NULL, &clk_attach, &clk_detach,
+-    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, NULL, NULL,
++    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, &clk_attach_help, NULL,
+     &clk_description
+     };
+ 
+@@ -491,7 +494,7 @@ DEVICE fl_dev = {
+     NULL, NULL, &fl_reset,
+     NULL, &fl_attach, &fl_detach,
+     NULL, DEV_DEBUG, 0,
+-    fl_deb, NULL, NULL, &fl_help, NULL, NULL,
++    fl_deb, NULL, NULL, &fl_help, &fl_attach_help, NULL,
+     &fl_description
+     };
+ 
+@@ -901,6 +904,20 @@ fprint_reg_help (st, dptr);
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the time-of-year clock (battery backup file) */
++
++t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Keeps the time-of-year clock (TODR) in <file>, a battery backup state\n");
++fprintf (st, "  file (e.g. sim> ATTACH %s TOY_CLOCK).  This selects the OS agnostic\n", dptr->name);
++fprintf (st, "  mode of the TODR described in HELP %s: with a new file the clock starts\n", dptr->name);
++fprintf (st, "  counting from 0, and it keeps its time across simulator runs.  A file\n");
++fprintf (st, "  that does not exist is created (with -E it must exist).\n");
++return SCPE_OK;
++}
++
+ const char *clk_description (DEVICE *dptr)
+ {
+ return "time of year clock";
+@@ -1403,6 +1420,18 @@ fprintf (st, "    with its realistic time.\n");
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the console RX50 drives */
++
++t_stat fl_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %sn <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Inserts the RX50 diskette image <file> (409,600 bytes) into console drive\n");
++fprintf (st, "  n (0 or 1); DETACH removes it.  With -E the file must exist, with -R it is\n");
++fprintf (st, "  read only (see HELP %s).\n", dptr->name);
++return SCPE_OK;
++}
++
+ const char *fl_description (DEVICE *dptr)
+ {
+ return "console floppy";
+diff --git a/VAX/vax860_stddev.c b/VAX/vax860_stddev.c
+index 8d069f5d..03c0c233 100644
+--- a/VAX/vax860_stddev.c
++++ b/VAX/vax860_stddev.c
+@@ -30,6 +30,7 @@
+    todr         TODR clock
+    tmr          interval timer
+ 
++   01-Dec-2026  Ulli    HELP TODR ATTACH, HELP CS ATTACH (attach help routines) (HELP/SHOW audit)
+    26-Dec-2012  MB      First Version
+    12-Nov-2026  Ulli    Console RL02 (CS): realism mode (SET SOUND
+                         ENABLED): LOAD button (SET CS ONLINE/OFFLINE, spin-up
+@@ -317,6 +318,7 @@ const char *rlcs_description (DEVICE *dptr);
+ t_stat tti_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat tto_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat clk_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat clk_attach (UNIT *uptr, CONST char *cptr);
+ t_stat clk_detach (UNIT *uptr);
+ t_stat tmr_reset (DEVICE *dptr);
+@@ -326,6 +328,7 @@ t_stat rlcs_detach (UNIT *uptr);
+ t_stat rlcs_set_online (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ t_stat rlcs_show_spindle (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ t_stat rlcs_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat rlcs_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ static t_bool rlcs_ready (void);
+ static void rlcs_rlz_start (const char *what);
+ static void rlcs_on_ready (UNIT *uptr);
+@@ -445,7 +448,7 @@ DEVICE clk_dev = {
+     1, 0, 8, 4, 0, 32,
+     NULL, NULL, &clk_reset,
+     NULL, &clk_attach, &clk_detach,
+-    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, NULL, NULL, 
++    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, &clk_attach_help, NULL, 
+     &clk_description
+     };
+ 
+@@ -534,7 +537,7 @@ DEVICE rlcs_dev = {
+     1, 10, 24, 1, 16, 16,
+     NULL, NULL, &rlcs_reset,
+     NULL, &rlcs_attach, &rlcs_detach,
+-    NULL, DEV_DEBUG, 0, rlcs_deb, NULL, NULL, &rlcs_help, NULL, NULL, 
++    NULL, DEV_DEBUG, 0, rlcs_deb, NULL, NULL, &rlcs_help, &rlcs_attach_help, NULL, 
+     &rlcs_description
+     };
+ 
+@@ -1020,6 +1023,20 @@ fprint_reg_help (st, dptr);
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the time-of-year clock (battery backup file) */
++
++t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Keeps the time-of-year clock (TODR) in <file>, a battery backup state\n");
++fprintf (st, "  file (e.g. sim> ATTACH %s TOY_CLOCK).  This selects the OS agnostic\n", dptr->name);
++fprintf (st, "  mode of the TODR described in HELP %s: with a new file the clock starts\n", dptr->name);
++fprintf (st, "  counting from 0, and it keeps its time across simulator runs.  A file\n");
++fprintf (st, "  that does not exist is created (with -E it must exist).\n");
++return SCPE_OK;
++}
++
+ const char *clk_description (DEVICE *dptr)
+ {
+ return "time of year clock";
+@@ -1424,6 +1441,19 @@ sim_sound_register_storage (&rlcs_dev);                 /* not DEV_DISK (no sim_
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the console RL02 */
++
++t_stat rlcs_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Loads the RL02 cartridge image <file> (10,485,760 bytes) into the console\n");
++fprintf (st, "  RL02 drive; DETACH removes it.  With -Y a new image gets the DEC standard\n");
++fprintf (st, "  bad block table, with -R it is read only.  In the realism mode the drive\n");
++fprintf (st, "  then waits for SET %s ONLINE (see HELP %s).\n", dptr->name, dptr->name);
++return SCPE_OK;
++}
++
+ const char *rlcs_description (DEVICE *dptr)
+ {
+ return "Console RL02 disk";
+diff --git a/VAX/vax_stddev.c b/VAX/vax_stddev.c
+index 90164570..ff664068 100644
+--- a/VAX/vax_stddev.c
++++ b/VAX/vax_stddev.c
+@@ -27,6 +27,7 @@
+    tto          terminal output
+    clk          100Hz and TODR clock
+ 
++   01-Dec-26    Ulli    HELP CLK ATTACH (attach help routine) (HELP/SHOW audit)
+    18-Apr-12    RMS     Revised TTI to use clock coscheduling and
+                         remove IORESET bug
+    13-Jan-12    MP      Normalized the saved format of the TODR persistent 
+@@ -123,6 +124,7 @@ const char *clk_description (DEVICE *dptr);
+ t_stat tti_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat tto_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ t_stat clk_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ 
+ extern int32 sysd_hlt_enb (void);
+ extern int32 fault_PC;
+@@ -254,7 +256,7 @@ DEVICE clk_dev = {
+     NULL, NULL, &clk_reset,
+     NULL, &clk_attach, &clk_detach,
+     &clk_dib, DEV_DEBUG, 0, clk_debug, 
+-    NULL, NULL, &clk_help, NULL, NULL, 
++    NULL, NULL, &clk_help, &clk_attach_help, NULL, 
+     &clk_description
+     };
+ 
+@@ -625,6 +627,20 @@ fprint_reg_help (st, dptr);
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the time-of-year clock (battery backup file) */
++
++t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Keeps the time-of-year clock (TODR) in <file>, a battery backup state\n");
++fprintf (st, "  file (e.g. sim> ATTACH %s TOY_CLOCK).  This selects the OS agnostic\n", dptr->name);
++fprintf (st, "  mode of the TODR described in HELP %s: with a new file the clock starts\n", dptr->name);
++fprintf (st, "  counting from 0, and it keeps its time across simulator runs.  A file\n");
++fprintf (st, "  that does not exist is created (with -E it must exist).\n");
++return SCPE_OK;
++}
++
+ const char *clk_description (DEVICE *dptr)
+ {
+ return "time of year clock";
+diff --git a/VAX/vax_sysdev.c b/VAX/vax_sysdev.c
+index d9b9e6b9..c9bfa711 100644
+--- a/VAX/vax_sysdev.c
++++ b/VAX/vax_sysdev.c
+@@ -33,6 +33,8 @@
+    cmctl        memory controller
+    sysd         system devices (SSC miscellany)
+ 
++   01-Dec-26    Ulli    HELP NVR ATTACH (attach help routine); CSI and CSO descriptions (HELP/SHOW audit)
++   01-Dec-26    Ulli    SHOW CPU NOAUTOBOOT ends its line (known issue 156)
+    05-May-19    RMS     Removed Qbus memory space from register space
+    20-Dec-13    RMS     Added unaligned register space access routines
+    23-Dec-10    RMS     Added power clear call to boot routine (Mark Pizzolato)
+@@ -265,6 +267,7 @@ t_stat nvr_reset (DEVICE *dptr);
+ t_stat nvr_attach (UNIT *uptr, CONST char *cptr);
+ t_stat nvr_detach (UNIT *uptr);
+ t_stat nvr_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ const char *nvr_description (DEVICE *dptr);
+ t_stat csi_reset (DEVICE *dptr);
+ const char *csi_description (DEVICE *dptr);
+@@ -376,7 +379,7 @@ DEVICE nvr_dev = {
+     1, 16, NVRAWIDTH, 4, 16, 32,
+     &nvr_ex, &nvr_dep, &nvr_reset,
+     NULL, &nvr_attach, &nvr_detach,
+-    NULL, 0, 0, NULL, NULL, NULL, &nvr_help, NULL, NULL, 
++    NULL, 0, 0, NULL, NULL, NULL, &nvr_help, &nvr_attach_help, NULL, 
+     &nvr_description
+     };
+ 
+@@ -413,7 +416,8 @@ DEVICE csi_dev = {
+     1, 10, 31, 1, 8, 8,
+     NULL, NULL, &csi_reset,
+     NULL, NULL, NULL,
+-    &csi_dib, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL
++    &csi_dib, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL,
++    &csi_description
+     };
+ 
+ /* CSO data structures
+@@ -449,7 +453,8 @@ DEVICE cso_dev = {
+     1, 10, 31, 1, 8, 8,
+     NULL, NULL, &cso_reset,
+     NULL, NULL, NULL,
+-    &cso_dib, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL
++    &cso_dib, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL,
++    &cso_description
+     };
+ 
+ /* SYSD data structures
+@@ -730,6 +735,20 @@ fprintf (st, "Successfully loading an NVR image clears the SSC battery-low indic
+ return SCPE_OK;
+ }
+ 
++/* ATTACH help of the non-volatile memory */
++
++t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "ATTACH %s <file>\n", dptr->name);
++fprintf (st, "\n");
++fprintf (st, "  Keeps the contents of the non-volatile memory in <file>, so that they are\n");
++fprintf (st, "  preserved across simulator runs; a successful ATTACH clears the battery-low\n");
++fprintf (st, "  indicator.  Without a file the NVR is saved and restored with the other\n");
++fprintf (st, "  memories (SAVE, RESTORE).  A file that does not exist is created (with -E\n");
++fprintf (st, "  it must exist).\n");
++return SCPE_OK;
++}
++
+ const char *nvr_description (DEVICE *dptr)
+ {
+ return "non-volatile memory";
+@@ -1741,9 +1760,13 @@ else
+ return SCPE_OK;
+ }
+ 
++/* Shows the autoboot state: the AUTOBOOT item (match 0) in the plain SHOW CPU
++   and by name, the NOAUTOBOOT item (match 1, MTAB_NMO) by name only; SCP adds
++   no line end to an MTAB_NMO item, so that one ends its line itself. */
++
+ t_stat sysd_show_halt (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+ {
+-fprintf(st, "%s", ka_hltenab ? "NOAUTOBOOT" : "AUTOBOOT");
++fprintf(st, "%s%s", ka_hltenab ? "NOAUTOBOOT" : "AUTOBOOT", (val == 1) ? "\n" : "");
+ return SCPE_OK;
+ }
+ 
+diff --git a/VAX/vax_uw.c b/VAX/vax_uw.c
+index 1a47282b..f79531ac 100644
+--- a/VAX/vax_uw.c
++++ b/VAX/vax_uw.c
+@@ -25,6 +25,7 @@
+ 
+    uw           M7452 Unibus window module for VAXstation 100
+ 
++   01-Dec-2026  Ulli    HELP UW ATTACH (the multiplexer attach help) (HELP/SHOW audit)
+    20-Feb-2023  LB      First version
+ 
+    Related documents:
+@@ -148,7 +149,7 @@ DEVICE uw_dev = {
+     NULL, NULL, &uw_reset,
+     NULL, &uw_attach, &uw_detach,
+     &uw_dib, DEV_UBUS | DEV_DISABLE | DEV_DIS | DEV_DEBUG, 0,
+-    uw_debug, NULL, NULL, NULL, NULL, NULL,
++    uw_debug, NULL, NULL, NULL, &tmxr_attach_help, NULL,
+     &uw_description
+     };
+ 
+diff --git a/scp.c b/scp.c
+index ffe643a7..2ddb9df2 100644
+--- a/scp.c
++++ b/scp.c
+@@ -23,6 +23,10 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from Robert M Supnik.
+ 
++   01-Dec-26    Ulli    HELP <dev> SET lists the unit settings of a device of
++                        several units of which only unit 0 is enabled (DMC,
++                        DMP, DMV, DUP, DPV, DU, DUV with LINES=1), as
++                        "set DMC0 ..." (known issue 153)
+    01-Oct-22    RMS     Replaced readline with editline due to licensing issues (Paul Koning)
+    15-Aug-22    RMS     Fixed inconsistent SIM_HAVE_DLOPEN naming (Walter Mueller)
+    06-Mar-22    RMS     Removed UNIT_RAW support
+@@ -3538,9 +3542,9 @@ for (unit=0; unit < dptr->numunits; unit++)
+     else
+         found_unit = unit;
+ if (enabled_units == 1) {
+-    if (found_unit == 0)
++    if ((found_unit == 0) && (dptr->numunits == 1))
+         snprintf (unit_spec, sizeof (unit_spec), "%s", sim_dname (dptr));
+-    else
++    else                                                /* one unit of several: name it */
+         snprintf (unit_spec, sizeof (unit_spec), "%s%u", sim_dname (dptr), found_unit);
+     }
+ else
+@@ -3649,7 +3653,10 @@ if ((dptr->modifiers) && (dptr->units)) {   /* handle unit specific modifiers */
+             continue;                                           /* skip device only modifiers */
+         if ((NULL == mptr->valid) && MODMASK(mptr,MTAB_XTD))
+             continue;                                           /* skip show only modifiers */
+-        if ((enabled_units == 1) && (found_unit == 0))
++        if ((enabled_units == 1) && (found_unit == 0) &&    /* only unit 0 enabled: */
++            ((dptr->numunits == 1) ||                       /* the device part listed */
++             !MODMASK(mptr,MTAB_XTD) ||                     /* every modifier but the */
++             MODMASK(mptr,MTAB_VDV)))                       /* unit-only extended ones */
+             continue;
+         if (mptr->mstring) {
+             fprint_header (st, &found, header);
+-- 
+2.43.0
+
+
+From bd6fbd51cc314380670a2da842f1d2fcfaeab698 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 16:45:40 +0100
+Subject: [PATCH 2/2] SCP: SET of a display-only item says "Non-settable
+ parameter" (known issue 158)
+
+An extended modifier with a SET name but neither a SET routine nor a
+value (a display-only item) made SET end without doing anything and
+without a message, e.g. SET DMC0 QUEUES, SET DMC0 DDCMP (DMC, DMP, DMV)
+and SET MCTL ADDRESS on the MicroVAX I, which HELP MCTL SET even listed.
+SET now refuses such an item with "Non-settable parameter: <name>"
+(SCPE_NOFNC), and HELP <dev> SET no longer lists it. Ulli's decision of
+2026-12-01 (option 1: in SCP, for every simulator). Other rows with the
+pattern: AltairZ80 ibc/s100_adcs6 VECTABLE, s100_jair/sol20 PORT, B5500 MT
+DENSITY, I7000 HT LENGTH, PDP-18b G2TTY DEVNO.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SuavtcfNXddpPXVkZBYnBh
+---
+ scp.c | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/scp.c b/scp.c
+index 2ddb9df2..b62a8d23 100644
+--- a/scp.c
++++ b/scp.c
+@@ -23,6 +23,11 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from Robert M Supnik.
+ 
++   01-Dec-26    Ulli    SET of an extended item that has a SET name but neither a
++                        SET routine nor a value (a display-only item such as
++                        SET DMC0 QUEUES) says "Non-settable parameter" instead of
++                        doing nothing; HELP <dev> SET no longer lists such items
++                        (known issue 158)
+    01-Dec-26    Ulli    HELP <dev> SET lists the unit settings of a device of
+                         several units of which only unit 0 is enabled (DMC,
+                         DMP, DMV, DUP, DPV, DU, DUV with LINES=1), as
+@@ -3555,6 +3560,8 @@ if (dptr->modifiers) {
+             continue;                                       /* skip unit only extended modifiers */
+         if ((enabled_units != 1) && !(mptr->mask & MTAB_XTD))
+             continue;                                       /* skip unit only simple modifiers */
++        if (MODMASK(mptr,MTAB_XTD) && (mptr->valid == NULL) && (mptr->desc == NULL))
++            continue;                                       /* skip display-only items (SET refuses them) */
+         if (mptr->mstring) {
+             fprint_header (st, &found, header);
+             snprintf (buf, sizeof (buf), "set %s %s%s", sim_dname (dptr), mptr->mstring, (strchr(mptr->mstring, '=')) ? "" : (MODMASK(mptr,MTAB_VALR) ? "=val" : (MODMASK(mptr,MTAB_VALO) ? "{=val}" : "")));
+@@ -6134,8 +6141,9 @@ while (*cptr != 0) {                                    /* do all mods */
+                     if (r != SCPE_OK)
+                         return r;
+                     }
+-                else if (!mptr->desc)                   /* value desc? */
+-                    break;
++                else if (!mptr->desc)                   /* nothing to set: */
++                    return sim_messagef (SCPE_NOFNC,    /* a display-only item */
++                                         "Non-settable parameter: %s\n", gbuf);
+                 else if (cvptr)                         /* = value? */
+                     return SCPE_ARG;
+                 else *((int32 *) mptr->desc) = mptr->match;
+-- 
+2.43.0
+

@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/HELP_SHOW_audit.md  v2, 2026-12-01 (v2: section 5, Ulli's decisions and patch 35 (branch help-show); case 158; v1: audit of HELP and SHOW for every PDP-11 and VAX simulator, before the fixes of known issues 153 and 154; findings for Ulli's decision) -->
+<!-- open-simh-extended/docs/HELP_SHOW_audit.md  v3, 2026-12-01 (v3: case 158 fixed in SCP (patch 35 v2); v2: v2: section 5, Ulli's decisions and patch 35 (branch help-show); case 158; v1: audit of HELP and SHOW for every PDP-11 and VAX simulator, before the fixes of known issues 153 and 154; findings for Ulli's decision) -->
 # HELP and SHOW audit: PDP-11 and all VAX simulators
 
 Asked by Ulli on 2026-12-01: before fixing known issues 153 (HELP dev SET) and
@@ -241,8 +241,10 @@ description.
 What the run after the fix still lists, and why it stays:
 
 - `help_set_missing` DMC/DMP/DMV QUEUES and DDCMP: show-only reports with a
-  SET name that does nothing; known issue 158 (open, not part of the
-  decisions).
+  SET name that did nothing; known issue 158, fixed afterwards in patch 35 v2
+  (Ulli: in SCP): SET of such an item says "Non-settable parameter" and HELP
+  SET no longer lists it (also MicroVAX I `SET MCTL ADDRESS`, which HELP MCTL
+  SET had listed).
 - `setting_hidden_from_show`: named-only reports and states (STATS, CPU
   HISTORY, RL OPEN/LOAD, CPU NOAUTOBOOT, TS REEL), and settings that plain SHOW
   prints through another item (KDB/RQ/MCTL NODE, MCTL TYPE); KDP SPEED and
