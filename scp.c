@@ -23,6 +23,11 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   01-Dec-26    Ulli    SET of an extended item that has a SET name but neither a
+                        SET routine nor a value (a display-only item such as
+                        SET DMC0 QUEUES) says "Non-settable parameter" instead of
+                        doing nothing; HELP <dev> SET no longer lists such items
+                        (known issue 158)
    01-Dec-26    Ulli    HELP <dev> SET lists the unit settings of a device of
                         several units of which only unit 0 is enabled (DMC,
                         DMP, DMV, DUP, DPV, DU, DUV with LINES=1), as
@@ -3555,6 +3560,8 @@ if (dptr->modifiers) {
             continue;                                       /* skip unit only extended modifiers */
         if ((enabled_units != 1) && !(mptr->mask & MTAB_XTD))
             continue;                                       /* skip unit only simple modifiers */
+        if (MODMASK(mptr,MTAB_XTD) && (mptr->valid == NULL) && (mptr->desc == NULL))
+            continue;                                       /* skip display-only items (SET refuses them) */
         if (mptr->mstring) {
             fprint_header (st, &found, header);
             snprintf (buf, sizeof (buf), "set %s %s%s", sim_dname (dptr), mptr->mstring, (strchr(mptr->mstring, '=')) ? "" : (MODMASK(mptr,MTAB_VALR) ? "=val" : (MODMASK(mptr,MTAB_VALO) ? "{=val}" : "")));
@@ -6134,8 +6141,9 @@ while (*cptr != 0) {                                    /* do all mods */
                     if (r != SCPE_OK)
                         return r;
                     }
-                else if (!mptr->desc)                   /* value desc? */
-                    break;
+                else if (!mptr->desc)                   /* nothing to set: */
+                    return sim_messagef (SCPE_NOFNC,    /* a display-only item */
+                                         "Non-settable parameter: %s\n", gbuf);
                 else if (cvptr)                         /* = value? */
                     return SCPE_ARG;
                 else *((int32 *) mptr->desc) = mptr->match;
