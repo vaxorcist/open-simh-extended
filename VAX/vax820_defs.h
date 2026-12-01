@@ -64,6 +64,7 @@
 #define CON_HLTPIN      0x0200                          /* external CPU halt */
 #define CON_HLTINS      0x0600                          /* HALT instruction */
 #define MCHK_BIERR      0x10                            /* BI bus error */
+void bi_mchk (uint32 pa, int32 event);                  /* VAXBI read error */
 #define VER_FPLA        0x0C                            /* FPLA version */
 #define VER_WCSP        (VER_FPLA)                      /* WCS primary version */
 #define VER_WCSS        0x12                            /* WCS secondary version */
@@ -138,6 +139,13 @@
 #define MT_BINID        94                              /* BI node ident */
 #define MT_BISTOP       95                              /* BI stop */
 #define MT_MAX          95                              /* last valid IPR */
+
+/* Serial-line units 1-3 of the KA820 (vax820_ka.c) */
+
+extern int32 slu_int[KA_NUM];                           /* interrupt requests */
+int32 slu_rd (int32 rg);                                /* MFPR RXCSn/RXDBn/TXCSn */
+void slu_wr (int32 rg, int32 val);                      /* MTPR RXCSn/TXCSn/TXDBn */
+int32 slu_vector (void);                                /* vector of a request */
 
 /* Machine specific reserved operand tests (all NOPs) */
 

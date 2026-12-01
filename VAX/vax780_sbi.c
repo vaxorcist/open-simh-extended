@@ -574,6 +574,7 @@ return;
 int32 machine_check (int32 p1, int32 opc, int32 cc, int32 delta)
 {
 int32 acc, err;
+int32 va = mchk_va;                                     /* before the pushes */
 
 if (in_ie)                                              /* in exc? panic */
     ABORT (STOP_INIE);
@@ -586,7 +587,7 @@ Write (SP, 40, L_LONG, WA);                             /* # bytes */
 Write (SP + 4, p1, L_LONG, WA);                         /* mcheck type */
 Write (SP + 8, err, L_LONG, WA);                        /* CPU error status */
 Write (SP + 12, 0, L_LONG, WA);                         /* uPC */
-Write (SP + 16, mchk_va, L_LONG, WA);                   /* VA */
+Write (SP + 16, va, L_LONG, WA);                        /* VA */
 Write (SP + 20, 0, L_LONG, WA);                         /* D register */
 Write (SP + 24, mapen, L_LONG, WA);                     /* TB status 1 */
 Write (SP + 28, 0, L_LONG, WA);                         /* TB status 2 */

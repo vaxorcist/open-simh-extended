@@ -69,6 +69,25 @@ int32 ipir = 0;
 int32 accs = 0;
 int32 sys_model = 0;
 int32 mchk_flag[KA_NUM] = { 0 };
+
+/* Machine check logout data of the failing VAXBI transaction (KA820
+   Technical Manual 5.2.1): the Memory Address Register (MTEMP9) and the
+   status word (MTEMPC), set by bi_mchk () before the machine check */
+
+static uint32 mchk_mar = 0;                             /* memory address reg */
+static int32 mchk_stat = 0;                             /* status word */
+static int32 mchk_pc = 0;                               /* PC at failure */
+
+#define MCST_MARLCK     0x00000001                      /* MAR locked */
+#define MCST_PCERR      0x00000002                      /* port controller error */
+#define MCST_V_EVENT    16                              /* VAXBI event code */
+#define MCST_WMEM       0x00200000                      /* write memory */
+#define MCST_BIERR      0x00400000                      /* VAXBI error */
+#define MCST_INVALID    0x00400000                      /* (SIMH's former value) */
+#define BIEV_RDSR       0x18                            /* read data substitute */
+#define BIEV_NCRMC      0x1A                            /* NO ACK to master command */
+
+extern uint32 ka_pcsr[KA_NUM];
 char cpu_boot_cmd[CBUFSIZE]  = { 0 };                   /* boot command */
 
 static t_stat (*nexusR[NEXUS_NUM])(int32 *dat, int32 ad, int32 md);
@@ -214,6 +233,8 @@ if (cur_cpu != 0) {                                     /* attached processor: *
         return IPL_IPRINT;                              /* console output and */
     if ((ipl < IPL_TTINT) && (tto_int & cpu_msk))       /* software interrupts; */
         return IPL_TTINT;                               /* device, RXCD, floppy */
+    if ((ipl < IPL_TTINT) && slu_int[cur_cpu])         /* (its serial-line */
+        return IPL_TTINT;                               /* units 1-3 are its own) */
     goto swint;                                         /* and terminal interrupts */
     }                                                   /* go to the primary */
 uba_eval_int ();                                        /* update UBA */
@@ -234,6 +255,8 @@ if ((ipl < IPL_FLINT) && fl_int)                        /* console floppy int */
 if ((ipl < IPL_TTINT) && (tti_int && (cur_cpu == 0)))   /* console int */
     return IPL_TTINT;
 if ((ipl < IPL_TTINT) && (tto_int & cpu_msk))           /* console int */
+    return IPL_TTINT;
+if ((ipl < IPL_TTINT) && slu_int[cur_cpu])              /* serial-line units 1-3 */
     return IPL_TTINT;
 swint:
 if (ipl >= IPL_SMAX)                                    /* ipl >= sw max? */
@@ -310,6 +333,8 @@ if (lvl == IPL_TTINT) {                                 /* console? */
         tto_int = tto_int & ~cpu_msk;                   /* clear its req */
         return SCB_TTO;                                 /* return vector */
         }
+    if ((vec = slu_vector ()) != 0)                     /* serial-line units 1-3 */
+        return vec;
     }
 return 0;
 }
@@ -326,9 +351,9 @@ switch (rg) {
         val = iccs_rd ();
         break;
 
-    case MT_NICR:                                       /* NICR */
-        val = nicr_rd ();
-        break;
+    case MT_NICR:                                       /* NICR: write only */
+        RSVD_OPND_FAULT(ReadIPR);                       /* (TM appendix F; EBKAX
+                                                           test 3) */
 
     case MT_ICR:                                        /* ICR */
         val = icr_rd ();
@@ -383,40 +408,10 @@ switch (rg) {
             val = VAX820_SID | VAX820_REV | VAX820_PATCH | VAX820_TYP | VAX820_UCODE;
         break;
 
-    case MT_RXCS1:                                      /* RXCS1 */
-        val = 0;
-        break;
-
-    case MT_RXDB1:                                      /* RXDB1 */
-        val = 0;
-        break;
-
-    case MT_TXCS1:                                      /* TXCS1 */
-        val = CSR_DONE;
-        break;
-
-    case MT_RXCS2:                                      /* RXCS2 */
-        val = 0;
-        break;
-
-    case MT_RXDB2:                                      /* RXDB2 */
-        val = 0;
-        break;
-
-    case MT_TXCS2:                                      /* TXCS2 */
-        val = CSR_DONE;
-        break;
-
-    case MT_RXCS3:                                      /* RXCS3 */
-        val = 0;
-        break;
-
-    case MT_RXDB3:                                      /* RXDB3 */
-        val = 0;
-        break;
-
-    case MT_TXCS3:                                      /* TXCS3 */
-        val = CSR_DONE;
+    case MT_RXCS1: case MT_RXDB1: case MT_TXCS1:        /* serial-line units */
+    case MT_RXCS2: case MT_RXDB2: case MT_TXCS2:        /* 1-3 (TXDBn: write */
+    case MT_RXCS3: case MT_RXDB3: case MT_TXCS3:        /* only) */
+        val = slu_rd (rg);
         break;
 
     case MT_BINID:                                      /* BINID */
@@ -494,15 +489,12 @@ switch (rg) {
         wcs_data = val & WCSD_WR;
         break;
 
-    case MT_RXCS1:                                      /* RXCS1 */
-    case MT_TXCS1:                                      /* TXCS1 */
-    case MT_TXDB1:                                      /* TXDB1 */
-    case MT_RXCS2:                                      /* RXCS2 */
-    case MT_TXCS2:                                      /* TXCS2 */
-    case MT_TXDB2:                                      /* TXDB2 */
-    case MT_RXCS3:                                      /* RXCS3 */
-    case MT_TXCS3:                                      /* TXCS3 */
-    case MT_TXDB3:                                      /* TXDB3 */
+    case MT_RXCS1: case MT_TXCS1: case MT_TXDB1:        /* serial-line units */
+    case MT_RXCS2: case MT_TXCS2: case MT_TXDB2:        /* 1-3 (RXDBn: read */
+    case MT_RXCS3: case MT_TXCS3: case MT_TXDB3:        /* only) */
+        slu_wr (rg, val);
+        break;
+
     case MT_CACHEX:                                     /* CACHEX */
     case MT_BISTOP:                                     /* BISTOP */
         break;
@@ -527,11 +519,17 @@ struct reglink {                                        /* register linkage */
 
 extern int32 ka_priv_rd (int32 pa);
 extern void ka_priv_wr (int32 pa, int32 val, int32 lnt);
+extern int32 ka_bram_rd (int32 pa);
+extern void ka_bram_wr (int32 pa, int32 val, int32 lnt);
+extern int32 ka_eep_rd (int32 pa);
+extern void ka_eep_wr (int32 pa, int32 val, int32 lnt);
 
 struct reglink regtable[] = {
     { WATCHBASE, WATCHBASE+WATCHSIZE, &wtc_rd_pa, &wtc_wr_pa },
     { 0x20080000, 0x20080100, &ka_priv_rd, &ka_priv_wr },  /* local BIIC */
     { 0x20088000, 0x20088004, &pcsr_rd, &pcsr_wr },
+    { 0x20090000, 0x20098000, &ka_bram_rd, &ka_bram_wr },  /* boot RAM */
+    { 0x20098000, 0x200A0000, &ka_eep_rd, &ka_eep_wr },    /* EEPROM */
     { 0x200B0000, 0x200B0020, &fl_rd, &fl_wr },
     { 0, 0, NULL, NULL }
     };
@@ -557,16 +555,39 @@ if (ADDR_IS_REG (pa)) {                                 /* reg space? */
         SET_IRQL;
         return val;
         }
-    MACH_CHECK (MCHK_BIERR);                            /* machine check */
+    bi_mchk (pa, BIEV_NCRMC);                           /* NO ACK: machine check */
     return 0;
     }
 for (p = &regtable[0]; p->low != 0; p++) {
     if ((pa >= p->low) && (pa < p->high) && p->read)
         return p->read (pa);
     }
-MACH_CHECK (MCHK_BIERR);                                /* machine check */
+bi_mchk (pa, BIEV_NCRMC);                               /* NO ACK: machine check */
 return 0;
-} 
+}
+
+/* A VAXBI read failed (NO ACK, or read data substitute from a memory):
+   the port controller locks the VAXBI error and event code in its CSR
+   (bits <22:16>) and the KA820 takes a machine check with code 10 (BI
+   error).  The Memory Address Register holds the physical address with the
+   VAXBI data length in <31:30> (memory reads are octaword cache fills,
+   code 3; other reads longwords, code 1; EBKAX tests 30 and 32 expect
+   C000 0000 + address for memory). */
+
+void bi_mchk (uint32 pa, int32 event)
+{
+if (pa < REGBASE)                                       /* memory space: */
+    mchk_mar = 0xC0000000 | (pa & 0x3FFFFFF0);          /* octaword read */
+else mchk_mar = 0x40000000 | (pa & 0x3FFFFFFC);         /* longword read */
+mchk_stat = MCST_BIERR | (event << MCST_V_EVENT) | MCST_PCERR | MCST_MARLCK;
+mchk_pc = PC;                                           /* PC at detection (the
+                                                           abort resets PC to the
+                                                           instruction start) */
+if (!(ka_pcsr[cur_cpu] & MCST_BIERR))                   /* PCntl CSR: lock the */
+    ka_pcsr[cur_cpu] = (ka_pcsr[cur_cpu] & ~0x003F0000) | /* VAXBI error and */
+        MCST_BIERR | (event << MCST_V_EVENT);           /* event code */
+MACH_CHECK (MCHK_BIERR);
+}
 
 /* WriteReg - write register space
 
@@ -612,7 +633,13 @@ return;
 int32 machine_check (int32 p1, int32 opc, int32 cc, int32 delta)
 {
 int32 acc;
+int32 va = mchk_va;                                     /* failing reference */
+int32 fpc = mchk_stat? mchk_pc: PC;                     /* PC at failure */
+uint32 mar = mchk_mar;
+int32 stat = mchk_stat;
 
+mchk_mar = 0;                                           /* used up */
+mchk_stat = 0;
 if (mchk_flag[cur_cpu])                                 /* double error? */
     ABORT (STOP_INIE);                                  /* halt */
 mchk_flag[cur_cpu] = 1;
@@ -625,11 +652,11 @@ SP = SP - 36;                                           /* push 8 words */
 Write (SP, 32, L_LONG, WA);                             /* # bytes */
 Write (SP + 4, p1, L_LONG, WA);                         /* mcheck type */
 Write (SP + 8, 0, L_LONG, WA);                          /* parameter 1 */
-Write (SP + 12, mchk_va, L_LONG, WA);                   /* VA */
-Write (SP + 16, mchk_va, L_LONG, WA);                   /* VA prime */
-Write (SP + 20, 0, L_LONG, WA);                         /* memory address */
-Write (SP + 24, 0x00400000, L_LONG, WA);                /* status word */
-Write (SP + 28, PC, L_LONG, WA);                        /* PC at failure */
+Write (SP + 12, va, L_LONG, WA);                        /* VA */
+Write (SP + 16, va + 4, L_LONG, WA);                    /* VA prime */
+Write (SP + 20, mar, L_LONG, WA);                       /* memory address */
+Write (SP + 24, stat? stat: MCST_INVALID, L_LONG, WA);  /* status word */
+Write (SP + 28, fpc, L_LONG, WA);                       /* PC at failure */
 Write (SP + 32, 0, L_LONG, WA);                         /* uPC at failure */
 in_ie = 0;
 return cc;

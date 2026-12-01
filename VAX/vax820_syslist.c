@@ -45,6 +45,7 @@ extern DEVICE cpu_dev;
 extern DEVICE tlb_dev;
 extern DEVICE bi_dev;
 extern DEVICE ka_dev[KA_NUM];
+extern DEVICE slu_dev;
 extern DEVICE mctl_dev;
 extern DEVICE uba_dev;
 extern DEVICE clk_dev;
@@ -87,6 +88,7 @@ DEVICE *sim_devices[] = {
     &bi_dev,
     &ka_dev[0],
     &ka_dev[1],
+    &slu_dev,
     &mctl_dev,                                  /* MS820 memory boards MCTL0-MCTL11 */
     &uba_dev,
     &clk_dev,

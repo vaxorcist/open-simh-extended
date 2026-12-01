@@ -26,6 +26,16 @@
    This module contains the VAX 8200 CPU registers and devices.
 
    ka0, ka1         KA820 CPU
+
+   2026-12-01   Boot RAM (2009 0000) and EEPROM (2009 8000) of each KA820:
+                the VAX Diagnostic Supervisor's autosizer (EVSBA) and the
+                CPU cluster exerciser (EBKAX) read them and took a machine
+                check.  EEPROM defaults from the KA820 Technical Manual,
+                ATTACH KAn file keeps the EEPROM in a file, SET KAn
+                EEPROM=WRITE|NOWRITE is the write enable.
+                Serial-line units 1-3 of each KA820 (device SLU) with their
+                loopback bus, done/ready flags, interrupts and baud rates
+                (EBKAX test 40); before, their registers were constants.
 */
 
 #include "vax_defs.h"
@@ -74,6 +84,36 @@ int32 rxcd_iptr = 0;
 int32 rxcd_optr = 0;
 char rxcd_char = '\0';
 BIIC ka_biic[KA_NUM];
+
+/* Boot RAM and EEPROM on the PCI bus of each KA820 (KA820/KA825 Technical
+   Manual EK-KA820-TM-003, figure 2-9, tables 6-1 and 6-4, appendix H).
+   Both lie in the node private space, so each processor sees its own.
+
+   Boot RAM: 8 KB at 2009 0000 - 2009 1FFF; 2009 2000 - 2009 7FFF access
+   the boot RAM again.  Any VAX data length at any address.
+
+   EEPROM: 16 KB, one byte on each even address 2009 8000 - 2009 FFFE
+   (first chip 2009 8000 - 2009 BFFE, second chip 2009 C000 - 2009 FFFE).
+   Byte or word accesses; the data is in the low byte, the high byte of a
+   word read is undefined (0 here).  The data survives power off: ATTACH
+   KAn <file> keeps it in a file of 16384 bytes, byte n being the EEPROM
+   location 2009 8000 + 2n.  A write only happens when the write enable
+   (signal PNL ENB WT EEPROM H: key switch and jumper W4 on the real
+   machine) is set: SET KAn EEPROM=WRITE.  Without it (the default,
+   EEPROM=NOWRITE) a write is ignored, as on the real module.  The real
+   EEPROM then takes 10 ms for the update; SIMH writes at once. */
+
+#define KA_BRAM_SIZE    8192                            /* boot RAM, bytes */
+#define KA_EEP_SIZE     16384                           /* EEPROM, bytes */
+#define KA_BRAM_BASE    0x20090000
+#define KA_EEP_BASE     0x20098000
+#define KA_EEP_END      0x200A0000
+
+#define UNIT_V_EEPWE    (UNIT_V_UF + 0)                 /* EEPROM write enable */
+#define UNIT_EEPWE      (1u << UNIT_V_EEPWE)
+
+uint32 ka_bram[KA_NUM][KA_BRAM_SIZE >> 2];              /* boot RAM */
+uint8 ka_eep[KA_NUM][KA_EEP_SIZE];                      /* EEPROM */
 uint32 ka_rxcd[KA_NUM];
 uint32 ka_pcsr[KA_NUM];
 
@@ -89,6 +129,11 @@ t_stat ka_reset (DEVICE *dptr);
 t_stat ka_rdreg (int32 *val, int32 pa, int32 mode);
 t_stat ka_wrreg (int32 val, int32 pa, int32 mode);
 t_stat ka_svc (UNIT *uptr);
+t_stat ka_attach (UNIT *uptr, CONST char *cptr);
+t_stat ka_detach (UNIT *uptr);
+t_stat ka_eep_help_attach (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat ka0_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+void ka_eep_defaults (int32 cpu);
 t_stat ka1_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *ka1_description (DEVICE *dptr);
 const char *ka0_description (DEVICE *dptr);
@@ -113,7 +158,7 @@ t_stat ka_show_node (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 
 DIB ka0_dib[] = { { TR_KA0_DEF, 0, &ka_rdreg, &ka_wrreg, 0 } };
 
-UNIT ka0_unit = { UDATA (&ka_svc, 0, 0) };
+UNIT ka0_unit = { UDATA (&ka_svc, UNIT_ATTABLE, 0) };
 
 REG ka0_reg[] = {
     { NULL }
@@ -122,12 +167,16 @@ REG ka0_reg[] = {
 MTAB ka0_mod[] = {
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "NODE", "NODE=n",
       &ka_set_node, &ka_show_node, NULL, "VAXBI node of the primary KA820 (0-15, default 2)" },
+    { UNIT_EEPWE, UNIT_EEPWE, "EEPROM writes enabled", "EEPROM=WRITE",
+      NULL, NULL, NULL, "Enable writes to the KA820's EEPROM" },
+    { UNIT_EEPWE, 0, "EEPROM write protected", "EEPROM=NOWRITE",
+      NULL, NULL, NULL, "Ignore writes to the KA820's EEPROM (default)" },
     { 0 }
     };
 
 DIB ka1_dib[] = { { TR_KA1_DEF, 0, &ka_rdreg, &ka_wrreg, 0 } };
 
-UNIT ka1_unit = { UDATA (&ka_svc, 0, 0) };
+UNIT ka1_unit = { UDATA (&ka_svc, UNIT_ATTABLE, 0) };
 
 #if defined (VAX_MP)
 t_stat ka_show_state (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
@@ -136,6 +185,10 @@ t_stat ka_show_state (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 MTAB ka1_mod[] = {
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 1, "NODE", "NODE=n",
       &ka_set_node, &ka_show_node, NULL, "VAXBI node of the attached KA820 (0-15, default 1)" },
+    { UNIT_EEPWE, UNIT_EEPWE, "EEPROM writes enabled", "EEPROM=WRITE",
+      NULL, NULL, NULL, "Enable writes to the KA820's EEPROM" },
+    { UNIT_EEPWE, 0, "EEPROM write protected", "EEPROM=NOWRITE",
+      NULL, NULL, NULL, "Ignore writes to the KA820's EEPROM (default)" },
 #if defined (VAX_MP)
     { MTAB_XTD|MTAB_VDV, 0, "STATE", NULL,
       NULL, &ka_show_state, NULL, "Display the attached processor's state" },
@@ -223,9 +276,49 @@ fprintf (st, "SHOW KA1 STATE shows whether it runs; EXAMINE KA1 PC, PSL, R0 ... 
 fprintf (st, "registers (EXAMINE CPU ... and memory examines use KA0).  A stop while\n");
 fprintf (st, "KA1 runs prints KA1's PC first.  SET KA1 DEBUG=RXCD;MP traces the console\n");
 fprintf (st, "characters and the start/halt of the attached processor.\n\n");
+ka_eep_help_attach (st, dptr, uptr, flag, cptr);
 fprint_set_help (st, dptr);
 fprint_show_help (st, dptr);
 fprint_reg_help (st, dptr);
+return SCPE_OK;
+}
+
+/* KA0 help */
+
+t_stat ka0_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "KA820 primary processor (KA0)\n\n");
+fprintf (st, "KA0 is the VAXBI node of the primary KA820 (SET KA0 NODE=n, default 2);\n");
+fprintf (st, "the processor itself is the CPU device.  Each KA820 has its own boot\n");
+fprintf (st, "RAM and EEPROM.\n\n");
+ka_eep_help_attach (st, dptr, uptr, flag, cptr);
+fprint_set_help (st, dptr);
+fprint_show_help (st, dptr);
+return SCPE_OK;
+}
+
+/* Boot RAM and EEPROM help (HELP KA0, HELP KA1, HELP KAn ATTACH) */
+
+t_stat ka_eep_help_attach (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "Boot RAM and EEPROM\n\n");
+fprintf (st, "The boot RAM (8 KB, 2009 0000 - 2009 1FFF, repeated up to 2009 7FFF) and\n");
+fprintf (st, "the EEPROM (16 KB, one byte on each even address 2009 8000 - 2009 FFFE)\n");
+fprintf (st, "are in the node private space; the program reads them as on a KA820.\n");
+fprintf (st, "Without a file the EEPROM holds the defaults of the KA820 Technical\n");
+fprintf (st, "Manual, appendix H: test constants, device type 0105, the CPU and patch\n");
+fprintf (st, "revision, logical console node 2, console 1200 baud, RCX50 self-test\n");
+fprintf (st, "disabled.  The boot dispatcher, boot code and microcode patch areas are\n");
+fprintf (st, "zero (SIMH boots without them).\n\n");
+fprintf (st, "   ATTACH %s eeprom.bin      keep the EEPROM in a file\n", dptr->name);
+fprintf (st, "   DETACH %s                 back to the defaults\n\n", dptr->name);
+fprintf (st, "The file has 16384 bytes, byte n is EEPROM location 2009 8000 + 2n.  A\n");
+fprintf (st, "new or empty file gets the defaults; a shorter file is filled with zero.\n");
+fprintf (st, "ATTACH -R leaves the file unchanged (writes reach the memory copy only).\n\n");
+fprintf (st, "Writing the EEPROM needs the write enable (on a real VAX 8200 the lower\n");
+fprintf (st, "key switch and jumper W4):\n\n");
+fprintf (st, "   SET %s EEPROM=WRITE       writes allowed\n", dptr->name);
+fprintf (st, "   SET %s EEPROM=NOWRITE     writes ignored (default)\n\n", dptr->name);
 return SCPE_OK;
 }
 
@@ -255,17 +348,17 @@ DEVICE ka_dev[] = {
     "KA0", &ka0_unit, ka0_reg, ka0_mod,
     1, 16, 16, 1, 16, 8,
     NULL, NULL, &ka_reset,
-    NULL, NULL, NULL,
+    NULL, &ka_attach, &ka_detach,
     &ka0_dib, DEV_NEXUS, 0, NULL,
-    NULL, NULL, NULL, NULL, NULL, &ka0_description
+    NULL, NULL, &ka0_help, &ka_eep_help_attach, NULL, &ka0_description
     },
     {
     "KA1", &ka1_unit, ka1_reg, ka1_mod,
     1, 16, 16, 1, 16, 8,
     NULL, NULL, &ka_reset,
-    NULL, NULL, NULL,
+    NULL, &ka_attach, &ka_detach,
     &ka1_dib, DEV_NEXUS | DEV_DISABLE | DEV_DIS | DEV_DEBUG, 0, ka_deb,
-    NULL, NULL, &ka1_help, NULL, NULL, &ka1_description
+    NULL, NULL, &ka1_help, &ka_eep_help_attach, NULL, &ka1_description
     }
     };
 
@@ -436,6 +529,11 @@ t_stat ka_reset (DEVICE *dptr)
 {
 int32 i;
 
+if (ka_eep[0][0] == 0) {                                /* first reset (power-up): */
+    for (i = 0; i < KA_NUM; i++)                        /* EEPROM defaults unless */
+        if (!(ka_dev[i].units->flags & UNIT_ATT))       /* a file is attached */
+            ka_eep_defaults (i);
+    }
 rxcd_count = 0;
 ka_rxcd[0] = 0;
 ka_rxcd[1] = 0;
@@ -598,3 +696,357 @@ sim_debug (DBG_MP, &ka_dev[1], "KA%d halted, code %02X, PC %08X\n", cpu, (code >
 sim_activate (&ka0_unit, 20);
 }
 #endif
+
+/* EEPROM defaults (KA820 Technical Manual, appendix H); the boot dispatcher,
+   boot code and control-store patch sections are left zero */
+
+void ka_eep_defaults (int32 cpu)
+{
+uint8 *e = ka_eep[cpu];
+uint32 rev = (((VAX820_REV >> 19) & 0x1F) << 11) |     /* CPU revision <15:11> */
+             (((VAX820_PATCH >> 9) & 0x3FF) << 1) |     /* patch revision <10:1> */
+             1;                                         /* no secondary patches */
+
+memset (e, 0, KA_EEP_SIZE);
+#define EEP(a)  e[((a) - KA_EEP_BASE) >> 1]
+EEP (0x20098000) = 0xFF;                                /* EEPROM test constants */
+EEP (0x20098002) = 0x55;
+EEP (0x20098154) = 0xAA;
+EEP (0x200981FC) = 0x33;
+EEP (0x200981FE) = 0x01;
+EEP (0x20098168) = DTYPE_KA820 & 0xFF;                  /* VAXBI device type 0105 */
+EEP (0x2009816A) = (DTYPE_KA820 >> 8) & 0xFF;
+EEP (0x2009816C) = rev & 0xFF;                          /* VAXBI revision */
+EEP (0x2009816E) = (rev >> 8) & 0xFF;
+EEP (0x20098176) = 0x10;                                /* RCX50 self-test disabled */
+EEP (0x20098178) = 2;                                   /* logical console node 2 */
+EEP (0x2009817C) = 0x33;                                /* console UART 1200 baud */
+EEP (0x2009817E) = 0;                                   /* F chip, cache enabled */
+#undef EEP
+}
+
+/* Boot RAM: longword storage, the program may use any data length */
+
+int32 ka_bram_rd (int32 pa)
+{
+return (int32) ka_bram[cur_cpu][(pa & (KA_BRAM_SIZE - 1)) >> 2];
+}
+
+void ka_bram_wr (int32 pa, int32 val, int32 lnt)
+{
+int32 i = (pa & (KA_BRAM_SIZE - 1)) >> 2;
+int32 sc = (pa & 3) << 3;
+uint32 m = (lnt == L_BYTE) ? 0xFF: ((lnt == L_WORD) ? 0xFFFF: 0xFFFFFFFF);
+
+ka_bram[cur_cpu][i] = (ka_bram[cur_cpu][i] & ~(m << sc)) | (((uint32) val & m) << sc);
+}
+
+/* EEPROM: one byte per even address, returned in the byte lane of the
+   address (the caller picks the byte or word) */
+
+int32 ka_eep_rd (int32 pa)
+{
+if (pa & 1)                                             /* odd address: */
+    return 0;                                           /* no data */
+return ((int32) ka_eep[cur_cpu][(pa - KA_EEP_BASE) >> 1]) << ((pa & 2) ? 16: 0);
+}
+
+void ka_eep_wr (int32 pa, int32 val, int32 lnt)
+{
+UNIT *uptr = ka_dev[cur_cpu].units;
+int32 n;
+
+if ((pa & 1) || !(uptr->flags & UNIT_EEPWE))            /* odd or protected: */
+    return;                                             /* ignored */
+n = (pa - KA_EEP_BASE) >> 1;
+ka_eep[cur_cpu][n] = (uint8) val;                       /* low byte is the data */
+if ((uptr->flags & UNIT_ATT) && !(uptr->flags & UNIT_RO) && uptr->fileref) {
+    if ((sim_fseek (uptr->fileref, n, SEEK_SET) == 0) &&
+        (fputc (val & 0xFF, uptr->fileref) != EOF))
+        fflush (uptr->fileref);
+    else
+        sim_printf ("%s: EEPROM file write error\n", sim_dname (&ka_dev[cur_cpu]));
+    }
+}
+
+/* ATTACH KAn file: the EEPROM's contents; a new or empty file gets the
+   defaults written */
+
+t_stat ka_attach (UNIT *uptr, CONST char *cptr)
+{
+int32 cpu = (uptr == &ka1_unit) ? 1: 0;
+size_t n;
+t_stat r;
+
+r = attach_unit (uptr, cptr);
+if (r != SCPE_OK)
+    return r;
+memset (ka_eep[cpu], 0, KA_EEP_SIZE);
+n = fread (ka_eep[cpu], 1, KA_EEP_SIZE, uptr->fileref);
+if (n == 0) {                                           /* new or empty: */
+    ka_eep_defaults (cpu);                              /* defaults */
+    if (!(uptr->flags & UNIT_RO)) {
+        if ((sim_fseek (uptr->fileref, 0, SEEK_SET) != 0) ||
+            (fwrite (ka_eep[cpu], 1, KA_EEP_SIZE, uptr->fileref) != KA_EEP_SIZE)) {
+            detach_unit (uptr);
+            ka_eep_defaults (cpu);
+            return SCPE_IOERR;
+            }
+        fflush (uptr->fileref);
+        }
+    }
+return SCPE_OK;
+}
+
+/* DETACH KAn: back to the defaults */
+
+t_stat ka_detach (UNIT *uptr)
+{
+int32 cpu = (uptr == &ka1_unit) ? 1: 0;
+t_stat r;
+
+r = detach_unit (uptr);
+if (r == SCPE_OK)
+    ka_eep_defaults (cpu);
+return r;
+}
+
+/* Serial-line units 1-3 (KA820 Technical Manual 6.1, tables 6-2 and 6-3)
+
+   Each KA820 has four UARTs in its M chip: unit 0 is the console (TTI/TTO
+   devices), units 1-3 are these.  Each unit has a receive CSR (LP <12>,
+   DON <7>, IE <6>), a receive data buffer (ERR <15>, BRK <14>, data <7:0>,
+   cleared by the read), a transmit CSR (LP <13>, BRK <12>, baud rate
+   <11:9> with BRE <8>, all write only; RDY <7>, IE <6>) and a transmit
+   data buffer (write only).  Receive and transmit interrupt at IPL 14,
+   vectors C8/CC (unit 1), D0/D4 (unit 2), D8/DC (unit 3).
+
+   Loopback: a character sent by a unit whose transmit LP bit is set goes
+   onto the loopback bus instead of its line; every unit whose receive LP
+   bit is set takes its input from that bus instead of its line.
+
+   The lines themselves are not connected in SIMH: a character sent
+   without loopback is lost, nothing arrives from outside.
+
+   SLU units 0-2 are lines 1-3 of KA0, units 3-5 lines 1-3 of KA1.  A
+   character takes the unit's WAIT instructions (one per baud rate step
+   below 9600 baud doubles it, so slow rates take longer, as on the real
+   line). */
+
+#define SLU_LINES       3                               /* units 1-3 */
+#define SLU_RXCS_LP     0x1000                          /* receive loopback */
+#define SLU_RXCS_RW     (SLU_RXCS_LP | CSR_IE)
+#define SLU_RXDB_ERR    0x8000                          /* overrun/framing */
+#define SLU_RXDB_BRK    0x4000                          /* break */
+#define SLU_TXCS_LP     0x2000                          /* transmit loopback */
+#define SLU_TXCS_BRK    0x1000                          /* send break */
+#define SLU_TXCS_V_BAUD 9
+#define SLU_TXCS_M_BAUD 7
+#define SLU_TXCS_BRE    0x0100                          /* baud rate enable */
+#define SLU_BAUD_1200   3                               /* power-up rate */
+#define SLU_WAIT        200                             /* char time at 9600 */
+
+typedef struct {
+    int32       rxcs;                                   /* LP, DON, IE */
+    int32       rxdb;                                   /* ERR, BRK, data */
+    int32       txie;                                   /* transmit IE */
+    int32       txrdy;                                  /* transmit ready */
+    int32       txlp;                                   /* transmit loopback */
+    int32       txbrk;                                  /* sending break */
+    int32       baud;                                   /* baud rate code */
+    int32       txbuf;                                  /* char in progress */
+    } SLU_LINE;
+
+SLU_LINE slu_ln[KA_NUM][SLU_LINES];
+int32 slu_int[KA_NUM] = { 0 };                          /* requests: bit 2n
+                                                           rx of unit n+1,
+                                                           bit 2n+1 its tx */
+
+t_stat slu_svc (UNIT *uptr);
+t_stat slu_reset (DEVICE *dptr);
+t_stat slu_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+const char *slu_description (DEVICE *dptr);
+
+UNIT slu_unit[KA_NUM * SLU_LINES] = {
+    { UDATA (&slu_svc, 0, 0), SLU_WAIT },
+    { UDATA (&slu_svc, 0, 0), SLU_WAIT },
+    { UDATA (&slu_svc, 0, 0), SLU_WAIT },
+    { UDATA (&slu_svc, 0, 0), SLU_WAIT },
+    { UDATA (&slu_svc, 0, 0), SLU_WAIT },
+    { UDATA (&slu_svc, 0, 0), SLU_WAIT }
+    };
+
+REG slu_reg[] = {
+    { BRDATAD (RXCS, &slu_ln[0][0].rxcs, 16, 16, sizeof (slu_ln) / sizeof (int32), "line state (8 words per line)"), REG_HRO },
+    { HRDATAD (INT0, slu_int[0], 6, "interrupt requests of KA0's lines") },
+    { HRDATAD (INT1, slu_int[1], 6, "interrupt requests of KA1's lines") },
+    { URDATAD (WAIT, slu_unit[0].wait, 10, 24, 0, KA_NUM * SLU_LINES, PV_LEFT, "character time at 9600 baud, instructions") },
+    { NULL }
+    };
+
+DEVICE slu_dev = {
+    "SLU", slu_unit, slu_reg, NULL,
+    KA_NUM * SLU_LINES, 10, 31, 1, 16, 8,
+    NULL, NULL, &slu_reset,
+    NULL, NULL, NULL,
+    NULL, 0, 0, NULL,
+    NULL, NULL, &slu_help, NULL, NULL, &slu_description
+    };
+
+/* Interrupt requests are edges, as with the DL11-like UARTs: a request
+   comes when DON (RDY) sets while IE is set, or when IE is set while DON
+   (RDY) is set; it goes when the processor takes the interrupt, when IE
+   is cleared, or when RXDB is read (TXDB written) */
+
+#define SLU_RXREQ(n)    (1 << (2 * (n)))
+#define SLU_TXREQ(n)    (2 << (2 * (n)))
+
+/* IPR access; rg is the IPR number (50-5B), cpu the processor */
+
+int32 slu_rd (int32 rg)
+{
+int32 n = (rg - MT_RXCS1) >> 2;
+SLU_LINE *l = &slu_ln[cur_cpu][n];
+int32 val = 0;
+
+switch ((rg - MT_RXCS1) & 3) {
+
+    case 0:                                             /* RXCS */
+        val = l->rxcs;
+        break;
+
+    case 1:                                             /* RXDB */
+        val = l->rxdb;
+        l->rxdb = 0;                                    /* read clears it */
+        l->rxcs &= ~CSR_DONE;                           /* and DON */
+        slu_int[cur_cpu] &= ~SLU_RXREQ (n);
+        break;
+
+    case 2:                                             /* TXCS */
+        val = (l->txrdy ? CSR_DONE: 0) | (l->txie ? CSR_IE: 0);
+        break;
+        }
+return val;
+}
+
+void slu_wr (int32 rg, int32 val)
+{
+int32 n = (rg - MT_RXCS1) >> 2;
+SLU_LINE *l = &slu_ln[cur_cpu][n];
+UNIT *uptr = &slu_unit[cur_cpu * SLU_LINES + n];
+
+switch ((rg - MT_RXCS1) & 3) {
+
+    case 0:                                             /* RXCS */
+        if (!(val & CSR_IE))                            /* IE off: no request */
+            slu_int[cur_cpu] &= ~SLU_RXREQ (n);
+        else if (!(l->rxcs & CSR_IE) && (l->rxcs & CSR_DONE))
+            slu_int[cur_cpu] |= SLU_RXREQ (n);          /* IE on with DON */
+        l->rxcs = (l->rxcs & ~SLU_RXCS_RW) | (val & SLU_RXCS_RW);
+        break;
+
+    case 2:                                             /* TXCS */
+        if (!(val & CSR_IE))                            /* IE off: no request */
+            slu_int[cur_cpu] &= ~SLU_TXREQ (n);
+        else if (!l->txie && l->txrdy)                  /* IE on with RDY */
+            slu_int[cur_cpu] |= SLU_TXREQ (n);
+        l->txie = (val & CSR_IE) ? 1: 0;
+        l->txlp = (val & SLU_TXCS_LP) ? 1: 0;
+        l->txbrk = (val & SLU_TXCS_BRK) ? 1: 0;
+        if (val & SLU_TXCS_BRE)
+            l->baud = (val >> SLU_TXCS_V_BAUD) & SLU_TXCS_M_BAUD;
+        break;
+
+    case 3:                                             /* TXDB */
+        l->txbuf = val & 0xFF;
+        l->txrdy = 0;
+        slu_int[cur_cpu] &= ~SLU_TXREQ (n);
+        sim_activate (uptr, uptr->wait << (6 - (l->baud < 6 ? l->baud: 6)));
+        break;
+        }
+}
+
+/* A character is through the transmitter: onto the loopback bus or lost */
+
+t_stat slu_svc (UNIT *uptr)
+{
+int32 u = (int32) (uptr - slu_unit);
+int32 cpu = u / SLU_LINES;
+int32 n = u % SLU_LINES;
+SLU_LINE *l = &slu_ln[cpu][n];
+int32 i;
+
+if (l->txlp) {                                          /* on the loopback bus: */
+    for (i = 0; i < SLU_LINES; i++) {                   /* every receiver */
+        SLU_LINE *r = &slu_ln[cpu][i];                  /* listening to it */
+        if (r->rxcs & SLU_RXCS_LP) {
+            r->rxdb = l->txbuf | (l->txbrk ? SLU_RXDB_BRK: 0) |
+                ((r->rxcs & CSR_DONE) ? SLU_RXDB_ERR: 0); /* overrun */
+            if (!(r->rxcs & CSR_DONE) && (r->rxcs & CSR_IE))
+                slu_int[cpu] |= SLU_RXREQ (i);          /* DON sets with IE */
+            r->rxcs |= CSR_DONE;
+            }
+        }
+    }
+if (!l->txrdy && l->txie)                               /* RDY sets with IE */
+    slu_int[cpu] |= SLU_TXREQ (n);
+l->txrdy = 1;                                           /* ready for the next */
+return SCPE_OK;
+}
+
+/* Vector of the highest request of the current processor's lines */
+
+int32 slu_vector (void)
+{
+int32 i;
+
+for (i = 0; i < 2 * SLU_LINES; i++) {
+    if ((slu_int[cur_cpu] >> i) & 1) {
+        slu_int[cur_cpu] &= ~(1 << i);                  /* taken */
+        return 0xC8 + (i << 2);                         /* C8, CC, D0 ... DC */
+        }
+    }
+return 0;
+}
+
+/* Power-up state: receivers empty, transmitters ready at 1200 baud */
+
+t_stat slu_reset (DEVICE *dptr)
+{
+int32 c, n;
+
+for (c = 0; c < KA_NUM; c++) {
+    for (n = 0; n < SLU_LINES; n++) {
+        memset (&slu_ln[c][n], 0, sizeof (SLU_LINE));
+        slu_ln[c][n].txrdy = 1;
+        slu_ln[c][n].baud = SLU_BAUD_1200;
+        sim_cancel (&slu_unit[c * SLU_LINES + n]);
+        }
+    slu_int[c] = 0;
+    }
+return SCPE_OK;
+}
+
+t_stat slu_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "KA820 serial-line units 1-3 (SLU)\n\n");
+fprintf (st, "Each KA820 has four serial-line units (UARTs) in its M chip: unit 0 is\n");
+fprintf (st, "the console (TTI, TTO), units 1-3 are modelled here, accessed through\n");
+fprintf (st, "the processor registers RXCS1-TXDB3 (IPR 50-5B).  They interrupt at IPL\n");
+fprintf (st, "14, vectors C8/CC, D0/D4 and D8/DC.  SLU units 0-2 are the lines 1-3 of\n");
+fprintf (st, "KA0, units 3-5 those of KA1.\n\n");
+fprintf (st, "The loopback function works as on the real module: a line whose\n");
+fprintf (st, "transmit CSR has LP set sends onto the loopback bus, every line whose\n");
+fprintf (st, "receive CSR has LP set receives from it (the diagnostics use this).\n");
+fprintf (st, "The lines are not connected to anything: a character sent without\n");
+fprintf (st, "loopback is lost, and no character arrives from outside.\n\n");
+fprintf (st, "A character takes WAIT instructions at 9600 baud and twice as long for\n");
+fprintf (st, "each lower baud rate step (minimum 19200 baud: WAIT/2).\n\n");
+fprint_reg_help (st, dptr);
+return SCPE_OK;
+}
+
+const char *slu_description (DEVICE *dptr)
+{
+return "KA820 serial-line units 1-3";
+}
