@@ -95,14 +95,14 @@
 #define INITMEMSIZE     (1 << 24)                       /* initial memory size */
 #define MEMSIZE         (cpu_unit.capac)
 #define ADDR_IS_MEM(x)  (((uint32) (x)) < MEMSIZE)
-#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 21), NULL, "2M", &cpu_set_size }, \
-                        { UNIT_MSIZE, (1u << 21) + (1u << 20), NULL, "3M", &cpu_set_size }, \
-                        { UNIT_MSIZE, (1u << 22), NULL, "4M", &cpu_set_size }, \
-                        { UNIT_MSIZE, (1u << 22) + (1u << 21), NULL, "6M", &cpu_set_size }, \
-                        { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size }, \
-                        { UNIT_MSIZE, (1u << 23) + (1u << 21), NULL, "10M", &cpu_set_size }, \
-                        { UNIT_MSIZE, (1u << 23) + (1u << 22) + (1u << 21), NULL, "14M", &cpu_set_size }, \
-                        { UNIT_MSIZE, (1u << 24), NULL, "16M", &cpu_set_size }
+#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 21), NULL, "2M", &cpu_set_size, NULL, NULL, "Set Memory to 2M bytes" }, \
+                        { UNIT_MSIZE, (1u << 21) + (1u << 20), NULL, "3M", &cpu_set_size, NULL, NULL, "Set Memory to 3M bytes" }, \
+                        { UNIT_MSIZE, (1u << 22), NULL, "4M", &cpu_set_size, NULL, NULL, "Set Memory to 4M bytes" }, \
+                        { UNIT_MSIZE, (1u << 22) + (1u << 21), NULL, "6M", &cpu_set_size, NULL, NULL, "Set Memory to 6M bytes" }, \
+                        { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size, NULL, NULL, "Set Memory to 8M bytes" }, \
+                        { UNIT_MSIZE, (1u << 23) + (1u << 21), NULL, "10M", &cpu_set_size, NULL, NULL, "Set Memory to 10M bytes" }, \
+                        { UNIT_MSIZE, (1u << 23) + (1u << 22) + (1u << 21), NULL, "14M", &cpu_set_size, NULL, NULL, "Set Memory to 14M bytes" }, \
+                        { UNIT_MSIZE, (1u << 24), NULL, "16M", &cpu_set_size, NULL, NULL, "Set Memory to 16M bytes" }
 
 /* Config/test register */
 

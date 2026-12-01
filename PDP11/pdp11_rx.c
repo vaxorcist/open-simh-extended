@@ -25,6 +25,7 @@
 
    rx           RX11/RX01 floppy disk
 
+   01-Dec-26    Ulli    HELP RX ATTACH (attach help routine) (HELP/SHOW audit)
    11-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): realistic
                         timing from the RX01 maintenance manual (stepping,
                         head load after the steps, head unload, rotational
@@ -160,6 +161,7 @@ t_stat rx_attach (UNIT *uptr, CONST char *cptr);
 t_stat rx_detach (UNIT *uptr);
 t_stat rx_show_drive (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat rx_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat rx_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *rx_description (DEVICE *dptr);
 static void rx_xfer (UNIT *uptr);
 static double rx_rw_us (UNIT *uptr);
@@ -226,11 +228,11 @@ MTAB rx_mod[] = {
         NULL, &rx_show_drive, NULL, "Display the drive mechanics (realism mode)" },
 #if defined (VM_PDP11)
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 004, "ADDRESS", "ADDRESS",
-      &set_addr, &show_addr, NULL },
+      &set_addr, &show_addr, NULL, "Bus address" },
     { MTAB_XTD|MTAB_VDV, 0, NULL, "AUTOCONFIGURE",
-      &set_addr_flt, NULL, NULL },
+      &set_addr_flt, NULL, NULL, "Enable autoconfiguration of address & vector" },
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "VECTOR", "VECTOR",
-      &set_vec, &show_vec, NULL },
+      &set_vec, &show_vec, NULL, "Interrupt vector" },
 #else
     { MTAB_XTD|MTAB_VDV, 004, "ADDRESS", NULL,
       NULL, &show_addr, NULL },
@@ -246,7 +248,7 @@ DEVICE rx_dev = {
     NULL, NULL, &rx_reset,
     &rx_boot, &rx_attach, &rx_detach,
     &rx_dib, DEV_DISABLE | DEV_UBUS | DEV_QBUS | DEV_DEBUG, 0,
-    rx_deb, NULL, NULL, &rx_help, NULL, NULL,
+    rx_deb, NULL, NULL, &rx_help, &rx_attach_help, NULL,
     &rx_description
     };
 
@@ -664,6 +666,18 @@ return t;
 t_stat rx_show_drive (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
 return sim_floppy_show (st, &rx_flp[uptr - rx_unit]);
+}
+
+/* ATTACH help of the RX11/RXV11 floppy disk */
+
+t_stat rx_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %sn <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Inserts the RX01 diskette image <file> (77 tracks of 26 sectors of 128\n");
+fprintf (st, "  bytes, 256,256 bytes) into drive n.  DETACH removes it.  With -E the file\n");
+fprintf (st, "  must exist, with -R it is read only (see HELP %s for the realism mode).\n", dptr->name);
+return SCPE_OK;
 }
 
 const char *rx_description (DEVICE *dptr)

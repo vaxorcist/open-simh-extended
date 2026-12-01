@@ -26,6 +26,8 @@
 
    vh           DHQ11 asynch multiplexor for SIMH
 
+   01-Dec-26    Ulli    HELP VH: the Unibus-only VAXen have the DHU mode only,
+                        no SET VHn DHV (known issue 157)
    01-Dec-26    Ulli    Maintenance modes of LNCTRL bits 7-6 as the DHU11 User's
                         Guide describes them: automatic echo (01) retransmits
                         every received character and also gives it to the
@@ -1943,11 +1945,16 @@ fprintf (st, "16-, 18-, and 22-bit addressing.  The %s can be programmed to filt
 fprintf (st, "and/or handle XON/XOFF characters independently of the processor.\n");
 fprintf (st, "The %s supports programmable bit width (between 5 and 8) for the input\n", devtype);
 fprintf (st, "and output of characters.\n\n");
+#if !UNIBUS                                             /* as the DHV entry of vh_mod */
 fprintf (st, "By default, the DHV11 mode is selected, though DHU11 mode is recommended\n");
 fprintf (st, "for applications that can support it.  The %s controller may be adjusted\n", dptr->name);
 fprintf (st, "on a per controller basis as follows:\n\n");
 fprintf (st, "   sim> SET %sn DHU               use the DHU programming mode\n", dptr->name);
 fprintf (st, "   sim> SET %sn DHV               use the DHV programming mode\n\n", dptr->name);
+#else                                                   /* Unibus-only machine: a DHU11 */
+fprintf (st, "On this Unibus machine the %s controllers are DHU11s and always use the\n", dptr->name);
+fprintf (st, "DHU programming mode (SET %sn DHU); the DHV mode is not available.\n\n", dptr->name);
+#endif
 fprintf (st, "DMA output is supported.  In a real %s, DMA is not initiated immediately\n", devtype);
 fprintf (st, "upon receipt of TX.DMA.START but is dependent upon some internal processes.\n");
 fprintf (st, "The %s controller mimics this behavior by default.  It may be desirable to\n", dptr->name);

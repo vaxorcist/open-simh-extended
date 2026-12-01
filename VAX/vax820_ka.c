@@ -91,6 +91,7 @@ t_stat ka_wrreg (int32 val, int32 pa, int32 mode);
 t_stat ka_svc (UNIT *uptr);
 t_stat ka1_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *ka1_description (DEVICE *dptr);
+const char *ka0_description (DEVICE *dptr);
 
 #if defined (VAX_MP)
 extern void cpu_setreg (int32 cpu, int32 rg, int32 val);
@@ -233,6 +234,11 @@ const char *ka1_description (DEVICE *dptr)
 return "KA820 attached processor";
 }
 
+const char *ka0_description (DEVICE *dptr)
+{
+return "KA820 primary processor";
+}
+
 /* Debug flags (on KA1: the second processor and its console traffic) */
 
 #define DBG_RXCD        0x0001                          /* RXCD characters */
@@ -250,7 +256,8 @@ DEVICE ka_dev[] = {
     1, 16, 16, 1, 16, 8,
     NULL, NULL, &ka_reset,
     NULL, NULL, NULL,
-    &ka0_dib, DEV_NEXUS
+    &ka0_dib, DEV_NEXUS, 0, NULL,
+    NULL, NULL, NULL, NULL, NULL, &ka0_description
     },
     {
     "KA1", &ka1_unit, ka1_reg, ka1_mod,

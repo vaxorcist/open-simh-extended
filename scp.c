@@ -23,6 +23,10 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   01-Dec-26    Ulli    HELP <dev> SET lists the unit settings of a device of
+                        several units of which only unit 0 is enabled (DMC,
+                        DMP, DMV, DUP, DPV, DU, DUV with LINES=1), as
+                        "set DMC0 ..." (known issue 153)
    01-Oct-22    RMS     Replaced readline with editline due to licensing issues (Paul Koning)
    15-Aug-22    RMS     Fixed inconsistent SIM_HAVE_DLOPEN naming (Walter Mueller)
    06-Mar-22    RMS     Removed UNIT_RAW support
@@ -3538,9 +3542,9 @@ for (unit=0; unit < dptr->numunits; unit++)
     else
         found_unit = unit;
 if (enabled_units == 1) {
-    if (found_unit == 0)
+    if ((found_unit == 0) && (dptr->numunits == 1))
         snprintf (unit_spec, sizeof (unit_spec), "%s", sim_dname (dptr));
-    else
+    else                                                /* one unit of several: name it */
         snprintf (unit_spec, sizeof (unit_spec), "%s%u", sim_dname (dptr), found_unit);
     }
 else
@@ -3649,7 +3653,10 @@ if ((dptr->modifiers) && (dptr->units)) {   /* handle unit specific modifiers */
             continue;                                           /* skip device only modifiers */
         if ((NULL == mptr->valid) && MODMASK(mptr,MTAB_XTD))
             continue;                                           /* skip show only modifiers */
-        if ((enabled_units == 1) && (found_unit == 0))
+        if ((enabled_units == 1) && (found_unit == 0) &&    /* only unit 0 enabled: */
+            ((dptr->numunits == 1) ||                       /* the device part listed */
+             !MODMASK(mptr,MTAB_XTD) ||                     /* every modifier but the */
+             MODMASK(mptr,MTAB_VDV)))                       /* unit-only extended ones */
             continue;
         if (mptr->mstring) {
             fprint_header (st, &found, header);

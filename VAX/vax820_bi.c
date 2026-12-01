@@ -149,12 +149,18 @@ MTAB bi_mod[] = {
     { 0 }
     };
 
+static const char *bi_description (DEVICE *dptr)
+{
+return "VAXBI bus";
+}
+
 DEVICE bi_dev = {
     "BI", &bi_unit, bi_reg, bi_mod,
     1, 16, 16, 1, 16, 8,
     NULL, NULL, &bi_reset,
     NULL, NULL, NULL,
-    NULL, 0
+    NULL, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL,
+    &bi_description
     };
 
 /* Special boot command, overrides regular boot */

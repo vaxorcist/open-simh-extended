@@ -25,6 +25,7 @@
 
    ry           RX211/RXV21/RX02 floppy disk
 
+   01-Dec-26    Ulli    HELP RY ATTACH (attach help routine) (HELP/SHOW audit)
    11-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): realistic
                         timing from the RX02 technical manual (stepping,
                         head load and unload, rotational position from
@@ -195,6 +196,7 @@ static double ry_rw_us (UNIT *uptr, int32 bps);
 static double ry_init_us (void);
 static double ry_sden_us (UNIT *uptr);
 t_stat ry_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat ry_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *ry_description (DEVICE *dptr);
 
 
@@ -292,7 +294,7 @@ DEVICE ry_dev = {
     NULL, NULL, &ry_reset,
     &ry_boot, &ry_attach, &ry_detach,
     &ry_dib, DEV_DISABLE | DEV_DISI | DEV_UBUS | DEV_Q18 | DEV_DEBUG, 0,
-    ry_deb, NULL, NULL, &ry_help, NULL, NULL,
+    ry_deb, NULL, NULL, &ry_help, &ry_attach_help, NULL,
     &ry_description
     };
 
@@ -952,6 +954,20 @@ fprintf (st, "  - Sounds: motor and fan, a diskette turning, head load and unloa
 fprintf (st, "    click per track, the door (sound/rx02, else sound/default_floppy).\n");
 fprintf (st, "  - SHOW RYn DRIVE shows diskette, head, track and motor; SET RY DEBUG=OPS\n");
 fprintf (st, "    traces every command with its time.\n");
+return SCPE_OK;
+}
+
+/* ATTACH help of the RX211/RXV21 floppy disk */
+
+t_stat ry_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %sn <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Inserts the RX02 diskette image <file> into drive n: single density\n");
+fprintf (st, "  256,256 bytes, double density 512,512 bytes.  With AUTOSIZE (the default)\n");
+fprintf (st, "  the density follows the size of an existing file; a new file gets the\n");
+fprintf (st, "  drive's density (SET %sn SINGLE or DOUBLE).  DETACH removes the diskette.\n", dptr->name);
+fprintf (st, "  With -E the file must exist, with -R it is read only.\n");
 return SCPE_OK;
 }
 

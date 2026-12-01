@@ -326,7 +326,8 @@ DEVICE rzb_dev = {
     NULL, &rz_attach, &scsi_detach,
     &rzb_dib, DEV_DEBUG | DEV_DISK | DEV_SECTORS | RZB_FLAGS,
     0, rz_debug, NULL, NULL,
-    &rz_help, NULL                                      /* help and attach_help routines */
+    &rz_help, NULL,                                     /* help and attach_help routines */
+    NULL, &rz_description
     };
 
 static DEVICE *rz_devmap[RZ_NUMCT] = {

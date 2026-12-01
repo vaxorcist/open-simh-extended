@@ -33,6 +33,8 @@
    cmctl        memory controller
    sysd         system devices (SSC miscellany)
 
+   01-Dec-26    Ulli    HELP NVR ATTACH (attach help routine); CSI and CSO descriptions (HELP/SHOW audit)
+   01-Dec-26    Ulli    SHOW CPU NOAUTOBOOT ends its line (known issue 156)
    05-May-19    RMS     Removed Qbus memory space from register space
    20-Dec-13    RMS     Added unaligned register space access routines
    23-Dec-10    RMS     Added power clear call to boot routine (Mark Pizzolato)
@@ -265,6 +267,7 @@ t_stat nvr_reset (DEVICE *dptr);
 t_stat nvr_attach (UNIT *uptr, CONST char *cptr);
 t_stat nvr_detach (UNIT *uptr);
 t_stat nvr_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *nvr_description (DEVICE *dptr);
 t_stat csi_reset (DEVICE *dptr);
 const char *csi_description (DEVICE *dptr);
@@ -376,7 +379,7 @@ DEVICE nvr_dev = {
     1, 16, NVRAWIDTH, 4, 16, 32,
     &nvr_ex, &nvr_dep, &nvr_reset,
     NULL, &nvr_attach, &nvr_detach,
-    NULL, 0, 0, NULL, NULL, NULL, &nvr_help, NULL, NULL, 
+    NULL, 0, 0, NULL, NULL, NULL, &nvr_help, &nvr_attach_help, NULL, 
     &nvr_description
     };
 
@@ -413,7 +416,8 @@ DEVICE csi_dev = {
     1, 10, 31, 1, 8, 8,
     NULL, NULL, &csi_reset,
     NULL, NULL, NULL,
-    &csi_dib, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL
+    &csi_dib, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL,
+    &csi_description
     };
 
 /* CSO data structures
@@ -449,7 +453,8 @@ DEVICE cso_dev = {
     1, 10, 31, 1, 8, 8,
     NULL, NULL, &cso_reset,
     NULL, NULL, NULL,
-    &cso_dib, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL
+    &cso_dib, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL,
+    &cso_description
     };
 
 /* SYSD data structures
@@ -727,6 +732,20 @@ fprintf (st, "memory in the system.  Alternately, NVR can be attached to a file.
 fprintf (st, "allows its contents to be saved and restored independently of other memories,\n");
 fprintf (st, "so that NVR state can be preserved across simulator runs.\n\n");
 fprintf (st, "Successfully loading an NVR image clears the SSC battery-low indicator.\n\n");
+return SCPE_OK;
+}
+
+/* ATTACH help of the non-volatile memory */
+
+t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Keeps the contents of the non-volatile memory in <file>, so that they are\n");
+fprintf (st, "  preserved across simulator runs; a successful ATTACH clears the battery-low\n");
+fprintf (st, "  indicator.  Without a file the NVR is saved and restored with the other\n");
+fprintf (st, "  memories (SAVE, RESTORE).  A file that does not exist is created (with -E\n");
+fprintf (st, "  it must exist).\n");
 return SCPE_OK;
 }
 
@@ -1741,9 +1760,13 @@ else
 return SCPE_OK;
 }
 
+/* Shows the autoboot state: the AUTOBOOT item (match 0) in the plain SHOW CPU
+   and by name, the NOAUTOBOOT item (match 1, MTAB_NMO) by name only; SCP adds
+   no line end to an MTAB_NMO item, so that one ends its line itself. */
+
 t_stat sysd_show_halt (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
-fprintf(st, "%s", ka_hltenab ? "NOAUTOBOOT" : "AUTOBOOT");
+fprintf(st, "%s%s", ka_hltenab ? "NOAUTOBOOT" : "AUTOBOOT", (val == 1) ? "\n" : "");
 return SCPE_OK;
 }
 

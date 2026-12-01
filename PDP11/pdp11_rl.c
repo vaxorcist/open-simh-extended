@@ -25,6 +25,8 @@
 
    rl           RL11(RLV12)/RL01/RL02 cartridge disk
 
+   01-Dec-26    Ulli    SHOW RLn OPEN and SHOW RLn LOAD end their line (shown
+                        by name only, SCP adds no line end; known issue 155)
    07-Nov-26    Ulli    Help: seek sounds fall back to sound/default_disk
    03-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): SET RLn ONLINE
                         and LOAD spin the drive up, OFFLINE and UNLOAD spin it
@@ -1210,7 +1212,7 @@ t_stat rl_set_cover (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 
 t_stat rl_show_cover (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
-    fprintf (st, "cover %s", (uptr->STAT & RLDS_CVO) ? "open" : "closed");
+    fprintf (st, "cover %s\n", (uptr->STAT & RLDS_CVO) ? "open" : "closed"); /* MTAB_NMO: own line end */
     return (SCPE_OK);
 }
 
@@ -1241,7 +1243,7 @@ t_stat rl_set_load (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 
 t_stat rl_show_load (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
-    fprintf (st, "load %s",
+    fprintf (st, "load %s\n",                         /* MTAB_NMO: own line end */
         ((uptr->STAT & RLDS_M_STATE) != RLDS_LOAD) ? "set" : "reset");
     return (SCPE_OK);
 }

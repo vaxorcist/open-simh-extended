@@ -25,6 +25,7 @@
 
    dli,dlo      DL11 terminal input/output
 
+   01-Dec-2026  Ulli    Help texts of SET DLI DISCONNECT, AUTOCONFIGURE, LINES (HELP/SHOW audit)
    01-Dec-2026  Ulli    Maintenance bit (XCSR bit 2): the transmitted character
                         goes to the line's own receiver (done, overrun,
                         interrupt) instead of the line, and the line's input
@@ -152,7 +153,7 @@ MTAB dli_mod[] = {
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 1, "VECTOR", "VECTOR",
       &set_vec, &show_vec_mux, (void *) &dlx_desc, "Interrupt vector"  },
     { MTAB_XTD | MTAB_VDV, 1, NULL, "DISCONNECT",
-      &tmxr_dscln, NULL, &dlx_desc },
+      &tmxr_dscln, NULL, &dlx_desc, "Disconnect a specific line" },
     { UNIT_ATT, UNIT_ATT, "summary", NULL,
       NULL, &tmxr_show_summ, (void *) &dlx_desc },
     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 1, "CONNECTIONS", NULL,
@@ -160,9 +161,9 @@ MTAB dli_mod[] = {
     { MTAB_XTD | MTAB_VDV | MTAB_NMO, 0, "STATISTICS", NULL,
       NULL, &tmxr_show_cstat, (void *) &dlx_desc },
     { MTAB_XTD | MTAB_VDV, 0, NULL, "AUTOCONFIGURE",
-      &set_addr_flt, NULL, NULL },
+      &set_addr_flt, NULL, NULL, "Enable autoconfiguration of address & vector" },
     { MTAB_XTD | MTAB_VDV, 0, "LINES", "LINES",
-      &dlx_set_lines, &tmxr_show_lines, (void *) &dlx_desc },
+      &dlx_set_lines, &tmxr_show_lines, (void *) &dlx_desc, "Display number of lines" },
     { 0 }
     };
 

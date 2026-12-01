@@ -30,6 +30,7 @@
    todr         TODR clock
    tmr          interval timer
 
+   01-Dec-26    Ulli    HELP TODR ATTACH, HELP CS ATTACH (attach help routines) (HELP/SHOW audit)
    12-Nov-26    Ulli    Console floppy: physical track 0 (logical track 79,
                         blocks 790-799) gave a negative disk address and
                         crashed SIMH (VMS STABACKIT on CSA1)
@@ -256,6 +257,7 @@ const char *fl_description (DEVICE *dptr);
 t_stat tti_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat tto_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat clk_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat clk_attach (UNIT *uptr, CONST char *cptr);
 t_stat clk_detach (UNIT *uptr);
 t_stat tmr_reset (DEVICE *dptr);
@@ -271,6 +273,7 @@ t_stat fl_attach (UNIT *uptr, CONST char *cptr);
 t_stat fl_detach (UNIT *uptr);
 t_stat fl_show_drive (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat fl_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat fl_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 
 /* Realism mode (SET REALISM ENABLED): CS0 and CS1 are the two
    diskette slots of the console's RX50 drive: one spindle motor switched
@@ -388,7 +391,7 @@ DEVICE clk_dev = {
     1, 0, 8, 4, 0, 32,
     NULL, NULL, &clk_reset,
     NULL, &clk_attach, &clk_detach,
-    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, NULL, NULL,
+    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, &clk_attach_help, NULL,
     &clk_description
     };
 
@@ -491,7 +494,7 @@ DEVICE fl_dev = {
     NULL, NULL, &fl_reset,
     NULL, &fl_attach, &fl_detach,
     NULL, DEV_DEBUG, 0,
-    fl_deb, NULL, NULL, &fl_help, NULL, NULL,
+    fl_deb, NULL, NULL, &fl_help, &fl_attach_help, NULL,
     &fl_description
     };
 
@@ -898,6 +901,20 @@ fprintf (st, "                      answer to the prompt for up to the SYSGEN pa
 fprintf (st, "                      TIMEPROMPTWAIT seconds.  A value of 0 for TIMEPROMPTWAIT\n");
 fprintf (st, "                      will disable the clock setting prompt.\n");
 fprint_reg_help (st, dptr);
+return SCPE_OK;
+}
+
+/* ATTACH help of the time-of-year clock (battery backup file) */
+
+t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Keeps the time-of-year clock (TODR) in <file>, a battery backup state\n");
+fprintf (st, "  file (e.g. sim> ATTACH %s TOY_CLOCK).  This selects the OS agnostic\n", dptr->name);
+fprintf (st, "  mode of the TODR described in HELP %s: with a new file the clock starts\n", dptr->name);
+fprintf (st, "  counting from 0, and it keeps its time across simulator runs.  A file\n");
+fprintf (st, "  that does not exist is created (with -E it must exist).\n");
 return SCPE_OK;
 }
 
@@ -1400,6 +1417,18 @@ fprintf (st, "    when the other slot is used.  ATTACH and DETACH are the door.\
 fprintf (st, "  - Sounds from sound/rx50 (else sound/default_floppy).\n");
 fprintf (st, "  - SHOW CSn DRIVE shows the slot; SET CS DEBUG=FNC traces every command\n");
 fprintf (st, "    with its realistic time.\n");
+return SCPE_OK;
+}
+
+/* ATTACH help of the console RX50 drives */
+
+t_stat fl_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %sn <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Inserts the RX50 diskette image <file> (409,600 bytes) into console drive\n");
+fprintf (st, "  n (0 or 1); DETACH removes it.  With -E the file must exist, with -R it is\n");
+fprintf (st, "  read only (see HELP %s).\n", dptr->name);
 return SCPE_OK;
 }
 

@@ -62,6 +62,7 @@
 
   Modification history:
 
+  01-Dec-26  Ulli    Help texts of SET XU ADDRESS, AUTOCONFIGURE, VECTOR (HELP/SHOW audit)
   23-Nov-26  Claude  BOOT XU/XUB (PDP-11): a built-in bootstrap as DEC's 'XE'
                    ROM; HELP XU Booting topic
   22-Nov-26  Claude  BOOT port command: primary load of a secondary loader, then
@@ -171,11 +172,11 @@ struct xu_device    xua = {
 MTAB xu_mod[] = {
 #if defined (VM_PDP11)
   { MTAB_XTD|MTAB_VDV|MTAB_VALR, 010, "ADDRESS", "ADDRESS",
-    &set_addr, &show_addr, NULL },
+    &set_addr, &show_addr, NULL, "Bus address" },
   { MTAB_XTD|MTAB_VDV, 0, NULL, "AUTOCONFIGURE",
-    &set_addr_flt, NULL, NULL },
+    &set_addr_flt, NULL, NULL, "Enable autoconfiguration of address & vector" },
   { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "VECTOR", "VECTOR",
-    &set_vec, &show_vec, NULL },
+    &set_vec, &show_vec, NULL, "Interrupt vector" },
 #else
   { MTAB_XTD|MTAB_VDV, 0, "ADDRESS", NULL,
     NULL, &show_addr, NULL, "Unibus address" },

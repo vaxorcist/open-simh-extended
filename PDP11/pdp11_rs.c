@@ -25,6 +25,7 @@
 
    rs           RS03/RS04 fixed head disks
 
+   01-Dec-26    Ulli    HELP RS ATTACH (attach help routine) (HELP/SHOW audit)
    13-Mar-17    RMS     Annotated intentional fall through in switch
    23-Oct-13    RMS     Revised for new boot setup routine
 */
@@ -186,6 +187,7 @@ t_stat rs_go (int32 drv);
 t_stat rs_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 int32 rs_abort (void);
 t_stat rs_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat rs_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *rs_description (DEVICE *dptr);
 
 /* RS data structures
@@ -262,7 +264,7 @@ DEVICE rs_dev = {
     NULL, NULL, &rs_reset,
     &rs_boot, &rs_attach, &rs_detach,
     &rs_dib, DEV_DISABLE|DEV_DIS|DEV_UBUS|DEV_QBUS|DEV_MBUS|DEV_DEBUG, 0,
-    NULL, NULL, NULL, &rs_help, NULL, NULL,
+    NULL, NULL, NULL, &rs_help, &rs_attach_help, NULL,
     &rs_description
     };
 
@@ -715,6 +717,19 @@ fprintf (st, "    not attached  1          report error and stop\n");
 fprintf (st, "                  0          disk not ready\n\n");
 fprintf (st, "RS data files are buffered in memory; therefore, end of file and OS I/O\n");
 fprintf (st, "errors cannot occur.\n");
+return SCPE_OK;
+}
+
+/* ATTACH help of the RS03/RS04 fixed head disks */
+
+t_stat rs_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %sn <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Attaches the disk image <file> to an RS03/RS04 fixed head disk drive.\n");
+fprintf (st, "  With AUTOSIZE (the default) the drive type follows the size of an\n");
+fprintf (st, "  existing file; for a new file set the type first (SET %sn RS03 or RS04).\n", dptr->name);
+fprintf (st, "  With -E the file must exist, with -R it is read only.\n");
 return SCPE_OK;
 }
 

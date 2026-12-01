@@ -25,6 +25,7 @@
 
    td           TU58 DECtape
 
+   01-Dec-26    Ulli    HELP TDC ATTACH (attach help routine) (HELP/SHOW audit)
    26-Jun-15    MP      Initial Unibus/Qbus implemention merged from 
                         vax730_stddev.c (done by Matt Burke) and pdp11_dl.c
                         Added support for multiple concurrent TU58 devices
@@ -693,6 +694,7 @@ static t_stat td_set_ctrls (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 static t_stat td_show_ctlrs (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat td_boot (int32 unitno, DEVICE *dptr);
 static t_stat td_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+static t_stat td_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 static void tdi_set_int (int32 ctlr, t_bool val);
 static int32 tdi_iack (void);
 static void tdo_set_int (int32 ctlr, t_bool val);
@@ -773,7 +775,7 @@ DEVICE tdc_dev = {
     NULL, NULL, &td_reset,
     &td_boot, &td_attach, &td_detach,
     &td_dib, DEV_DISABLE | DEV_DIS | DEV_UBUS | DEV_QBUS | DEV_DEBUG, 0,
-    td_deb, NULL, NULL, &td_help, NULL, NULL,
+    td_deb, NULL, NULL, &td_help, &td_attach_help, NULL,
     &td_description
     };
 
@@ -1574,6 +1576,18 @@ for (ctl=0; ctl<td_ctrls; ctl++) {
     }
 sim_sound_register_storage (&tdc_dev);          /* not DEV_DISK: SET SOUND guard */
 return auto_config (tdc_dev.name, td_ctrls);    /* auto config */
+}
+
+/* ATTACH help of the TU58 cartridges */
+
+static t_stat td_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %sn <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Inserts the TU58 cartridge image <file> (512 blocks of 512 bytes) into\n");
+fprintf (st, "  drive n; DETACH removes it.  With -E the file must exist, with -R it is\n");
+fprintf (st, "  read only (see HELP %s for the realism mode).\n", dptr->name);
+return SCPE_OK;
 }
 
 static const char *td_description (DEVICE *dptr)
