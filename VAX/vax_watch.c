@@ -25,6 +25,12 @@
 
    wtc          Watch chip
    
+   01-Dec-2026  Claude  KA820 (wtc_rd_pa/wtc_wr_pa): registers on even
+                        addresses with the data in their byte lane, the RAM
+                        reachable, the PCI bus's one-bit data rotation, and
+                        the clock registers as on the chip (they keep
+                        written values and count on); the other VAXen
+                        unchanged
    08-Nov-2012  MB      First version
 
    This file covers the watch chip (MC146818) which is used by several VAX
@@ -115,7 +121,9 @@ t_stat wtc_reset (DEVICE *dptr);
 void wtc_set_valid (void);
 void wtc_set_invalid (void);
 
-UNIT wtc_unit = { UDATA (NULL, 0, 0) };
+t_stat wtc_svc (UNIT *uptr);
+
+UNIT wtc_unit = { UDATA (&wtc_svc, 0, 0) };             /* (svc: KA820 only) */
 
 REG wtc_reg[] = {
     { HRDATADF (CSRA, wtc_csra, 8, "CSRA", wtc_csra_bits) },
@@ -254,9 +262,164 @@ else
 return val;
 }
 
+/* KA820 (VAX 8200): the chip as it is (MC146818 data sheet, KA820 TM 6.4).
+   The time registers keep what the program writes and the clock runs on
+   from there, once a second in simulated time, in binary or BCD and 12 or
+   24 hour mode as CSR B selects; with SET (CSR B <7>) it stands still.  A
+   register counts up and carries only when it reaches its limit, so an
+   invalid value written by a diagnostic reads back as written (EBKAX
+   tests 48 and 49).  At power-up the chip starts from the host's time;
+   then its one-second update is an event (wtc_svc) in simulated time,
+   scheduled like the guest's interval timer, which the diagnostics measure
+   with.  The divider keeps running while SET holds the update.  The other
+   VAXen keep the host clock behaviour of wtc_rd/wtc_wr (their unit is
+   never scheduled). */
+
+static uint8 wtc_tr[10];                                /* time registers */
+static t_bool wtc_tinit = FALSE;                        /* registers loaded */
+
+static int32 wtc_tobin (int32 v)
+{
+return (wtc_csrb & WTC_CSRB_DM) ? v: (((v >> 4) * 10) + (v & 0xF));
+}
+
+static int32 wtc_frombin (int32 v)
+{
+return (wtc_csrb & WTC_CSRB_DM) ? v: (((v / 10) << 4) | (v % 10));
+}
+
+/* One register counts up; TRUE when it reached its limit and wrapped */
+
+static t_bool wtc_inc (int32 rg, int32 lim, int32 first)
+{
+int32 v = wtc_tr[rg];
+
+if (wtc_csrb & WTC_CSRB_DM)                             /* binary */
+    v = (v + 1) & 0xFF;
+else {                                                  /* BCD */
+    v = v + 1;
+    if ((v & 0xF) > 9)
+        v = (v + 6) & 0xFF;
+    }
+if (v == wtc_frombin (lim)) {                           /* limit reached */
+    wtc_tr[rg] = (uint8) wtc_frombin (first);
+    return TRUE;
+    }
+wtc_tr[rg] = (uint8) v;
+return FALSE;
+}
+
+static void wtc_tick (void)
+{
+static const int32 mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+int32 mon, yr, dim, hr, pm;
+
+if (!wtc_inc (0, 60, 0))                                /* seconds */
+    return;
+if (!wtc_inc (2, 60, 0))                                /* minutes */
+    return;
+if (wtc_csrb & WTC_CSRB_2412) {                         /* 24 hour mode */
+    if (!wtc_inc (4, 24, 0))
+        return;
+    }
+else {                                                  /* 12 hour mode: */
+    pm = wtc_tr[4] & 0x80;                              /* 1-12, <7> PM */
+    wtc_tr[4] &= 0x7F;
+    hr = wtc_tobin (wtc_tr[4]);
+    if (hr == 12) {                                     /* 12 -> 1 */
+        wtc_tr[4] = (uint8) (wtc_frombin (1) | pm);
+        return;
+        }
+    wtc_inc (4, 256, 0);
+    if (wtc_tobin (wtc_tr[4]) != 12) {
+        wtc_tr[4] |= pm;
+        return;
+        }
+    if (!pm) {                                          /* 11:59 AM -> 12 PM */
+        wtc_tr[4] |= 0x80;
+        return;
+        }
+    }                                                   /* 11:59 PM -> 12 AM: */
+wtc_inc (6, 8, 1);                                      /* day of week 1-7 */
+mon = wtc_tobin (wtc_tr[8]);
+yr = wtc_tobin (wtc_tr[9]);
+dim = ((mon >= 1) && (mon <= 12)) ? mdays[mon - 1]: 31;
+if ((mon == 2) && ((yr % 4) == 0))                      /* leap year (the chip */
+    dim = 29;                                           /* knows no centuries) */
+if (!wtc_inc (7, dim + 1, 1))                           /* day of month */
+    return;
+if (!wtc_inc (8, 13, 1))                                /* month */
+    return;
+wtc_inc (9, 100, 0);                                    /* year */
+}
+
+/* The once-a-second update (KA820) */
+
+t_stat wtc_svc (UNIT *uptr)
+{
+sim_activate_after (uptr, 1000000);                     /* the divider runs on */
+if (!(wtc_csrb & WTC_CSRB_SET))                         /* SET holds the update */
+    wtc_tick ();
+return SCPE_OK;
+}
+
+/* Load the time registers at the first access after power-up */
+
+static void wtc_update (void)
+{
+struct timespec now;
+struct tm *ctm;
+time_t curr;
+
+if (!wtc_tinit) {                                       /* power-up: */
+    sim_rtcn_get_time (&now, TMR_CLK);
+    curr = now.tv_sec;
+    ctm = localtime (&curr);                            /* the host's time */
+    if (ctm != NULL) {
+        wtc_tr[0] = (uint8) wtc_frombin (ctm->tm_sec);
+        wtc_tr[2] = (uint8) wtc_frombin (ctm->tm_min);
+        wtc_tr[4] = (uint8) wtc_frombin (ctm->tm_hour);
+        if (!(wtc_csrb & WTC_CSRB_2412)) {              /* 12 hour mode */
+            int32 h = ctm->tm_hour % 12;
+            wtc_tr[4] = (uint8) (wtc_frombin (h ? h: 12) | ((ctm->tm_hour >= 12) ? 0x80: 0));
+            }
+        wtc_tr[6] = (uint8) wtc_frombin (ctm->tm_wday + 1);
+        wtc_tr[7] = (uint8) wtc_frombin (ctm->tm_mday);
+        wtc_tr[8] = (uint8) wtc_frombin (ctm->tm_mon + 1);
+        wtc_tr[9] = (uint8) wtc_frombin (ctm->tm_year % 100);
+        }
+    wtc_tinit = TRUE;
+    sim_activate_after (&wtc_unit, 1000000);            /* start counting */
+    }
+}
+
+/* KA820: the watch chip is a byte device on the PCI bus, one register on
+   each even address (200B 8000 + 2 * register, KA820 TM 6.4 and table
+   6-1); the data comes in the byte lane of the address, the caller picks
+   the byte (before: (pa & 63) >> 1 reached only registers 0-31, so the
+   RAM at 200B 8040 and up aliased the clock registers, and registers at
+   addresses with bit <1> set read as 0).  The PCI bus rotates the chip's
+   data one bit to the left (TM figure 6-6, tables 6-6 and 6-7): software
+   reads the chip's bit n as bit n+1 and its bit 7 as bit 0, and a write
+   goes the other way (year 82 reads as A4, seconds 21 as 2A). */
+
+#define WTC_ROL(v)      ((((v) << 1) | ((v) >> 7)) & 0xFF)  /* chip -> software */
+#define WTC_ROR(v)      ((((v) >> 1) | ((v) << 7)) & 0xFF)  /* software -> chip */
+
 int32 wtc_rd_pa (int32 pa)
 {
-return wtc_rd ((pa & (sizeof (wtc_ram) - 1)) >> 1);
+int32 rg = (pa >> 1) & (sizeof (wtc_ram) - 1);
+int32 val;
+
+if (pa & 1)                                             /* odd address: */
+    return 0;                                           /* no data */
+if ((rg < 10) && (rg != 1) && (rg != 3) && (rg != 5)) { /* clock register: */
+    wtc_update ();                                      /* the counting chip */
+    val = wtc_tr[rg];
+    sim_debug (DBG_REG, &wtc_dev, "wtc_rd(rg=%d [%s], data=0x%X)\n", rg, wtc_regs[rg], val);
+    }
+else val = wtc_rd (rg);                                 /* alarms, CSRs, RAM */
+return WTC_ROL (val & 0xFF) << ((pa & 2) ? 16: 0);
 }
 
 void wtc_wr (int32 rg, int32 val)
@@ -297,14 +460,25 @@ else
 
 void wtc_wr_pa (int32 pa, int32 val, int32 lnt)
 {
-wtc_wr ((pa & (sizeof (wtc_ram) - 1)) >> 1, val);
-if (lnt == 4)
-    wtc_wr (((pa + 2) & (sizeof (wtc_ram) - 1)) >> 1, val);
+int32 rg = (pa >> 1) & (sizeof (wtc_ram) - 1);
+
+if (pa & 1)                                             /* odd address: */
+    return;                                             /* not decoded */
+val = WTC_ROR (val & 0xFF);                             /* the bus rotation */
+if ((rg < 10) && (rg != 1) && (rg != 3) && (rg != 5)) { /* clock register: */
+    wtc_update ();                                      /* the counting chip */
+    wtc_tr[rg] = (uint8) val;                           /* keeps what is written */
+    }
+else if (rg == 11)                                      /* CSR B: SET or mode */
+    wtc_update ();                                      /* change from now on */
+wtc_wr (rg, val & 0xFF);                                /* (also RAM, CSRs) */
 }
 
 t_stat wtc_reset (DEVICE *dptr)
 {
 if (sim_switches & SWMASK ('P')) {                      /* powerup? */
+    wtc_tinit = FALSE;                                  /* (KA820: host time) */
+    sim_cancel (&wtc_unit);
     wtc_csra = 0;
     wtc_csrb = 0;
     wtc_csrc = 0;

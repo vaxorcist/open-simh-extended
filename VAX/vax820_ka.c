@@ -308,8 +308,9 @@ fprintf (st, "are in the node private space; the program reads them as on a KA82
 fprintf (st, "Without a file the EEPROM holds the defaults of the KA820 Technical\n");
 fprintf (st, "Manual, appendix H: test constants, device type 0105, the CPU and patch\n");
 fprintf (st, "revision, logical console node 2, console 1200 baud, RCX50 self-test\n");
-fprintf (st, "disabled.  The boot dispatcher, boot code and microcode patch areas are\n");
-fprintf (st, "zero (SIMH boots without them).\n\n");
+fprintf (st, "disabled, and the second chip's test constants at 2009 FFF8 - 2009 FFFE.\n");
+fprintf (st, "The boot dispatcher, boot code and microcode patch areas are zero (SIMH\n");
+fprintf (st, "boots without them).\n\n");
 fprintf (st, "   ATTACH %s eeprom.bin      keep the EEPROM in a file\n", dptr->name);
 fprintf (st, "   DETACH %s                 back to the defaults\n\n", dptr->name);
 fprintf (st, "The file has 16384 bytes, byte n is EEPROM location 2009 8000 + 2n.  A\n");
@@ -336,10 +337,12 @@ return "KA820 primary processor";
 
 #define DBG_RXCD        0x0001                          /* RXCD characters */
 #define DBG_MP          0x0002                          /* start, halt, IPI */
+#define DBG_EEP         0x0004                          /* EEPROM, boot RAM */
 
 DEBTAB ka_deb[] = {
     { "RXCD",   DBG_RXCD,   "console characters between the processors (RXCD)" },
     { "MP",     DBG_MP,     "secondary processor start/halt and interprocessor interrupts" },
+    { "EEPROM", DBG_EEP,    "EEPROM and boot RAM accesses" },
     { NULL, 0 }
     };
 
@@ -349,7 +352,7 @@ DEVICE ka_dev[] = {
     1, 16, 16, 1, 16, 8,
     NULL, NULL, &ka_reset,
     NULL, &ka_attach, &ka_detach,
-    &ka0_dib, DEV_NEXUS, 0, NULL,
+    &ka0_dib, DEV_NEXUS | DEV_DEBUG, 0, ka_deb,
     NULL, NULL, &ka0_help, &ka_eep_help_attach, NULL, &ka0_description
     },
     {
@@ -714,6 +717,10 @@ EEP (0x20098002) = 0x55;
 EEP (0x20098154) = 0xAA;
 EEP (0x200981FC) = 0x33;
 EEP (0x200981FE) = 0x01;
+EEP (0x2009FFF8) = 0x52;                                /* second chip's test */
+EEP (0x2009FFFA) = 0x56;                                /* constants (not in the */
+EEP (0x2009FFFC) = 0x69;                                /* TM; EBKAX test 43 */
+EEP (0x2009FFFE) = 0x67;                                /* checks them) */
 EEP (0x20098168) = DTYPE_KA820 & 0xFF;                  /* VAXBI device type 0105 */
 EEP (0x2009816A) = (DTYPE_KA820 >> 8) & 0xFF;
 EEP (0x2009816C) = rev & 0xFF;                          /* VAXBI revision */
@@ -746,6 +753,8 @@ ka_bram[cur_cpu][i] = (ka_bram[cur_cpu][i] & ~(m << sc)) | (((uint32) val & m) <
 
 int32 ka_eep_rd (int32 pa)
 {
+sim_debug (DBG_EEP, &ka_dev[cur_cpu], "EEPROM read %08X = %02X\n", pa,
+           (pa & 1) ? 0: ka_eep[cur_cpu][(pa - KA_EEP_BASE) >> 1]);
 if (pa & 1)                                             /* odd address: */
     return 0;                                           /* no data */
 return ((int32) ka_eep[cur_cpu][(pa - KA_EEP_BASE) >> 1]) << ((pa & 2) ? 16: 0);
@@ -756,6 +765,8 @@ void ka_eep_wr (int32 pa, int32 val, int32 lnt)
 UNIT *uptr = ka_dev[cur_cpu].units;
 int32 n;
 
+sim_debug (DBG_EEP, &ka_dev[cur_cpu], "EEPROM write %08X = %02X%s\n", pa, val & 0xFF,
+           (uptr->flags & UNIT_EEPWE) ? "": " (write protected, ignored)");
 if ((pa & 1) || !(uptr->flags & UNIT_EEPWE))            /* odd or protected: */
     return;                                             /* ignored */
 n = (pa - KA_EEP_BASE) >> 1;
@@ -829,9 +840,9 @@ return r;
    without loopback is lost, nothing arrives from outside.
 
    SLU units 0-2 are lines 1-3 of KA0, units 3-5 lines 1-3 of KA1.  A
-   character takes the unit's WAIT instructions (one per baud rate step
-   below 9600 baud doubles it, so slow rates take longer, as on the real
-   line). */
+   character takes its line time at the unit's baud rate (10 bits: start,
+   8 data, stop) in simulated time; the diagnostics count the characters
+   sent in a given time (EBKAX test 41). */
 
 #define SLU_LINES       3                               /* units 1-3 */
 #define SLU_RXCS_LP     0x1000                          /* receive loopback */
@@ -844,7 +855,10 @@ return r;
 #define SLU_TXCS_M_BAUD 7
 #define SLU_TXCS_BRE    0x0100                          /* baud rate enable */
 #define SLU_BAUD_1200   3                               /* power-up rate */
-#define SLU_WAIT        200                             /* char time at 9600 */
+static const int32 slu_baud[8] = {                      /* TXCS <11:9> */
+    150, 300, 600, 1200, 2400, 4800, 9600, 19200
+    };
+#define SLU_CHAR_USEC(b) (10000000 / slu_baud[b])       /* 10 bits per char */
 
 typedef struct {
     int32       rxcs;                                   /* LP, DON, IE */
@@ -868,19 +882,18 @@ t_stat slu_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cpt
 const char *slu_description (DEVICE *dptr);
 
 UNIT slu_unit[KA_NUM * SLU_LINES] = {
-    { UDATA (&slu_svc, 0, 0), SLU_WAIT },
-    { UDATA (&slu_svc, 0, 0), SLU_WAIT },
-    { UDATA (&slu_svc, 0, 0), SLU_WAIT },
-    { UDATA (&slu_svc, 0, 0), SLU_WAIT },
-    { UDATA (&slu_svc, 0, 0), SLU_WAIT },
-    { UDATA (&slu_svc, 0, 0), SLU_WAIT }
+    { UDATA (&slu_svc, 0, 0) },
+    { UDATA (&slu_svc, 0, 0) },
+    { UDATA (&slu_svc, 0, 0) },
+    { UDATA (&slu_svc, 0, 0) },
+    { UDATA (&slu_svc, 0, 0) },
+    { UDATA (&slu_svc, 0, 0) }
     };
 
 REG slu_reg[] = {
     { BRDATAD (RXCS, &slu_ln[0][0].rxcs, 16, 16, sizeof (slu_ln) / sizeof (int32), "line state (8 words per line)"), REG_HRO },
     { HRDATAD (INT0, slu_int[0], 6, "interrupt requests of KA0's lines") },
     { HRDATAD (INT1, slu_int[1], 6, "interrupt requests of KA1's lines") },
-    { URDATAD (WAIT, slu_unit[0].wait, 10, 24, 0, KA_NUM * SLU_LINES, PV_LEFT, "character time at 9600 baud, instructions") },
     { NULL }
     };
 
@@ -961,7 +974,7 @@ switch ((rg - MT_RXCS1) & 3) {
         l->txbuf = val & 0xFF;
         l->txrdy = 0;
         slu_int[cur_cpu] &= ~SLU_TXREQ (n);
-        sim_activate (uptr, uptr->wait << (6 - (l->baud < 6 ? l->baud: 6)));
+        sim_activate_after (uptr, SLU_CHAR_USEC (l->baud));
         break;
         }
 }
@@ -1040,8 +1053,9 @@ fprintf (st, "transmit CSR has LP set sends onto the loopback bus, every line wh
 fprintf (st, "receive CSR has LP set receives from it (the diagnostics use this).\n");
 fprintf (st, "The lines are not connected to anything: a character sent without\n");
 fprintf (st, "loopback is lost, and no character arrives from outside.\n\n");
-fprintf (st, "A character takes WAIT instructions at 9600 baud and twice as long for\n");
-fprintf (st, "each lower baud rate step (minimum 19200 baud: WAIT/2).\n\n");
+fprintf (st, "A character takes its time on the line at the baud rate the program set\n");
+fprintf (st, "(TXCS <11:9>, 150 to 19200 baud; 1200 after power-up), in simulated\n");
+fprintf (st, "time.\n\n");
 fprint_reg_help (st, dptr);
 return SCPE_OK;
 }
