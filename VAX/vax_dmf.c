@@ -2516,6 +2516,11 @@ fprintf (st, "peer's address and port, then attach the local port the peer conne
 fprintf (st, "   sim> SET DMF-SYNC PEER=host:port\n");
 fprintf (st, "   sim> ATTACH DMF-SYNC port\n\n");
 fprintf (st, "SET DMF-SYNC NOPEER clears the peer again (only while detached).\n");
+/* 01-Dec-26 Ulli/Claude: the loopback test connector (known issue 151) */
+fprintf (st, "For tests with a loopback test connector (e.g. DECnet's LOOP CIRCUIT with\n");
+fprintf (st, "a connector) attach the line to one instead; no port or peer is needed:\n\n");
+fprintf (st, "   sim> ATTACH DMF-SYNC LOOPBACK\n\n");
+fprintf (st, "Everything the line sends comes back to it until DETACH.\n");
 fprintf (st, "Without a PEER the line only listens.  In DDCMP mode (as used by DECnet,\n");
 fprintf (st, "VMS line DMF-0) the connection carries standard DDCMP frames, so the peer\n");
 fprintf (st, "can be another DMF32 or a DMC11, DMR11, DMP11 or DMV11 emulation.  HDLC/SDLC\n");

@@ -26,6 +26,14 @@
 
    vh           DHQ11 asynch multiplexor for SIMH
 
+   01-Dec-26    Ulli    Maintenance modes of LNCTRL bits 7-6 as the DHU11 User's
+                        Guide describes them: automatic echo (01) retransmits
+                        every received character and also gives it to the
+                        program, remote loopback (11) retransmits it without
+                        giving it to the program, local loopback (10) ignores
+                        the line's input (the transmitter was already looped);
+                        the program's transmissions are not sent in 01 and 11
+                        (known issue 150); HELP
    23-Jul-22    JAD     Correct RBUF_GETLINE & RBUF_PUTLINE: these are both
                         sensitive to modeling DHU vs. DHV; the correct bit
                         mask was not generated for DHU.
@@ -965,6 +973,18 @@ static void vh_getc (   int32   vh  )
             continue;                       /* don't bother checking for data */
         lp = &vh_parm[(vh * VH_LINES) + i];
         while ((c = tmxr_getc_ln (lp->tmln)) != 0) {
+            int32 maint = (lp->lnctrl >> LNCTRL_V_MAINT) & LNCTRL_M_MAINT;
+
+            if (maint == 2)             /* local loopback: the line's */
+                continue;               /*   input is ignored */
+            if ((maint == 1) || (maint == 3)) { /* automatic echo, remote */
+                if (!(c & SCPE_BREAK)) {/*   loopback: back to the line */
+                    tmxr_putc_ln (lp->tmln, c & 0377);
+                    tmxr_send_buffered_data (lp->tmln);
+                }
+                if (maint == 3)         /* remote loopback: not to the */
+                    continue;           /*   program */
+            }
             if (c & SCPE_BREAK) {
                 fifo_put (vh, lp,
                     RBUF_FRAME_ERR | RBUF_PUTLINE (vh, i));
@@ -1951,6 +1971,14 @@ fprintf (st, "listen for connections on the specified port.  It assumes that the
 fprintf (st, "connections are Telnet connections.  The connection remains open until\n");
 fprintf (st, "disconnected by the simulated program, the Telnet client, a SET %s DISCONNECT\n", dptr->name);
 fprintf (st, "command, or a DETACH %s command.\n\n", dptr->name);
+fprintf (st, "The maintenance modes of a line (LNCTRL bits 7-6) work as on the board:\n");
+fprintf (st, "local loopback (10) loops the transmitter into the receiver and ignores\n");
+fprintf (st, "the line's input; automatic echo (01) sends every received character back\n");
+fprintf (st, "to the line and gives it to the program; remote loopback (11) sends it\n");
+fprintf (st, "back without giving it to the program.  In 01 and 11 nothing the program\n");
+fprintf (st, "transmits is sent.  For tests with the H325 loopback test connector attach\n");
+fprintf (st, "the line to a loopback connector:\n\n");
+fprintf (st, "   sim> ATTACH %s Line=n,Loopback\n\n", dptr->name);
 fprintf (st, "Other special %s commands:\n\n", dptr->name);
 fprintf (st, "   sim> SHOW %s CONNECTIONS       show current connections\n", dptr->name);
 fprintf (st, "   sim> SHOW %s STATISTICS        show statistics for active connections\n", dptr->name);

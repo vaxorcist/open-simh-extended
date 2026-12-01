@@ -54,6 +54,15 @@
    clock bit, system test by the board's 5 kHz test clock; nothing goes to
    the line in these modes.
 
+   01-Dec-26    Ulli    ATTACH DUn/DUVn LOOPBACK (loopback test connector) stays
+                        through a master reset and the maintenance modes
+                        (sim_tmxr; known issue 147); the modem leads of a looped
+                        line as DEC's test connector wires them: the DU11's H315
+                        (DTR to carrier and CTS, RTS to ring, SEC XMIT to DSR
+                        and SEC RCV), the DUV11's H325 (DTR to DSR and ring,
+                        RTS to CTS and carrier, SEC XMIT to SEC RCV), chosen
+                        with SET DUn/DUVn CONNECTOR=; the external loop mode
+                        has the H315A; HELP Attach, Configuration Connector
    29-Nov-26    Ulli    Received messages are preceded by sync characters in
                         internal sync mode and the receiver hunts in them: a
                         program that resynchronizes between two messages (RSX
@@ -256,6 +265,8 @@ typedef struct {
     t_bool      clropt;                         /* SW1 / W4: INIT clears RXCSR 3-1 */
     t_bool      onesync;                        /* SW4 / W2: sync on one sync character */
     t_bool      sysclk;                         /* SW7: system test clock present */
+    uint8       connector;                      /* loopback connector: 0 the board's own
+                                                   (DU11 H315, DUV11 H325), 1 H315, 2 H325 */
     /* line timing */
     uint32      speed;                          /* bits per second (0: unrestricted) */
     int32       corruption;                     /* corruption troll appetite */
@@ -318,6 +329,9 @@ static t_stat duv_showspeed (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat duv_setcorrupt (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 static t_stat duv_showcorrupt (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat duv_setsw (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+static t_stat duv_setconn (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+static int32 duv_conn (int32 l);
+static t_stat duv_showconn (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat duv_showsw (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat duv_showstats (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 #if defined (VM_PDP11)
@@ -395,6 +409,8 @@ static MTAB duv_mod[] = {
         &duv_setsw, NULL, NULL, "System test clock present (DUV11 switch SW7 on)" },
     { MTAB_XTD|MTAB_VUN,          4, NULL, "NOSYSCLOCK",
         &duv_setsw, NULL, NULL, "System test clock absent" },
+    { MTAB_XTD|MTAB_VUN,          0, "CONNECTOR", "CONNECTOR={DEFAULT|H315|H325}",
+        &duv_setconn, &duv_showconn, NULL, "Loopback test connector of ATTACH ... LOOPBACK" },
     { MTAB_XTD|MTAB_VUN|MTAB_NMO, 0, "SWITCHES", NULL,
         NULL, &duv_showsw, NULL, "Display option switches" },
     { MTAB_XTD|MTAB_VUN|MTAB_NMO, 0, "STATISTICS", NULL,
@@ -639,7 +655,7 @@ switch (reg) {
 
     case 00:                                    /* RXCSR */
         dl->rxcsr = (dl->rxcsr & ~RXCSR_WRITEABLE) | (data & RXCSR_WRITEABLE);
-        if ((orig ^ dl->rxcsr) & (RXCSR_M_DTR|RXCSR_M_RTS))
+        if ((orig ^ dl->rxcsr) & (RXCSR_M_DTR|RXCSR_M_RTS|RXCSR_M_SECXMT))
             duv_set_modem (l);
         if ((orig & RXCSR_M_SCHSYN) && !(dl->rxcsr & RXCSR_M_SCHSYN)) {   /* search sync off */
             dl->rxcsr &= ~RXCSR_M_RXACT;        /*   synchronization lost */
@@ -689,6 +705,7 @@ switch (reg) {
             dl->b_txn = 0;
             dl->b_txout = 1;
             tmxr_set_line_loopback (&duv_ldsc[l], newmaint == MAINT_EXTLOOP);  /* H315A loops the modem lines */
+            duv_get_modem (l);                  /*   (the device's own loop: a connector stays) */
             if ((newmaint == MAINT_SYSTEST) && dl->sysclk)
                 sim_activate (duv_units + l, 1);
             sim_debug (DBG_BIT, DUVDPTR, "line %d: maintenance mode %s\n", l, duv_maints[newmaint]);
@@ -755,7 +772,12 @@ return SCPE_OK;
 }
 
 /* Modem control.  SIMH's line gives DSR with DTR and CTS with RTS (and
-   carrier); the secondary channel is not connected. */
+   carrier); the secondary channel is not connected.  A looped line has the
+   leads of DEC's test connector: the external loop mode the H315A of the
+   DUV11 manual, a loopback connector (ATTACH ... LOOPBACK) the one of SET
+   CONNECTOR.  H315 and H315A: DTR to carrier and CTS, RTS to ring (and
+   busy), SEC XMIT to DSR and SEC RCV.  H325: DTR to DSR and ring, RTS to
+   CTS and carrier, SEC XMIT to SEC RCV. */
 
 static void duv_set_modem (int32 l)
 {
@@ -775,10 +797,20 @@ int32 bits;
 uint16 newm, oldm = dl->rxcsr & RXCSR_MODEM;
 
 tmxr_set_get_modem_bits (duv_ldsc + l, 0, 0, &bits);
-newm = ((bits & TMXR_MDM_RNG) ? RXCSR_M_RING : 0) |
-       ((bits & TMXR_MDM_CTS) ? RXCSR_M_CTS : 0) |
-       ((bits & TMXR_MDM_DCD) ? RXCSR_M_DCD : 0) |
-       ((bits & TMXR_MDM_DSR) ? RXCSR_M_DSR : 0);
+if ((duv_maint (l) == MAINT_EXTLOOP) ||         /* H315A, or an H315 connector */
+    (tmxr_get_line_loopback_connector (duv_ldsc + l) && (duv_conn (l) == 1)))
+    newm = ((dl->rxcsr & RXCSR_M_DTR) ? (RXCSR_M_DCD | RXCSR_M_CTS) : 0) |
+           ((dl->rxcsr & RXCSR_M_RTS) ? RXCSR_M_RING : 0) |
+           ((dl->rxcsr & RXCSR_M_SECXMT) ? (RXCSR_M_DSR | RXCSR_M_SECRX) : 0);
+else if (tmxr_get_line_loopback_connector (duv_ldsc + l))  /* H325 connector */
+    newm = ((dl->rxcsr & RXCSR_M_DTR) ? (RXCSR_M_DSR | RXCSR_M_RING) : 0) |
+           ((dl->rxcsr & RXCSR_M_RTS) ? (RXCSR_M_CTS | RXCSR_M_DCD) : 0) |
+           ((dl->rxcsr & RXCSR_M_SECXMT) ? RXCSR_M_SECRX : 0);
+else
+    newm = ((bits & TMXR_MDM_RNG) ? RXCSR_M_RING : 0) |
+           ((bits & TMXR_MDM_CTS) ? RXCSR_M_CTS : 0) |
+           ((bits & TMXR_MDM_DCD) ? RXCSR_M_DCD : 0) |
+           ((bits & TMXR_MDM_DSR) ? RXCSR_M_DSR : 0);
 if (newm != oldm) {
     dl->rxcsr = (dl->rxcsr & ~RXCSR_MODEM) | newm | RXCSR_M_DSCHNG;
     sim_debug (DBG_MDM, DUVDPTR, "line %d: modem change ", l);
@@ -1319,8 +1351,10 @@ sim_cancel (duv_units + l);
 sim_cancel (DUV_RXUNIT (l));
 if (duv_ldsc) {
     tmxr_set_line_loopback (&duv_ldsc[l], FALSE);
-    if ((old ^ dl->rxcsr) & (RXCSR_M_DTR|RXCSR_M_RTS))
+    if ((old ^ dl->rxcsr) & (RXCSR_M_DTR|RXCSR_M_RTS|RXCSR_M_SECXMT))
         duv_set_modem (l);
+    else
+        duv_get_modem (l);                      /* the maintenance mode ended */
     }
 dl->rxcond = dl->txcond = FALSE;
 duv_rxi &= ~(1u << l);
@@ -1527,6 +1561,47 @@ switch (val >> 1) {
 return SCPE_OK;
 }
 
+/* SET/SHOW CONNECTOR: the loopback test connector of ATTACH ... LOOPBACK.
+   DEC names the H315 for the DU11 (DECnet-RSX Network Management Concepts
+   and Procedures, figure 4-12) and the H325 for the DUV11 (table 4-1);
+   DEFAULT takes the board's. */
+
+static const char *duv_conn_names[] = {"DEFAULT", "H315", "H325"};
+
+static int32 duv_conn (int32 l)                 /* 1 = H315, 2 = H325 */
+{
+if (duv_line[l].connector)
+    return duv_line[l].connector;
+return UNIBUS ? 1 : 2;                          /* DU11: H315, DUV11: H325 */
+}
+
+static t_stat duv_setconn (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+int32 l = (int32)(uptr - duv_units);
+int32 i;
+
+if (!cptr || !*cptr)
+    return SCPE_ARG;
+for (i = 0; i < 3; i++)
+    if (0 == strcasecmp (cptr, duv_conn_names[i])) {
+        duv_line[l].connector = (uint8)i;
+        if (duv_ldsc)
+            duv_get_modem (l);
+        return SCPE_OK;
+        }
+return SCPE_ARG;
+}
+
+static t_stat duv_showconn (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+int32 l = (int32)(uptr - duv_units);
+
+fprintf (st, "connector=%s", duv_conn_names[duv_conn (l)]);
+if (duv_line[l].connector == 0)
+    fprintf (st, " (default)");
+return SCPE_OK;
+}
+
 static t_stat duv_showsw (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
 int32 l = (int32)(uptr - duv_units);
@@ -1673,6 +1748,23 @@ const char helpString[] =
     " SHOW %U SWITCHES displays them.  The sync character setting matters in\n"
     " the maintenance modes only: on the line, messages arrive with their\n"
     " sync characters already recognized.\n"
+    "3 Connector\n"
+    " The loopback test connector of ATTACH %U LOOPBACK:\n"
+    "\n"
+    "+sim> SET %U CONNECTOR=H315\n"
+    "++DTR loops to carrier and CTS, RTS to ring, SEC XMIT to DSR and SEC\n"
+    "++RCV (DEC names it for the DU11)\n"
+    "+sim> SET %U CONNECTOR=H325\n"
+    "++DTR loops to DSR and ring, RTS to CTS and carrier, SEC XMIT to SEC\n"
+    "++RCV (DEC names it for the DUV11)\n"
+    "+sim> SET %U CONNECTOR=DEFAULT\n"
+    "++the board's: H315 for the DU11, H325 for the DUV11 (the default)\n"
+    "\n"
+    " With the H315 a program sees DSR only while it sets SEC XMIT; RSX\n"
+    " DECnet's DU driver waits for DSR and does not set SEC XMIT, so its\n"
+    " LOOP CIRCUIT needs the H325.  SHOW %U CONNECTOR displays the setting.\n"
+    " The external loop maintenance mode always has the H315A of the DUV11\n"
+    " manual.\n"
     "3 Speed\n"
     "+sim> SET %U SPEED=n\n"
     "\n"
@@ -1702,6 +1794,17 @@ const char helpString[] =
     " It carries whole DDCMP messages, as SIMH's DMC11, DMR11, DMP11, DMV11,\n"
     " DUP11 and DPV11 do, so the other end can be any of them.  DTR and RTS\n"
     " go to the line; DSR, CTS and carrier come from it.  DETACH %U ends it.\n"
+    "\n"
+    " For tests with a loopback test connector (e.g. DECnet's LOOP CIRCUIT with\n"
+    " a connector, or a diagnostic's external test) attach the line to a\n"
+    " loopback connector, no port or peer:\n"
+    "\n"
+    "+sim> ATTACH %U LOOPBACK\n"
+    "\n"
+    " Everything the board sends comes back to it.  The modem leads are\n"
+    " looped as the connector of SET %U CONNECTOR wires them (see\n"
+    " Configuration Connector).  The connector stays until DETACH, also\n"
+    " through a master reset and the maintenance modes.\n"
     "2 Examples\n"
     " A PDP-11/73 with a DUV11 and a MicroVAX II with a DMV11:\n"
     "\n"

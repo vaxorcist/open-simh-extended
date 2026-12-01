@@ -197,7 +197,9 @@ struct tmln {
     t_bool              ser_connect_pending;            /* serial connection notice pending */
     SOCKET              connecting;                     /* Outgoing socket while connecting */
     char                *destination;                   /* Outgoing destination address:port */
-    t_bool              loopback;                       /* Line in loopback mode */
+    t_bool              loopback;                       /* Line in loopback mode (connector or device) */
+    t_bool              loopback_connector;             /* ATTACH ...,Loopback: an external loopback connector */
+    t_bool              loopback_device;                /* the device's own maintenance loop (tmxr_set_line_loopback) */
     t_bool              halfduplex;                     /* Line in half-duplex mode */
     t_bool              datagram;                       /* Line is datagram packet oriented */
     t_bool              packet;                         /* Line is packet oriented */
@@ -275,6 +277,7 @@ t_stat tmxr_clear_line_port_speed_control (TMXR *mp, int line);
 t_stat tmxr_set_get_modem_bits (TMLN *lp, int32 bits_to_set, int32 bits_to_clear, int32 *incoming_bits);
 t_stat tmxr_set_line_loopback (TMLN *lp, t_bool enable_loopback);
 t_bool tmxr_get_line_loopback (TMLN *lp);
+t_bool tmxr_get_line_loopback_connector (TMLN *lp);
 t_stat tmxr_set_line_halfduplex (TMLN *lp, t_bool enable_loopback);
 t_bool tmxr_get_line_halfduplex (TMLN *lp);
 t_stat tmxr_set_line_speed (TMLN *lp, CONST char *speed);

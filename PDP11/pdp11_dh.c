@@ -24,6 +24,13 @@
    in this Software without prior written authorization from the authors.
 */
 
+/* 01-Dec-26  Ulli  Maintenance bit (SCR bit 9): the 16 lines are turned
+                    around, a transmitted character becomes the next
+                    received character of its line (the DH11 manual: the
+                    transmitted data leads are looped to the received data
+                    leads); input from the lines is dropped meanwhile
+                    (known issue 150) */
+
 #include "pdp11_defs.h"
 #include "sim_tmxr.h"
 
@@ -287,6 +294,8 @@ t_stat dh_input_svc(UNIT *uptr)
 
   for (i = 0; i < DH_LINES; i++) {
     ch = tmxr_getc_ln (&dh_ldsc[i]);
+    if (dh_scr & MAINT)                 /* maintenance: the lines' input */
+      ch = 0;                           /*   is not connected */
     if (ch & TMXR_VALID) {
       ch &= (1 << ((dh_lpr[i] & 3) + 5)) - 1;
       dh_nrcr = ch | (i << 8) | DPR;
@@ -316,7 +325,17 @@ t_stat dh_output_svc(UNIT *uptr)
       continue;
     ch = RdMemB (dh_car[i]);
     ch &= (1 << ((dh_lpr[i] & 3) + 5)) - 1;
-    if (tmxr_putc_ln (&dh_ldsc[i], ch) != SCPE_STALL) {
+    if (dh_scr & MAINT) {               /* maintenance: the character is */
+      if (dh_nrcr & DPR)                /*   received on its own line; */
+        continue;                       /*   wait until the last one is read */
+      dh_nrcr = ch | (i << 8) | DPR;
+      dh_scr |= RI;
+      if (dh_scr & RIE)
+        SET_INT (DHRX);
+      sim_debug(DBG_IO, &dh_dev, "Maintenance loop character %03o line %d\n", ch, i);
+      }
+    if ((dh_scr & MAINT) ||
+        (tmxr_putc_ln (&dh_ldsc[i], ch) != SCPE_STALL)) {
       sim_debug(DBG_IO, &dh_dev, "Output character %03o line %d\n", ch, i);
       dh_car[i]++;
       dh_car[i] &= 0777777;

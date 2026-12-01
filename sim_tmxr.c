@@ -26,6 +26,14 @@
    Based on the original DZ11 simulator by Thord Nilson, as updated by
    Arthur Krewat.
 
+   01-Dec-26    Claude  A line's loopback has two sources: the loopback
+                        connector of ATTACH ...,Loopback and the device's own
+                        maintenance loop (tmxr_set_line_loopback).  The line is
+                        looped while either is on, so a device that clears its
+                        maintenance loop (a reset) no longer removes the
+                        connector.  A connector reflects the modem leads as
+                        DEC's H325 test connector: DTR to DSR and RI, RTS to
+                        CTS and DCD.
    28-Nov-26    Claude  HELP: -U is needed on Windows only (listening ports
                         are always reusable elsewhere, see sim_sock.c)
    23-Nov-26    Claude  Per line listener: an incoming connection that the
@@ -991,7 +999,8 @@ tptr = (char *) calloc (1, 1);
 if (tptr == NULL)                                       /* no more mem? */
     return tptr;
 
-if (lp->destination || lp->port || lp->txlogname || (lp->conn == TMXR_LINE_DISABLED)) {
+if (lp->destination || lp->port || lp->txlogname || (lp->conn == TMXR_LINE_DISABLED) ||
+    lp->loopback_connector) {                           /* a line with only a loopback connector too */
     if ((lp->mp->lines > 1) || (lp->port))
         sprintf (growstring(&tptr, 32), "Line=%d", (int)(lp-lp->mp->ldsc));
     if (lp->conn == TMXR_LINE_DISABLED)
@@ -1032,8 +1041,10 @@ if (lp->destination || lp->port || lp->txlogname || (lp->conn == TMXR_LINE_DISAB
         }
     if (lp->txlogname)
         sprintf (growstring(&tptr, 12 + strlen (lp->txlogname)), ",Log=%s", lp->txlogname);
-    if (lp->loopback)
-        sprintf (growstring(&tptr, 12 ), ",Loopback");
+    if (lp->loopback_connector)                         /* the connector only: a device's */
+        sprintf (growstring(&tptr, 12 ), ",Loopback");  /* own loop is not an attach option */
+    if (*tptr == ',')                                   /* nothing before it (one line, no port) */
+        memmove (tptr, tptr + 1, strlen (tptr));
     }
 if (*tptr == '\0') {
     free (tptr);
@@ -1840,7 +1851,15 @@ if (lp->framer) {
 before_modem_bits = lp->modembits;
 lp->modembits |= bits_to_set;
 lp->modembits &= ~bits_to_clear;
-if ((lp->sock) || (lp->serport) || (lp->loopback)) {
+if (lp->loopback_connector) {                       /* loopback connector: DEC's H325 */
+    lp->modembits &= ~TMXR_MDM_INCOMING;            /* (the leads follow DTR and RTS: */
+    incoming_state = 0;                             /*  wires DTR to DSR and RI, */
+    if (lp->modembits & TMXR_MDM_DTR)               /* RTS to CTS and DCD */
+        incoming_state |= TMXR_MDM_DSR | TMXR_MDM_RNG;
+    if (lp->modembits & TMXR_MDM_RTS)
+        incoming_state |= TMXR_MDM_CTS | TMXR_MDM_DCD;
+    }
+else if ((lp->sock) || (lp->serport) || (lp->loopback)) {
     if (lp->modembits & TMXR_MDM_DTR) {
         incoming_state = TMXR_MDM_DSR;
         if (lp->modembits & TMXR_MDM_RTS)
@@ -1974,13 +1993,18 @@ return SCPE_INCOMP;
        serial port connections will be restored.
 
 */
-t_stat tmxr_set_line_loopback (TMLN *lp, t_bool enable_loopback)
+/* A line is looped while its loopback connector (ATTACH ...,Loopback) or
+   the device's own maintenance loop (tmxr_set_line_loopback) is on.
+   _tmxr_update_loopback applies the combination to the line. */
+
+static t_stat _tmxr_update_loopback (TMLN *lp)
 {
 DEVICE *dptr = (lp->dptr ? lp->dptr : (lp->mp ? lp->mp->dptr : NULL));
+t_bool enable_loopback = (lp->loopback_connector || lp->loopback_device);
 
-if (lp->loopback == (enable_loopback != FALSE))
+if (lp->loopback == enable_loopback)
     return SCPE_OK;                 /* Nothing to do */
-lp->loopback = (enable_loopback != FALSE);
+lp->loopback = enable_loopback;
 if (lp->loopback) {
     lp->lpbsz = lp->rxbsz;
     lp->lpb = (char *)realloc(lp->lpb, lp->lpbsz);
@@ -1997,9 +2021,36 @@ sim_debug (TMXR_DBG_CFG, dptr, "Loopback %s for line %d\n", enable_loopback ? "E
 return SCPE_OK;
 }
 
+/* The device's own maintenance loop (e.g. a board's internal loopback
+   mode).  It adds to a loopback connector given at ATTACH and does not
+   remove it. */
+
+t_stat tmxr_set_line_loopback (TMLN *lp, t_bool enable_loopback)
+{
+lp->loopback_device = (enable_loopback != FALSE);
+return _tmxr_update_loopback (lp);
+}
+
+/* The loopback connector: ATTACH ...,Loopback, removed by DETACH */
+
+static t_stat _tmxr_set_line_loopback_connector (TMLN *lp, t_bool enable_loopback)
+{
+lp->loopback_connector = (enable_loopback != FALSE);
+return _tmxr_update_loopback (lp);
+}
+
+/* TRUE while the line is looped, by its connector or by the device */
+
 t_bool tmxr_get_line_loopback (TMLN *lp)
 {
 return (lp->loopback != FALSE);
+}
+
+/* TRUE while the line has a loopback connector (ATTACH ...,Loopback) */
+
+t_bool tmxr_get_line_loopback_connector (TMLN *lp)
+{
+return (lp->loopback_connector != FALSE);
 }
 
 /* Enable or Disable halfduplex mode on a line
@@ -2751,7 +2802,8 @@ if (lp->serport) {                          /* close current serial connection *
     free (lp->destination);
     lp->destination = NULL;
     }
-tmxr_set_line_loopback (lp, FALSE);
+lp->loopback_device = FALSE;                            /* no loop of any kind after a detach */
+_tmxr_set_line_loopback_connector (lp, FALSE);
 }
 
 t_stat tmxr_detach_ln (TMLN *lp)
@@ -3377,7 +3429,7 @@ while (*tptr) {
             sim_messagef (SCPE_OK, "Operating in loopback mode\n");
             for (i = 0; i < mp->lines; i++) {
                 lp = mp->ldsc + i;
-                tmxr_set_line_loopback (lp, loopback);
+                _tmxr_set_line_loopback_connector (lp, loopback);
                 if (speed[0])
                     tmxr_set_line_speed (lp, speed);
                 }
@@ -3617,7 +3669,7 @@ while (*tptr) {
                 }
             }
         if (loopback) {
-            tmxr_set_line_loopback (lp, loopback);
+            _tmxr_set_line_loopback_connector (lp, loopback);
             sim_messagef (SCPE_OK, "Line %d operating in loopback mode\n", line);
             }
         if (disabled)
@@ -4592,8 +4644,10 @@ for (j = 0; j < mp->lines; j++) {
             fprintf (st, " - Output Unit: %s", sim_uname (lp->o_uptr));
         if (mp->modem_control != lp->modem_control)
             fprintf(st, ", ModemControl=%s", lp->modem_control ? "enabled" : "disabled");
-        if (lp->loopback)
+        if (lp->loopback_connector)
             fprintf(st, ", Loopback");
+        else if (lp->loopback)
+            fprintf(st, ", Device Loopback");
         if (lp->rxbps) {
             fprintf(st, ", Speed=%d", lp->rxbps);
             if (lp->bpsfactor != 1.0)
@@ -5177,7 +5231,10 @@ else {
     }
 fprintf (st, "When operating in LOOPBACK mode, all outgoing data arrives as input and\n");
 fprintf (st, "outgoing modem signals (if enabled) (DTR and RTS) are reflected in the\n");
-fprintf (st, "incoming modem signals (DTR->(DCD and DSR), RTS->CTS)\n\n");
+fprintf (st, "incoming modem signals as DEC's H325 loopback test connector wires them\n");
+fprintf (st, "(DTR->(DSR and RI), RTS->(CTS and DCD)).  LOOPBACK is the external test\n");
+fprintf (st, "connector of DEC's diagnostics: it stays until DETACH, also while the\n");
+fprintf (st, "device switches its own maintenance (internal) loop on and off.\n\n");
 if (single_line)            /* Single Line Multiplexer */
     fprintf (st, "The connection configured for the %s device is unconfigured by:\n\n", dptr->name);
 else
