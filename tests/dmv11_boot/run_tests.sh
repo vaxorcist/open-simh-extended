@@ -1,5 +1,5 @@
 #!/bin/bash
-# open-simh-extended/tests/dmv11_boot/run_tests.sh  v10 (v10: D1-D3, BOOT DUPn on the DUP11 (patch 28): secondary loader with a repeated request, PROGRAM=SYSTEM with 64 KB, refusals and help; v9: R8-R10, SIMH's BOOT DMCn MOP bootstrap (patch 24): DMC11 with a repeated request, DMR11 with PROGRAM=TERTIARY and 64 KB, refusals and help; v8: R6, R7 boot through DEC's M9312 'XM' DECnet ROM (DMR11, DMC11; image m9312_xm.bin, see README.txt; SKIP without it); v7: DMC11 tests R4, R5, R3 checks the DMC11's switch packs (known issue 99); v6: DMP11 tests P1-P4, DMR11 tests R1-R3; common_check.ini gets the unit; v5: checks 774-776 instead of 400-402 (start trap at SP 1000); v4: T5 BOOT refusals, T6 switch mode and address with the host interface; v3: also 400-402; v2: mopctl.py connects to the ATTACH port)
+# open-simh-extended/tests/dmv11_boot/run_tests.sh  v11 (v11: R3 expects the lower case SHOW items password=, bootoffset= (patch 35: every DMC/DMP/DMV setting in the plain SHOW, known issue 154); v10: D1-D3, BOOT DUPn on the DUP11 (patch 28): secondary loader with a repeated request, PROGRAM=SYSTEM with 64 KB, refusals and help; v9: R8-R10, SIMH's BOOT DMCn MOP bootstrap (patch 24): DMC11 with a repeated request, DMR11 with PROGRAM=TERTIARY and 64 KB, refusals and help; v8: R6, R7 boot through DEC's M9312 'XM' DECnet ROM (DMR11, DMC11; image m9312_xm.bin, see README.txt; SKIP without it); v7: DMC11 tests R4, R5, R3 checks the DMC11's switch packs (known issue 99); v6: DMP11 tests P1-P4, DMR11 tests R1-R3; common_check.ini gets the unit; v5: checks 774-776 instead of 400-402 (start trap at SP 1000); v4: T5 BOOT refusals, T6 switch mode and address with the host interface; v3: also 400-402; v2: mopctl.py connects to the ATTACH port)
 # Runs the boot tests of the DMV11 (T1-T6), DMP11 (P1-P4), DMR11 (R1-R3) and
 # DMC11 (R4, R5), and through DEC's M9312 DECnet boot ROM (R6 DMR11, R7 DMC11);
 # SIMH's BOOT DMCn bootstrap (R8 DMC11, R9 DMR11, R10 refusals and help) and
@@ -43,9 +43,9 @@ for t in $TESTS; do
                   "control station is not booted" "Unit number for booting must be 0-15"
                   "SW1-4  unit number          15" "SW10   power-on boot        ON:  enabled");;
         D3) msgs=("Unit not attached" "Invalid argument" "program=TERTIARY" "Booting" "SECDUP.SYS" "D3 END");;
-        R3) msgs=("PASSWORD=377" "BOOTOFFSET=377" "377 octal words: boot address 173776"
+        R3) msgs=("password=377" "bootoffset=377" "377 octal words: boot address 173776"
                   "010 octal words: boot address 173020" "switch pack no. 2 (register 15"
-                  "The value must be octal 0-377" "BOOTOFFSET=356");;
+                  "The value must be octal 0-377" "bootoffset=356");;
         R10) msgs=("Unit not attached" "Non-existent unit" "1.3.1 BOOT command"
                    "starts a small MOP bootstrap written for SIMH" "DMC     yes"
                    "BOOT DMCn start a MOP bootstrap" "R10 END");;

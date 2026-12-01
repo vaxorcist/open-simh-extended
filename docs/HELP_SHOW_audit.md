@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/HELP_SHOW_audit.md  v1, 2026-12-01 (v1: audit of HELP and SHOW for every PDP-11 and VAX simulator, before the fixes of known issues 153 and 154; findings for Ulli's decision) -->
+<!-- open-simh-extended/docs/HELP_SHOW_audit.md  v2, 2026-12-01 (v2: section 5, Ulli's decisions and patch 35 (branch help-show); case 158; v1: audit of HELP and SHOW for every PDP-11 and VAX simulator, before the fixes of known issues 153 and 154; findings for Ulli's decision) -->
 # HELP and SHOW audit: PDP-11 and all VAX simulators
 
 Asked by Ulli on 2026-12-01: before fixing known issues 153 (HELP dev SET) and
@@ -204,3 +204,50 @@ middle of the comma-separated list. Open SIMH.
    descriptions (D7)? They are all upstream; my suggestion: D2, D5 and D6
    (short texts, no behaviour change), and from D4 the XQB/XUB (point them to
    the XQ/XU help). D7 and D8 left as they are.
+
+## 5. Decisions and result (patch 35)
+
+Ulli's decisions (2026-12-01):
+
+- B1, B2: fix both; the DMC/DMP/DMV show **all** their settings in plain
+  SHOW (D1 option a).
+- B3-B5: fix all three.
+- D2, D5, D6: fill in. D3, D4, D7, D8: left as they are.
+- Still open from the loopback work: the DU11 keeps H315 as its default
+  connector.
+
+Done in patch 35 (`opensimh_35_help_show_v1.patch`, branch `help-show` on
+`loopback`, integration):
+
+| Item | Change |
+|---|---|
+| B1 (153) | `scp.c` `fprint_set_help_ex`: `set DMC0 ...` lines for a device of several units with only unit 0 enabled |
+| B2 (154), D1 | `pdp11_dmc.c`: SHOW name CORRUPTION on the DMC; CORRUPTION, MODE, TRIBUTARY, BOOTUNIT, POWERONBOOT, REMOTELOAD, PROGRAM, BOOTOFFSET, PASSWORD in plain SHOW (lower case keys as the other items: `mode=FDXPOINT`, `nopoweronboot`, `password=377`); HELP says where they are shown |
+| B3 (155) | `pdp11_rl.c`: SHOW RLn OPEN/LOAD end their line |
+| B4 (156) | `vax_sysdev.c`, `vax630_sysdev.c`: SHOW CPU NOAUTOBOOT ends its line |
+| B5 (157) | `pdp11_vh.c`: HELP VH on the Unibus VAXen describes the DHU mode only |
+| D2 | help texts: KA4x memory sizes (`vax410/420/43/440_defs.h`, `is1000_defs.h`), CLK and PCLK 50HZ/60HZ (PCLK also VECTOR, ADDRESS, FREQUENCY), DCO parity and dataset, DLI DISCONNECT/AUTOCONFIGURE/LINES, RHA-RHC/RX/XU ADDRESS, VECTOR, AUTOCONFIGURE, RA8U (RQ, KDB), DZ LOG (KA4x) |
+| D5 | attach help: CLK (MicroVAX 3900), TODR (730, 750, 780, 8200, 8600), NVR (KA630, KA655, KA4x), CS (780 RX01, 8200 RX50, 8600 RL02), LPT, PTR, PTP, CR, RF, RS, RX, RY, TC, TDC; RD uses the disk library's, UW the multiplexer library's attach help |
+| D6 | descriptions: BI, KA0 (8200), CSI, CSO (MicroVAX 3900; the routines existed but were not in the device), RZB, TTI, TTO (PDP-11) |
+
+Tests: builds of all 22 simulators (diagnostics of the makefile: all
+PASSED); `tests/dmv11_boot` 21 PASS (R6, R7 SKIP: no ROM image; R3 with
+run_tests.sh v11), `tests/duv11` 9 of 9, `tests/loopback` L1-L7, `tests/nopeer`
+4 of 4. The audit run again (`tests/help_audit/summary_after.txt`): no
+SET item missing from HELP SET, no SET item without text, no SHOW without a
+line end, no attachable device without attach help, no device without a
+description.
+
+What the run after the fix still lists, and why it stays:
+
+- `help_set_missing` DMC/DMP/DMV QUEUES and DDCMP: show-only reports with a
+  SET name that does nothing; known issue 158 (open, not part of the
+  decisions).
+- `setting_hidden_from_show`: named-only reports and states (STATS, CPU
+  HISTORY, RL OPEN/LOAD, CPU NOAUTOBOOT, TS REEL), and settings that plain SHOW
+  prints through another item (KDB/RQ/MCTL NODE, MCTL TYPE); KDP SPEED and
+  SYSTEM JCLK_DFLT (upstream, D1 covered only the DMC/DMP/DMV).
+- `set_show_name_differ` CPU IDLE: a false hit (the SET name has `{...}`).
+- `no_device_help`, `not_in_device_help`, `debug_no_desc`, `reg_no_desc`,
+  `multiline_in_plain_show`: D3, D4, D7, D8, left as they are.
+
