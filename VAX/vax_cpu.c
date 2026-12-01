@@ -861,6 +861,11 @@ for ( ;; ) {
                 vec = SCB_IPLSOFT + (temp << 2);
                 SISR = SISR & ~(1u << temp);
                 }
+#if defined (VEC_PASSREL)
+            if (vec == VEC_PASSREL)                     /* passive release: */
+                cc = intexc (0, cc, temp, IE_INT);      /* SCB vector 0 (KA820) */
+            else
+#endif
             if (vec)                                    /* take intr */
                 cc = intexc (vec, cc, temp, IE_INT);
             GET_CUR;                                    /* set cur mode */

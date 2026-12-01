@@ -65,6 +65,9 @@
 #define CON_HLTINS      0x0600                          /* HALT instruction */
 #define MCHK_BIERR      0x10                            /* BI bus error */
 void bi_mchk (uint32 pa, int32 event);                  /* VAXBI read error */
+int32 bi_merge_write (int32 old, int32 val, int32 pa, int32 lnt, uint32 w1c);
+void ka_send_ipintr (int32 src, uint32 mask);           /* IPINTR to KA820s */
+extern int32 bi_ident_node, bi_ident_level;             /* IDENT being answered */
 #define VER_FPLA        0x0C                            /* FPLA version */
 #define VER_WCSP        (VER_FPLA)                      /* WCS primary version */
 #define VER_WCSS        0x12                            /* WCS secondary version */
@@ -97,6 +100,9 @@ void bi_mchk (uint32 pa, int32 event);                  /* VAXBI read error */
 #define TR_KA0_DEF      2                               /* primary KA820 */
 #define NEXUS_HLVL      (IPL_HMAX - IPL_HMIN + 1)
 #define SCB_NEXUS       0x100                           /* nexus intr base */
+#define VEC_PASSREL     0x40000000                      /* get_vector: passive
+                                                           release, SCB vector 0
+                                                           (KA820 TM 5.1) */
 
 /* Internal I/O interrupts - relative except for clock and console */
 
@@ -146,6 +152,13 @@ extern int32 slu_int[KA_NUM];                           /* interrupt requests */
 int32 slu_rd (int32 rg);                                /* MFPR RXCSn/RXDBn/TXCSn */
 void slu_wr (int32 rg, int32 val);                      /* MTPR RXCSn/TXCSn/TXDBn */
 int32 slu_vector (void);                                /* vector of a request */
+
+/* Control store patches of the KA820 (vax820_ka.c) */
+
+void wcsa_wr (int32 val);                               /* MTPR WCSA */
+int32 wcsa_rd (void);                                   /* MFPR WCSA */
+int32 wcsd_rd (void);                                   /* MFPR WCSD */
+void wcs_load (int32 pa);                               /* MTPR WCSL */
 
 /* Machine specific reserved operand tests (all NOPs) */
 

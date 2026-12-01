@@ -36,6 +36,9 @@
                 Serial-line units 1-3 of each KA820 (device SLU) with their
                 loopback bus, done/ready flags, interrupts and baud rates
                 (EBKAX test 40); before, their registers were constants.
+                Control store patches: patch RAM and CAM, MTPR WCSL loads
+                a patch block, WCSA/WCSD read the control store back, the
+                EEPROM's primary patches load at power-up (EBKAX test 51).
 */
 
 #include "vax_defs.h"
@@ -109,6 +112,9 @@ BIIC ka_biic[KA_NUM];
 #define KA_EEP_BASE     0x20098000
 #define KA_EEP_END      0x200A0000
 
+#define KA_BCIC_RW      0x0003FFF8                      /* BCICSR <17:3> (TM D.5) */
+#define KA_BCIC_INIT    0x00000778                      /* after power-up (TM appendix G) */
+
 #define UNIT_V_EEPWE    (UNIT_V_UF + 0)                 /* EEPROM write enable */
 #define UNIT_EEPWE      (1u << UNIT_V_EEPWE)
 
@@ -134,6 +140,10 @@ t_stat ka_detach (UNIT *uptr);
 t_stat ka_eep_help_attach (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat ka0_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 void ka_eep_defaults (int32 cpu);
+void ka_send_ipintr (int32 src, uint32 mask);
+uint32 ka_eep_rev (void);
+void wcs_powerup (int32 cpu);
+static t_bool wcs_init = FALSE;                         /* control store loaded */
 t_stat ka1_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *ka1_description (DEVICE *dptr);
 const char *ka0_description (DEVICE *dptr);
@@ -160,7 +170,10 @@ DIB ka0_dib[] = { { TR_KA0_DEF, 0, &ka_rdreg, &ka_wrreg, 0 } };
 
 UNIT ka0_unit = { UDATA (&ka_svc, UNIT_ATTABLE, 0) };
 
+extern int32 wcs_wcsa[KA_NUM];
+
 REG ka0_reg[] = {
+    { HRDATAD (WCSA, wcs_wcsa[0], 22, "control store address register (WCSA)") },
     { NULL }
     };
 
@@ -338,11 +351,15 @@ return "KA820 primary processor";
 #define DBG_RXCD        0x0001                          /* RXCD characters */
 #define DBG_MP          0x0002                          /* start, halt, IPI */
 #define DBG_EEP         0x0004                          /* EEPROM, boot RAM */
+#define DBG_WCS         0x0008                          /* control store patches */
+#define DBG_BIIC        0x0010                          /* BIIC register accesses */
 
 DEBTAB ka_deb[] = {
     { "RXCD",   DBG_RXCD,   "console characters between the processors (RXCD)" },
     { "MP",     DBG_MP,     "secondary processor start/halt and interprocessor interrupts" },
     { "EEPROM", DBG_EEP,    "EEPROM and boot RAM accesses" },
+    { "WCS",    DBG_WCS,    "control store patch loads and reads (WCSA, WCSD, WCSL)" },
+    { "BIIC",   DBG_BIIC,   "accesses to the KA820's BIIC registers" },
     { NULL, 0 }
     };
 
@@ -415,10 +432,11 @@ ka = ka_cpu_of_node (NEXUS_GETNEX (pa));                /* get CPU num */
 if (ka < 0)
     return SCPE_NXM;
 ofs = NEXUS_GETOFS (pa);                                /* get offset */
+sim_debug (DBG_BIIC, &ka_dev[ka], "CPU%d reads BIIC %08X (offset %02X)\n", cur_cpu, pa, ofs << 2);
 switch (ofs) {
 
-    case BI_DTYPE:
-        *val = DTYPE_KA820;
+    case BI_DTYPE:                                      /* R/W (TM D.1) */
+        *val = (int32) ka_biic[ka].dtype;
         break;
 
     case BI_CSR:
@@ -437,9 +455,44 @@ switch (ofs) {
         *val = ka_biic[ka].idest & BIID_RD;
         break;
 
-    case BI_SA:
+    case BI_SA:                                         /* (unused on the */
+        *val = (int32) ka_biic[ka].sa;                  /* KA820; the BIIC */
+        break;                                          /* keeps them) */
+
     case BI_EA:
-        *val = 0;
+        *val = (int32) ka_biic[ka].ea;
+        break;
+
+    case BI_BCIC:                                       /* BCI control (D.5) */
+        *val = (int32) (ka_biic[ka].bcic & KA_BCIC_RW);
+        break;
+
+    case BI_WSTS:                                       /* write status */
+        *val = (int32) ka_biic[ka].wsts;
+        break;
+
+    case BI_FICMD:                                      /* force IPINTR/STOP command */
+        *val = (int32) ka_biic[ka].ficmd;
+        break;
+
+    case BI_UIIC:                                       /* user interface intr control */
+        *val = (int32) ka_biic[ka].uiic;
+        break;
+
+    case BI_GPR0:                                       /* general purpose */
+        *val = (int32) ka_biic[ka].gpr0;
+        break;
+
+    case BI_GPR1:
+        *val = (int32) ka_biic[ka].gpr1;
+        break;
+
+    case BI_GPR2:
+        *val = (int32) ka_biic[ka].gpr2;
+        break;
+
+    case BI_GPR3:
+        *val = (int32) ka_biic[ka].gpr3;
         break;
 
     case BI_IMSK:                                       /* IPINTR mask (VMS: */
@@ -484,14 +537,71 @@ t_stat ka_wrreg (int32 val, int32 pa, int32 lnt)
 {
 int32 ka, ofs;
 
+
 ka = ka_cpu_of_node (NEXUS_GETNEX (pa));                /* get CPU num */
 if (ka < 0)
     return SCPE_NXM;
 ofs = NEXUS_GETOFS (pa);                                /* get offset */
+sim_debug (DBG_BIIC, &ka_dev[ka], "CPU%d writes BIIC %08X (offset %02X) = %08X\n", cur_cpu, pa, ofs << 2, val);
+if (lnt != L_LONG) {                                    /* byte or word: merge */
+    int32 old = 0;                                      /* with the register */
+    if (ka_rdreg (&old, pa & ~3, L_LONG) != SCPE_OK)
+        return SCPE_NXM;
+    val = bi_merge_write (old, val, pa, lnt,
+        (ofs == BI_BER) ? BIBER_W1C: ((ofs == BI_EICR) ? BIECR_W1C: 0));
+    }
 switch (ofs) {
+
+    case BI_DTYPE:                                      /* R/W (TM D.1) */
+        ka_biic[ka].dtype = (uint32) val;
+        break;
 
     case BI_CSR:
         ka_biic[ka].csr = (ka_biic[ka].csr & ~BICSR_RW) | (val & BICSR_RW);
+        break;
+
+    case BI_SA:
+        ka_biic[ka].sa = (uint32) val;
+        break;
+
+    case BI_EA:
+        ka_biic[ka].ea = (uint32) val;
+        break;
+
+    case BI_BCIC:                                       /* BCI control (D.5) */
+        ka_biic[ka].bcic = (uint32) val & KA_BCIC_RW;
+        if (ka_biic[ka].bcic & BIBCI_IPI) {             /* IPINTR/STOP FORCE: */
+            ka_send_ipintr (ka_node (ka), ka_biic[ka].fidest); /* an IPINTR to */
+            ka_biic[ka].bcic &= ~BIBCI_IPI;             /* FIPSDES; clears itself */
+            }
+        break;
+
+    case BI_WSTS:
+        ka_biic[ka].wsts = (uint32) val;
+        break;
+
+    case BI_FICMD:
+        ka_biic[ka].ficmd = (uint32) val;
+        break;
+
+    case BI_UIIC:
+        ka_biic[ka].uiic = (uint32) val;
+        break;
+
+    case BI_GPR0:
+        ka_biic[ka].gpr0 = (uint32) val;
+        break;
+
+    case BI_GPR1:
+        ka_biic[ka].gpr1 = (uint32) val;
+        break;
+
+    case BI_GPR2:
+        ka_biic[ka].gpr2 = (uint32) val;
+        break;
+
+    case BI_GPR3:
+        ka_biic[ka].gpr3 = (uint32) val;
         break;
 
     case BI_BER:
@@ -515,8 +625,8 @@ switch (ofs) {
         ka_biic[ka].fidest = val;
         break;
 
-    case BI_ISRC:                                       /* IPINTR source */
-        ka_biic[ka].isrc = val;
+    case BI_ISRC:                                       /* IPINTR source <31:16>: */
+        ka_biic[ka].isrc &= ~((uint32) val & 0xFFFF0000);   /* write 1 to clear */
         break;
 
     default:
@@ -537,6 +647,11 @@ if (ka_eep[0][0] == 0) {                                /* first reset (power-up
         if (!(ka_dev[i].units->flags & UNIT_ATT))       /* a file is attached */
             ka_eep_defaults (i);
     }
+if ((sim_switches & SWMASK ('P')) || !wcs_init) {       /* power-up: control store */
+    for (i = 0; i < KA_NUM; i++)                        /* patches from the EEPROM */
+        wcs_powerup (i);
+    wcs_init = TRUE;
+    }
 rxcd_count = 0;
 ka_rxcd[0] = 0;
 ka_rxcd[1] = 0;
@@ -545,6 +660,14 @@ for (i = 0; i < KA_NUM; i++) {
     ka_biic[i].ber = 0;
     ka_biic[i].eicr = 0;
     ka_biic[i].idest = 0;
+    ka_biic[i].dtype = (ka_eep_rev () << 16) | DTYPE_KA820; /* TM appendix G: xxxx 0105 */
+    ka_biic[i].sa = 0;
+    ka_biic[i].ea = 0;
+    ka_biic[i].bcic = KA_BCIC_INIT;                     /* as the microcode loads it */
+    ka_biic[i].wsts = 0;
+    ka_biic[i].ficmd = 0;
+    ka_biic[i].uiic = 0;
+    ka_biic[i].gpr0 = ka_biic[i].gpr1 = ka_biic[i].gpr2 = ka_biic[i].gpr3 = 0;
     }
 ka_pcsr[0] = PCSR_CONEN | PCSR_ENAPT | PCSR_STPASS | PCSR_RUN;
 ka_pcsr[1] = PCSR_RSTH | PCSR_LCON | PCSR_CONEN | PCSR_ENAPT | PCSR_STPASS | PCSR_RUN;
@@ -561,11 +684,26 @@ rxcd_int = 1;
 return SCPE_OK;
 }
 
+/* RXCD (KA820 TM D.6): each KA820's own register, BUSY <15>, sender node
+   <11:8>, data <7:0>.  A processor that writes its own node's RXCD finds
+   the character there itself (EBKAX test 56); between the two processors
+   of an 8300 the attached processor's console microcode answers
+   (rxcd_obuf, below). */
+
+#define RXCD_BUSY       0x8000
+
 int32 rxcd_rd (void)
 {
 int32 val;
 
-if (rxcd_count) {                                       /* data available? */
+if (ka_rxcd[cur_cpu] & RXCD_BUSY) {                     /* own register full: */
+    val = ka_rxcd[cur_cpu] & 0xFFF;                     /* sender and data */
+    ka_rxcd[cur_cpu] = 0;                               /* BUSY goes */
+    sim_debug (DBG_RXCD, &ka_dev[1], "CPU%d MFPR RXCD: %02X from node %d (own register)\n",
+               cur_cpu, val & 0xFF, (val >> 8) & 0xF);
+    return val;
+    }
+if (rxcd_count && (cur_cpu == 0)) {                     /* data available? */
     val = rxcd_obuf[rxcd_optr] | (ka_node (1) << 8);    /* sender: the attached one */
     sim_debug (DBG_RXCD, &ka_dev[1], "CPU%d MFPR RXCD: %02X '%c' from node %d\n", cur_cpu, val & 0xFF,
                isprint (val & 0xFF) ? (val & 0xFF) : '.', ka_node (1));
@@ -596,6 +734,16 @@ sim_debug (DBG_RXCD, &ka_dev[1], "CPU%d MTPR RXCD: %02X '%c' to node %d\n", cur_
            isprint (ch) ? ch : '.', node);
 if (cpu < 0) {                                          /* no KA820 there: */
     mxpr_cc_vc |= CC_V;                                 /* not taken */
+    return;
+    }
+if (cpu == cur_cpu) {                                   /* its own register: */
+    if (ka_rxcd[cpu] & RXCD_BUSY) {                     /* full: not taken */
+        mxpr_cc_vc |= CC_V;
+        return;
+        }
+    ka_rxcd[cpu] = RXCD_BUSY | (ka_node (cpu) << 8) | ch;
+    if ((cpu == 0) && (ka_pcsr[0] & PCSR_CONIE))        /* console interrupt */
+        rxcd_int = 1;
     return;
     }
 if (ka_rxcd[cpu] & 0x8000) {                            /* busy? */
@@ -676,7 +824,8 @@ return data;
 void pcsr_wr (int32 pa, int32 val, int32 lnt)
 {
 ka_pcsr[cur_cpu] &= ~(val & PCSR_W1C);
-ka_pcsr[cur_cpu] &= ~(PCSR_WR) | (val & PCSR_WR);
+ka_pcsr[cur_cpu] = (ka_pcsr[cur_cpu] & ~PCSR_WR) |      /* writable bits (before: */
+    (val & PCSR_WR);                                    /* &= could only clear) */
 if (val & PCSR_CONCLR)
     rxcd_int = 0;
 if (val & PCSR_IPCLR)
@@ -703,12 +852,19 @@ sim_activate (&ka0_unit, 20);
 /* EEPROM defaults (KA820 Technical Manual, appendix H); the boot dispatcher,
    boot code and control-store patch sections are left zero */
 
+/* VAXBI revision word: in the EEPROM (2009 816C) and in DTYPE <31:16> */
+
+uint32 ka_eep_rev (void)
+{
+return (((VAX820_REV >> 19) & 0x1F) << 11) |           /* CPU revision <15:11> */
+       (((VAX820_PATCH >> 9) & 0x3FF) << 1) |           /* patch revision <10:1> */
+       1;                                               /* no secondary patches */
+}
+
 void ka_eep_defaults (int32 cpu)
 {
 uint8 *e = ka_eep[cpu];
-uint32 rev = (((VAX820_REV >> 19) & 0x1F) << 11) |     /* CPU revision <15:11> */
-             (((VAX820_PATCH >> 9) & 0x3FF) << 1) |     /* patch revision <10:1> */
-             1;                                         /* no secondary patches */
+uint32 rev = ka_eep_rev ();
 
 memset (e, 0, KA_EEP_SIZE);
 #define EEP(a)  e[((a) - KA_EEP_BASE) >> 1]
@@ -1063,4 +1219,189 @@ return SCPE_OK;
 const char *slu_description (DEVICE *dptr)
 {
 return "KA820 serial-line units 1-3";
+}
+
+/* Control store patches (KA820 Technical Manual 2.1.5, 3.4.2.3, figure
+   3-5, appendix F: WCSA, WCSD, WCSL; appendix H: EEPROM patch section)
+
+   Each KA820 has 15360 40-bit ROM microwords, 1024 40-bit patch RAM words
+   and 160 CAM entries.  A CAM entry holds the ROM address at which a patch
+   sequence starts; the sequence is in the RAM word with the same address
+   bits <9:0>.  SIMH executes no microcode: the patches are kept so that
+   the program can load and read them back as on the real processor.  The
+   ROM contents are not known except two test words, AAAAAAAAAA at 1555 and
+   5555555555 at 2AAA (microword bits <39:0>; EBKAX test 51 reads them);
+   any other unpatched ROM word reads as 0.  Words are kept in the block's
+   (and read) layout: <39:32> = microword <16:9>, <31:0> = <8:0, 39,
+   17:38>, each list from the most significant bit down.
+
+   Patch block (in memory for WCSL, at 2009 8A00 in the EEPROM): 7-byte
+   header (checksum <31:0>, CAM address <39:32>, number of patches <55:40>)
+   and 7 bytes per patch (microword <39:0> in the order <16:9, 8:0, 39,
+   17:38>, ROM address <53:40> with its bits reversed, <55> C: load the
+   CAM).  The longword sum of the block, padded to a longword, must be
+   6969 6969.  Reading: MTPR WCSA with the address (bits reversed) in
+   <21:8>, MFPR WCSD gives the microword's <31:0> of the block layout,
+   MFPR WCSA its <39:32> in <7:0>. */
+
+#define WCS_RAM_SIZE    1024
+#define WCS_CAM_SIZE    160
+#define WCS_ROM_END     0x3C00                          /* ROM 0000 - 3BFF */
+#define WCS_RAM_END     0x3FFC                          /* RAM 3C00 - 3FFB */
+#define WCS_CHECKSUM    0x69696969
+#define WCS_MAX_PATCH   0x3FC
+
+t_uint64 wcs_ram[KA_NUM][WCS_RAM_SIZE];                 /* patch RAM, 40 bits */
+int32 wcs_cam[KA_NUM][WCS_CAM_SIZE];                    /* ROM addresses, -1 = none */
+int32 wcs_wcsa[KA_NUM];                                 /* WCSA as written */
+int32 wcs_hi[KA_NUM];                                   /* microword <39:32> of the last read */
+
+static int32 wcs_rev14 (int32 a)                        /* bits <0:13> <-> <13:0> */
+{
+int32 i, r = 0;
+
+for (i = 0; i < 14; i++)
+    if (a & (1 << i))
+        r |= 1 << (13 - i);
+return r;
+}
+
+/* Load a patch block; get (n) fetches byte n of the block.  FALSE if the
+   checksum is wrong (then nothing is loaded). */
+
+static t_bool wcs_load_block (int32 cpu, int32 (*get) (uint32 n, void *ctx), void *ctx)
+{
+uint32 np, cam, i, k, nl, sum = 0;
+t_uint64 f;
+int32 rom;
+
+np = get (5, ctx) | (get (6, ctx) << 8);                /* number of patches */
+if (np > WCS_MAX_PATCH)
+    return FALSE;
+nl = (((np + 1) * 7) + 3) / 4;                          /* longwords to sum */
+for (i = 0; i < nl; i++) {
+    uint32 lw = 0;
+    for (k = 0; k < 4; k++)
+        lw |= ((uint32) get (i * 4 + k, ctx)) << (k * 8);
+    sum += lw;
+    }
+sim_debug (DBG_WCS, &ka_dev[cpu], "patch block: %d patches, CAM %d, sum %08X%s\n",
+           np, get (4, ctx), sum, (sum != WCS_CHECKSUM) ? " (bad, not loaded)": "");
+if (sum != WCS_CHECKSUM)
+    return FALSE;
+cam = get (4, ctx);                                     /* first CAM location */
+for (i = 1; i <= np; i++) {
+    f = 0;
+    for (k = 0; k < 7; k++)
+        f |= ((t_uint64) get (i * 7 + k, ctx)) << (k * 8);
+    rom = wcs_rev14 ((int32) ((f >> 40) & 0x3FFF));     /* ROM address */
+    wcs_ram[cpu][rom & (WCS_RAM_SIZE - 1)] = f & 0xFFFFFFFFFFull;
+    sim_debug (DBG_WCS, &ka_dev[cpu], "  patch ROM %04X = %010llX%s\n", rom,
+               (unsigned long long) (f & 0xFFFFFFFFFFull), ((f >> 55) & 1) ? " (CAM)": "");
+    if ((f >> 55) & 1) {                                /* C: into the CAM */
+        if (cam < WCS_CAM_SIZE)
+            wcs_cam[cpu][cam] = rom;
+        cam++;
+        }
+    }
+return TRUE;
+}
+
+static int32 wcs_get_mem (uint32 n, void *ctx)          /* block in memory */
+{
+return ReadB (*(uint32 *) ctx + n);
+}
+
+static int32 wcs_get_eep (uint32 n, void *ctx)          /* block in the EEPROM */
+{
+int32 cpu = *(int32 *) ctx;
+uint32 i = ((0x20098A00 - KA_EEP_BASE) >> 1) + n;
+
+return (i < KA_EEP_SIZE) ? ka_eep[cpu][i]: 0;
+}
+
+/* MTPR WCSL: load the block at physical address pa; V set if refused */
+
+void wcs_load (int32 pa)
+{
+uint32 base = (uint32) pa;
+
+sim_debug (DBG_WCS, &ka_dev[cur_cpu], "MTPR WCSL %08X\n", pa);
+if (!wcs_load_block (cur_cpu, &wcs_get_mem, &base))
+    mxpr_cc_vc |= CC_V;
+}
+
+/* Power-up: patch RAM and CAM cleared, primary patches from the EEPROM */
+
+void wcs_powerup (int32 cpu)
+{
+int32 i;
+
+memset (wcs_ram[cpu], 0, sizeof (wcs_ram[cpu]));
+for (i = 0; i < WCS_CAM_SIZE; i++)
+    wcs_cam[cpu][i] = -1;
+wcs_wcsa[cpu] = 0;
+wcs_hi[cpu] = 0;
+wcs_load_block (cpu, &wcs_get_eep, &cpu);               /* (count 0: nothing) */
+}
+
+void wcsa_wr (int32 val)
+{
+wcs_wcsa[cur_cpu] = val & 0x3FFFFF;
+}
+
+int32 wcsa_rd (void)
+{
+return (wcs_wcsa[cur_cpu] & 0x3FFF00) | (wcs_hi[cur_cpu] & 0xFF);
+}
+
+/* MFPR WCSD: the microword at the address in WCSA */
+
+int32 wcsd_rd (void)
+{
+int32 a = wcs_rev14 ((wcs_wcsa[cur_cpu] >> 8) & 0x3FFF);
+t_uint64 w = 0;
+int32 i;
+
+if (a < WCS_ROM_END) {                                  /* ROM: */
+    if (a == 0x1555)                                    /* the ROM's test words */
+        w = 0x55556AAAAAull;                            /* (AAAAAAAAAA) */
+    else if (a == 0x2AAA)
+        w = 0xAAAA955555ull;                            /* (5555555555) */
+    for (i = 0; i < WCS_CAM_SIZE; i++)                  /* patched? */
+        if (wcs_cam[cur_cpu][i] == a) {
+            w = wcs_ram[cur_cpu][a & (WCS_RAM_SIZE - 1)];
+            break;
+            }
+    }
+else if (a < WCS_RAM_END)                               /* patch RAM */
+    w = wcs_ram[cur_cpu][a & (WCS_RAM_SIZE - 1)];
+wcs_hi[cur_cpu] = (int32) ((w >> 32) & 0xFF);
+sim_debug (DBG_WCS, &ka_dev[cur_cpu], "WCSD read, address %04X: %010llX\n", a, (unsigned long long) w);
+return (int32) (w & 0xFFFFFFFF);
+}
+
+/* An IPINTR from the KA820 at node src to the nodes in mask (MTPR IPIR,
+   BCICSR IPINTR/STOP FORCE).  A receiving KA820's BIIC takes it only if
+   its IPINTR mask register has the source node's bit (<31:16>); it notes
+   the source in its IPINTR source register.  A request stays until the
+   processor takes it. */
+
+void ka_send_ipintr (int32 src, uint32 mask)
+{
+int32 c;
+
+for (c = 0; c < KA_NUM; c++) {
+    if ((c == 1) && (ka_dev[1].flags & DEV_DIS))        /* no attached KA820 */
+        continue;
+    if (!((mask >> ka_node (c)) & 1))                   /* not a destination */
+        continue;
+    if (!((ka_biic[c].imsk >> (16 + src)) & 1)) {       /* masked out */
+        sim_debug (DBG_MP, &ka_dev[1], "IPINTR from node %d to KA%d blocked by its mask %08X\n",
+                   src, c, ka_biic[c].imsk);
+        continue;
+        }
+    ka_biic[c].isrc |= 1u << (16 + src);                /* source */
+    ipir |= (1 << c);
+    }
 }

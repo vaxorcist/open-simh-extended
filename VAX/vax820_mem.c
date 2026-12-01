@@ -77,6 +77,25 @@
 #define MCSR2_OF        0x41
 #define MS2_W1C         0xF0000000                      /* RDS, high, CRD, address errors */
 
+/* BIIC user interface interrupt control register (UINTRCSR, nodespace +40;
+   VAXBI BIIC: <31:28> INTR ABORT, <27:24> INTR COMPLETE, <23:20> INTR
+   SENT (all W1C, one per level 7-4), <19:16> INTR FORCE (R/W), <15>
+   external vector, <13:2> vector).  A force bit sends an INTR at its
+   level to the nodes in INTRDES (SIMH: to KA0's node); the KA820 then
+   IDENTs the board, which answers with the vector if the force bit is
+   still set; otherwise nobody answers and the KA820 takes vector 0, the
+   passive release (KA820 TM 5.1, vector 0; EBKAX test 53; VEC_PASSREL
+   tells the CPU core). */
+
+#define MUI_OF          0x10                            /* longword 10 (+40) */
+#define MUI_ABORT       0xF0000000
+#define MUI_COMPL       0x0F000000
+#define MUI_SENT        0x00F00000
+#define MUI_V_FORCE     16
+#define MUI_FORCE       0x000F0000
+#define MUI_RW          0x0000BFFC                      /* EXVEC, vector */
+#define MUI_W1C         (MUI_ABORT | MUI_COMPL | MUI_SENT)
+
 #define MCTL_MB         (1u << 20)
 #define MCTL_NONODE     16                              /* board without a node */
 
@@ -135,6 +154,9 @@ uint32 mctl_bcsr[MCTL_NUM];                             /* BIIC CSR, BER, EICR, 
 uint32 mctl_ber[MCTL_NUM];
 uint32 mctl_eicr[MCTL_NUM];
 uint32 mctl_idest[MCTL_NUM];
+uint32 mctl_uintr[MCTL_NUM];                            /* UINTRCSR */
+extern uint32 nexus_req[];
+int32 ka_node (int32 cpu);
 int32 mctl_resize_tag = 0;                              /* (MCTL_RESIZE) */
 static t_bool mctl_init_done = FALSE;
 static DIB mctl_dib[MCTL_NUM];
@@ -147,6 +169,7 @@ t_stat mctl_reset (DEVICE *dptr);
 const char *mctl_description (DEVICE *dptr);
 t_stat mctl_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat mctl_rdreg (int32 *val, int32 pa, int32 mode);
+int32 mctl_ack (void);
 t_stat mctl_wrreg (int32 val, int32 pa, int32 mode);
 t_stat mctl_set_type (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 t_stat mctl_show_type (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
@@ -282,6 +305,7 @@ mctl_bcsr[i] = (1u << BICSR_V_IF) | BICSR_STS | (mctl_nodes[i] & BICSR_NODE);
 mctl_ber[i] = 0;
 mctl_eicr[i] = 0;
 mctl_idest[i] = 0;
+mctl_uintr[i] = 0;
 mcsr_1[i] = 0;
 mcsr_2[i] = 0;
 }
@@ -592,6 +616,7 @@ for (i = 0; i < MCTL_NUM; i++) {
     mctl_dib[i].lnt = 0;
     mctl_dib[i].rd = &mctl_rdreg;
     mctl_dib[i].wr = &mctl_wrreg;
+    mctl_dib[i].ack[0] = &mctl_ack;                     /* IDENT: UINTRCSR */
     if ((r = build_nexus_tab (&mctl_dev, &mctl_dib[i])) != SCPE_OK) {
         sim_printf ("MCTL%d: VAXBI node %u is in use (SHOW BI)\n", i, mctl_nodes[i]);
         return r;
@@ -651,11 +676,54 @@ switch (ofs) {
         *val = (int32) mcsr_2[i];
         break;
 
+    case MUI_OF:                                        /* UINTRCSR */
+        *val = (int32) mctl_uintr[i];
+        break;
+
     default:
         return SCPE_NXM;
         }
 
 return SCPE_OK;
+}
+
+/* UINTRCSR: send the forced interrupts (each level once, until it is
+   answered or the force bit goes) */
+
+static void mctl_uintr_send (int32 i)
+{
+int32 lvl;
+uint32 f;
+
+for (lvl = 4; lvl <= 7; lvl++) {
+    f = 1u << (MUI_V_FORCE + lvl - 4);                  /* force bit of the level */
+    if (!(mctl_uintr[i] & f) ||                         /* not forced, */
+        (mctl_uintr[i] & (f << 8)) ||                   /* answered (COMPLETE) */
+        (mctl_uintr[i] & (f << 4)))                     /* or sent already */
+        continue;
+    if (!((mctl_idest[i] >> ka_node (0)) & 1))          /* KA0 not a destination */
+        continue;
+    mctl_uintr[i] |= f << 4;                            /* INTR SENT */
+    nexus_req[lvl - 4] |= (1u << mctl_nodes[i]);        /* the KA820 got the INTR */
+    }
+}
+
+/* IDENT from the KA820 at bi_ident_level: the vector, or 0 (no answer:
+   the KA820 microcode takes vector 0, passive release) */
+
+int32 mctl_ack (void)
+{
+int32 i = mctl_board_at (bi_ident_node);
+uint32 f;
+
+if (i < 0)
+    return VEC_PASSREL;
+f = 1u << (MUI_V_FORCE + bi_ident_level - 4);
+mctl_uintr[i] &= ~(f << 4);                             /* INTR SENT goes */
+if (!(mctl_uintr[i] & f))                               /* no longer forced: */
+    return VEC_PASSREL;                                 /* passive release */
+mctl_uintr[i] |= f << 8;                                /* INTR COMPLETE */
+return (int32) (mctl_uintr[i] & 0x3FFC);                /* the vector */
 }
 
 /* Memory board register write */
@@ -668,6 +736,15 @@ i = mctl_board_at (NEXUS_GETNEX (pa));
 if (i < 0)
     return SCPE_NXM;
 ofs = NEXUS_GETOFS (pa);                                /* get offset */
+if (lnt != L_LONG) {                                    /* byte or word: merge */
+    int32 old = 0;                                      /* with the register */
+    if (mctl_rdreg (&old, pa & ~3, L_LONG) != SCPE_OK)
+        return SCPE_NXM;
+    val = bi_merge_write (old, val, pa, lnt,
+        (ofs == BI_BER) ? BIBER_W1C: ((ofs == BI_EICR) ? BIECR_W1C:
+        ((ofs == MCSR1_OF) ? MS1_W1C: ((ofs == MCSR2_OF) ? MS2_W1C:
+        ((ofs == MUI_OF) ? MUI_W1C: 0)))));
+    }
 switch (ofs) {
 
     case BI_CSR:
@@ -698,6 +775,14 @@ switch (ofs) {
 
     case MCSR2_OF:                                      /* CSR 2 */
         mcsr_2[i] = mcsr_2[i] & ~((uint32) val & MS2_W1C);
+        break;
+
+    case MUI_OF:                                        /* UINTRCSR */
+        mctl_uintr[i] = mctl_uintr[i] & ~((uint32) val & MUI_W1C);
+        mctl_uintr[i] = (mctl_uintr[i] & ~(MUI_FORCE | MUI_RW)) |
+            ((uint32) val & (MUI_FORCE | MUI_RW));
+        mctl_uintr[i] &= ~(((~mctl_uintr[i] & MUI_FORCE) >> MUI_V_FORCE) << (MUI_V_FORCE + 8));
+        mctl_uintr_send (i);                            /* (COMPLETE goes with the force) */
         break;
 
     default:

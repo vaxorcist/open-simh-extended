@@ -42,9 +42,6 @@
 
 /* Writeable control store */
 
-#define WCSA_RW         0x3FFFFF                        /* writeable */
-#define WCSD_RD_VAL     0xFF                            /* fixed read val */
-#define WCSD_WR         0xFFFFFFFF                      /* write */
 #define MBRK_RW         0x1FFF                          /* microbreak */
 
 /* Accelerator control/status register */
@@ -60,8 +57,6 @@ struct boot_dev {
     int32               let;
     };
 
-uint32 wcs_addr = 0;
-uint32 wcs_data = 0;
 uint32 nexus_req[NEXUS_HLVL];                           /* nexus int req */
 int32 ipr_int = 0;
 int32 rxcd_int = 0;
@@ -93,6 +88,8 @@ char cpu_boot_cmd[CBUFSIZE]  = { 0 };                   /* boot command */
 static t_stat (*nexusR[NEXUS_NUM])(int32 *dat, int32 ad, int32 md);
 static t_stat (*nexusW[NEXUS_NUM])(int32 dat, int32 ad, int32 md);
 static int32 (*nexusA[NEXUS_NUM])(void);                /* BI node supplies its vector */
+int32 bi_ident_node = 0;                                /* the IDENT being answered: */
+int32 bi_ident_level = 0;                               /* node, level 4-7 */
 
 static struct boot_dev boot_tab[] = {
     { "HK", BOOT_HK, 0 },
@@ -157,8 +154,6 @@ REG bi_reg[] = {
     { HRDATA (NREQ15, nexus_req[1], 16) },
     { HRDATA (NREQ16, nexus_req[2], 16) },
     { HRDATA (NREQ17, nexus_req[3], 16) },
-    { HRDATA (WCSA, wcs_addr, 21) },
-    { HRDATA (WCSD, wcs_data, 32) },
     { NULL }
     };
 
@@ -299,8 +294,11 @@ if ((lvl <= IPL_HMAX) && (lvl >= IPL_HMIN)) {           /* nexus? */
     for (i = 0; nexus_req[l] && (i < NEXUS_NUM); i++) {
         if ((nexus_req[l] >> i) & 1) {
             nexus_req[l] = nexus_req[l] & ~(1u << i);
-            if (nexusA[i])                              /* BI node (DMB32): */
-                return nexusA[i] ();                    /* its own vector */
+            if (nexusA[i]) {                            /* BI node (DMB32): */
+                bi_ident_node = i;                      /* its own vector (0 = */
+                bi_ident_level = l + 4;                 /* passive release) */
+                return nexusA[i] ();
+                }
             vec = SCB_NEXUS + (l << 6) + (i << 2);
             return vec;                                 /* return vector */
             }
@@ -394,11 +392,11 @@ switch (rg) {
         break;
 
     case MT_WCSA:                                       /* WCSA */
-        val = wcs_addr & WCSA_RW;
+        val = wcsa_rd ();
         break;
 
     case MT_WCSD:                                       /* WCSD */
-        val = WCSD_RD_VAL;
+        val = wcsd_rd ();
         break;
 
     case MT_SID:                                        /* SID */
@@ -435,12 +433,9 @@ void WriteIPR (int32 rg, int32 val)
 {
 switch (rg) {
 
-    case MT_IPIR:                                       /* IPIR: a node mask */
-        if ((val >> ka_node (0)) & 1)                   /* sends an IPINTR to */
-            ipir |= 1;                                  /* each node in it (as */
-        if ((val >> ka_node (1)) & 1)                   /* processor mask); */
-            ipir |= 2;                                  /* pending requests stay */
-        break;                                          /* until taken */
+    case MT_IPIR:                                       /* IPIR: a node mask; an */
+        ka_send_ipintr (ka_node (cur_cpu), val);        /* IPINTR to each node in */
+        break;                                          /* it, as its mask allows */
 
     case MT_ICCS:                                       /* ICCS */
         iccs_wr (val);
@@ -482,11 +477,11 @@ switch (rg) {
         break;
 
     case MT_WCSA:                                       /* WCSA */
-        wcs_addr = val & WCSA_RW;
+        wcsa_wr (val);
         break;
 
-    case MT_WCSL:                                       /* WCSL */
-        wcs_data = val & WCSD_WR;
+    case MT_WCSL:                                       /* WCSL: load patches */
+        wcs_load (val);
         break;
 
     case MT_RXCS1: case MT_TXCS1: case MT_TXDB1:        /* serial-line units */
@@ -791,8 +786,6 @@ return SCPE_OK;
 t_stat bi_reset (DEVICE *dptr)
 {
 accs = ACCS_ON;                                         /* enabled by default */
-wcs_addr = 0;
-wcs_data = 0;
 ipr_int = 0;
 rxcd_int = 0;
 ipir = 0;
@@ -1217,4 +1210,25 @@ fprintf (st, "   RQDn       to boot from rqdn\n");
 fprintf (st, "   TQn        to boot from tqn\n");
 fprintf (st, "   CS         to boot from console RL\n\n");
 return SCPE_OK;
+}
+
+/* Byte and word writes to a BIIC register (VAXBI nodespace): the longword
+   to store, from the register's old contents, the written data (right
+   justified) and its length; the register's write-1-to-clear bits outside
+   the written bytes are not touched (written as 0) */
+
+int32 bi_merge_write (int32 old, int32 val, int32 pa, int32 lnt, uint32 w1c)
+{
+uint32 mask;
+
+if (lnt == L_BYTE) {
+    mask = 0xFFu << ((pa & 3) << 3);
+    val = (val & 0xFF) << ((pa & 3) << 3);
+    }
+else if (lnt == L_WORD) {
+    mask = (pa & 2) ? 0xFFFF0000u: 0x0000FFFFu;
+    val = (val & 0xFFFF) << ((pa & 2) ? 16: 0);
+    }
+else return val;
+return (int32) ((((uint32) old & ~w1c) & ~mask) | ((uint32) val & mask));
 }
