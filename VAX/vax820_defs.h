@@ -67,6 +67,20 @@
 void bi_mchk (uint32 pa, int32 event);                  /* VAXBI read error */
 int32 bi_merge_write (int32 old, int32 val, int32 pa, int32 lnt, uint32 w1c);
 void ka_send_ipintr (int32 src, uint32 mask);           /* IPINTR to KA820s */
+
+/* KA820 cache as software sees it (vax820_ka.c; hooks in vax_mmu.h) */
+
+extern int32 ka_cache_ctl;                              /* nonzero: hooks active */
+void ka_cache_rd (uint32 pa, int32 lnt);                /* memory read */
+void ka_cache_wr (uint32 pa, int32 lnt);                /* memory write */
+void ka_cache_ifetch (uint32 pa);                       /* instruction fetch */
+int32 cadr_rd (void);                                   /* MFPR CADR */
+void cadr_wr (int32 val);                               /* MTPR CADR */
+void cachex_wr (int32 val);                             /* MTPR CACHEX */
+#define MCHK_CPAR       0x08                            /* cache data parity
+                                                           (EBKAX test 47) */
+void bi_mchk_cache (void);                              /* cache parity mcheck */
+extern uint32 bi_last_mar;                              /* last bus address */
 extern int32 bi_ident_node, bi_ident_level;             /* IDENT being answered */
 #define VER_FPLA        0x0C                            /* FPLA version */
 #define VER_WCSP        (VER_FPLA)                      /* WCS primary version */

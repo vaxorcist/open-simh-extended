@@ -142,6 +142,10 @@ else {
     pa = va & PAMASK;
     off = 0;
     }
+#if defined (VAX_820)
+if (ka_cache_ctl && ADDR_IS_MEM (pa))                   /* KA820 cache disabled */
+    ka_cache_rd ((uint32) pa, lnt);                     /* or parity forced */
+#endif
 if ((pa & (lnt - 1)) == 0) {                            /* aligned? */
     if (lnt >= L_LONG)                                  /* long, quad? */
         return ReadL (pa);
@@ -208,6 +212,10 @@ else {
     pa = va & PAMASK;
     off = 0;
     }
+#if defined (VAX_820)
+if (ka_cache_ctl && ADDR_IS_MEM (pa))                   /* KA820 cache parity */
+    ka_cache_wr ((uint32) pa, lnt);                     /* forced or marked */
+#endif
 if ((pa & (lnt - 1)) == 0) {                            /* aligned? */
     if (lnt >= L_LONG)                                  /* long, quad? */
         WriteL (pa, val);

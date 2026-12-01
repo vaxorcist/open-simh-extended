@@ -72,6 +72,7 @@ int32 mchk_flag[KA_NUM] = { 0 };
 static uint32 mchk_mar = 0;                             /* memory address reg */
 static int32 mchk_stat = 0;                             /* status word */
 static int32 mchk_pc = 0;                               /* PC at failure */
+uint32 bi_last_mar = 0;                                 /* MAR of the last bus read */
 
 #define MCST_MARLCK     0x00000001                      /* MAR locked */
 #define MCST_PCERR      0x00000002                      /* port controller error */
@@ -383,8 +384,8 @@ switch (rg) {
         val = 0;
         break;
 
-    case MT_CADR:                                       /* CADR (not impl) */
-        val = 0;
+    case MT_CADR:                                       /* CADR: cache disable */
+        val = cadr_rd ();
         break;
 
     case MT_ACCS:                                       /* ACCS */
@@ -465,7 +466,8 @@ switch (rg) {
     case MT_TBDR:                                       /* TBDR (not impl) */
         break;
 
-    case MT_CADR:                                       /* CADR (not impl) */
+    case MT_CADR:                                       /* CADR: cache disable */
+        cadr_wr (val);
         break;
 
     case MT_MCESR:                                      /* MCESR */
@@ -490,7 +492,10 @@ switch (rg) {
         slu_wr (rg, val);
         break;
 
-    case MT_CACHEX:                                     /* CACHEX */
+    case MT_CACHEX:                                     /* CACHEX: invalidate */
+        cachex_wr (val);
+        break;
+
     case MT_BISTOP:                                     /* BISTOP */
         break;
 
@@ -543,6 +548,8 @@ int32 ReadReg (uint32 pa, int32 lnt)
 int32 nexus, val;
 struct reglink *p;
 
+bi_last_mar = 0x40000000 | (pa & 0x3FFFFFFC);           /* MAR: a longword read */
+
 if (ADDR_IS_REG (pa)) {                                 /* reg space? */
     nexus = NEXUS_GETNEX (pa);                          /* get nexus */
     if (nexusR[nexus] &&                                /* valid? */
@@ -578,6 +585,7 @@ mchk_stat = MCST_BIERR | (event << MCST_V_EVENT) | MCST_PCERR | MCST_MARLCK;
 mchk_pc = PC;                                           /* PC at detection (the
                                                            abort resets PC to the
                                                            instruction start) */
+bi_last_mar = mchk_mar;
 if (!(ka_pcsr[cur_cpu] & MCST_BIERR))                   /* PCntl CSR: lock the */
     ka_pcsr[cur_cpu] = (ka_pcsr[cur_cpu] & ~0x003F0000) | /* VAXBI error and */
         MCST_BIERR | (event << MCST_V_EVENT);           /* event code */
@@ -1231,4 +1239,21 @@ else if (lnt == L_WORD) {
     }
 else return val;
 return (int32) ((((uint32) old & ~w1c) & ~mask) | ((uint32) val & mask));
+}
+
+/* A cache data parity error on a read (KA820 cache with wrong parity
+   forced by the PCntl CSR, EBKAX test 47): machine check code 08, status
+   bit <14> (cache or BTB data parity, from the PCntl CSR), port
+   controller error, MAR locked; the MAR still holds the last bus address,
+   as the data came from the cache */
+
+#define MCST_CPAR       0x00004000                      /* cache data parity */
+
+void bi_mchk_cache (void)
+{
+mchk_mar = bi_last_mar;
+mchk_stat = MCST_CPAR | MCST_PCERR | MCST_MARLCK;
+mchk_pc = PC;
+ka_pcsr[cur_cpu] |= MCST_CPAR;                          /* PCntl CSR PER */
+MACH_CHECK (MCHK_CPAR);
 }

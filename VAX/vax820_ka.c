@@ -39,6 +39,9 @@
                 Control store patches: patch RAM and CAM, MTPR WCSL loads
                 a patch block, WCSA/WCSD read the control store back, the
                 EEPROM's primary patches load at power-up (EBKAX test 51).
+                Cache as software sees it: CADR disable (memory reads
+                slower, EBKAX test 45), wrong parity forced by the PCntl
+                CSR (machine check 08, EBKAX test 47), CACHEX.
 */
 
 #include "vax_defs.h"
@@ -141,6 +144,7 @@ t_stat ka_eep_help_attach (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const
 t_stat ka0_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 void ka_eep_defaults (int32 cpu);
 void ka_send_ipintr (int32 src, uint32 mask);
+static void ka_cache_upd (void);
 uint32 ka_eep_rev (void);
 void wcs_powerup (int32 cpu);
 static t_bool wcs_init = FALSE;                         /* control store loaded */
@@ -826,6 +830,7 @@ void pcsr_wr (int32 pa, int32 val, int32 lnt)
 ka_pcsr[cur_cpu] &= ~(val & PCSR_W1C);
 ka_pcsr[cur_cpu] = (ka_pcsr[cur_cpu] & ~PCSR_WR) |      /* writable bits (before: */
     (val & PCSR_WR);                                    /* &= could only clear) */
+ka_cache_upd ();                                        /* (WWPE, WWPO) */
 if (val & PCSR_CONCLR)
     rxcd_int = 0;
 if (val & PCSR_IPCLR)
@@ -1404,4 +1409,162 @@ for (c = 0; c < KA_NUM; c++) {
     ka_biic[c].isrc |= 1u << (16 + src);                /* source */
     ipir |= (1 << c);
     }
+}
+
+/* The KA820 cache as software sees it (KA820 TM appendix F: CADR, CACHEX;
+   appendix E: PCntl CSR WWPE <23>, WWPO <15>).  SIMH keeps no cache
+   contents; it models what a program can observe:
+
+   - CADR <0> disables the cache (CADR reads <0> and <3> = 1).  A memory
+     read and instruction fetch then goes to the bus each time and costs
+     simulated time (here one instruction's worth: the diagnostic
+     supervisor calibrates its delay loops with the cache off, so a much
+     higher cost makes its waits far too long), so a program runs slower
+     (EBKAX test 45).  The MAR then holds the address of the last memory read.
+   - While WWPE (WWPO) is set in the PCntl CSR, whatever goes into the
+     cache gets wrong parity in its even (odd) bytes: the octaword filled
+     by a read, the bytes of a write.  A later read of such a byte from
+     the cache takes machine check 08 (cache data parity, EBKAX test 47).
+     A write without the force, MTPR CACHEX or disabling the cache clears
+     the marks.
+
+   ka_cache_ctl tells the hooks in vax_mmu.h whether any of this is active,
+   so the normal path costs one test per access. */
+
+#define KA_CADR_DIS     0x00000001                      /* cache disabled */
+#define KA_CADR_RD1     0x00000008                      /* reads as 1 */
+#define KA_CACHE_MISS   1                               /* cost of a read, insts */
+#define KA_CBAD_MAX     64                              /* marked longwords */
+
+int32 ka_cache_ctl = 0;
+static int32 ka_cadr[KA_NUM] = { 0 };
+static struct {
+    uint32      lw;                                     /* longword address */
+    uint32      bytes;                                  /* bytes with bad parity */
+    } ka_cbad[KA_NUM][KA_CBAD_MAX];
+static int32 ka_ncbad[KA_NUM] = { 0 };
+
+static void ka_cache_upd (void)
+{
+int32 c;
+
+ka_cache_ctl = 0;
+for (c = 0; c < KA_NUM; c++)
+    if ((ka_cadr[c] & KA_CADR_DIS) || ka_ncbad[c] ||
+        (ka_pcsr[c] & (PCSR_WWPE | PCSR_WWPO)))
+        ka_cache_ctl = 1;
+}
+
+/* Bytes pa ... pa+lnt-1: mask per longword, for each longword touched */
+
+static void ka_cache_mark (int32 cpu, uint32 lw, uint32 bytes, t_bool bad)
+{
+int32 i;
+
+for (i = 0; i < ka_ncbad[cpu]; i++) {
+    if (ka_cbad[cpu][i].lw == lw) {
+        if (bad)
+            ka_cbad[cpu][i].bytes |= bytes;
+        else ka_cbad[cpu][i].bytes &= ~bytes;
+        if (ka_cbad[cpu][i].bytes == 0)                 /* clean again: */
+            ka_cbad[cpu][i] = ka_cbad[cpu][--ka_ncbad[cpu]];
+        return;
+        }
+    }
+if (bad && (ka_ncbad[cpu] < KA_CBAD_MAX)) {
+    ka_cbad[cpu][ka_ncbad[cpu]].lw = lw;
+    ka_cbad[cpu][ka_ncbad[cpu]].bytes = bytes;
+    ka_ncbad[cpu]++;
+    }
+}
+
+void ka_cache_wr (uint32 pa, int32 lnt)
+{
+uint32 a, end = pa + (uint32) lnt;
+uint32 force = 0;
+
+if (ka_cadr[cur_cpu] & KA_CADR_DIS)                     /* not via the cache */
+    return;
+if (ka_pcsr[cur_cpu] & PCSR_WWPE)                       /* even bytes */
+    force |= 0x5;
+if (ka_pcsr[cur_cpu] & PCSR_WWPO)                       /* odd bytes */
+    force |= 0xA;
+for (a = pa & ~3u; a < end; a += 4) {                   /* each longword */
+    uint32 bytes = 0, b;
+    for (b = 0; b < 4; b++)
+        if (((a + b) >= pa) && ((a + b) < end))
+            bytes |= 1u << b;
+    if (bytes & force)
+        ka_cache_mark (cur_cpu, a, bytes & force, TRUE);
+    if (bytes & ~force)
+        ka_cache_mark (cur_cpu, a, bytes & ~force, FALSE);
+    }
+ka_cache_upd ();
+}
+
+void ka_cache_rd (uint32 pa, int32 lnt)
+{
+uint32 a, end = pa + (uint32) lnt;
+int32 i;
+
+if (ka_cadr[cur_cpu] & KA_CADR_DIS) {                   /* cache off: the bus */
+    sim_interval -= KA_CACHE_MISS;                      /* (slower) */
+    bi_last_mar = 0xC0000000 | (pa & 0x3FFFFFF0);       /* MAR: the read */
+    return;
+    }
+for (a = pa & ~3u; a < end; a += 4) {
+    for (i = 0; i < ka_ncbad[cur_cpu]; i++) {
+        if (ka_cbad[cur_cpu][i].lw == a) {
+            uint32 bytes = 0, b;
+            for (b = 0; b < 4; b++)
+                if (((a + b) >= pa) && ((a + b) < end))
+                    bytes |= 1u << b;
+            if (ka_cbad[cur_cpu][i].bytes & bytes) {    /* bad parity read: */
+                ka_cbad[cur_cpu][i] = ka_cbad[cur_cpu][--ka_ncbad[cur_cpu]];
+                ka_cache_upd ();                        /* (the line goes) */
+                bi_mchk_cache ();                       /* machine check 08 */
+                }
+            }
+        }
+    }
+if (ka_pcsr[cur_cpu] & (PCSR_WWPE | PCSR_WWPO)) {       /* fill with wrong parity: */
+    uint32 force = ((ka_pcsr[cur_cpu] & PCSR_WWPE) ? 0x5: 0) |
+                   ((ka_pcsr[cur_cpu] & PCSR_WWPO) ? 0xA: 0);
+    for (a = pa & ~0xFu; a < end; a += 16) {            /* each octaword filled */
+        uint32 l;
+        for (l = 0; l < 16; l += 4)
+            ka_cache_mark (cur_cpu, a + l, force, TRUE);
+        }
+    ka_cache_upd ();
+    }
+}
+
+/* Instruction fetch from memory: with the cache off each longword comes
+   from the bus */
+
+void ka_cache_ifetch (uint32 pa)
+{
+if (ka_cadr[cur_cpu] & KA_CADR_DIS) {
+    sim_interval -= KA_CACHE_MISS;
+    bi_last_mar = 0xC0000000 | (pa & 0x3FFFFFF0);
+    }
+}
+
+int32 cadr_rd (void)
+{
+return (ka_cadr[cur_cpu] & KA_CADR_DIS) | KA_CADR_RD1;
+}
+
+void cadr_wr (int32 val)
+{
+ka_cadr[cur_cpu] = val & KA_CADR_DIS;
+if (val & KA_CADR_DIS)                                  /* off: contents gone */
+    ka_ncbad[cur_cpu] = 0;
+ka_cache_upd ();
+}
+
+void cachex_wr (int32 val)
+{
+ka_ncbad[cur_cpu] = 0;                                  /* invalidated */
+ka_cache_upd ();
 }

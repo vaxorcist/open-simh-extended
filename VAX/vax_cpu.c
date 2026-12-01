@@ -3384,6 +3384,10 @@ while ((bo + lnt) > ibcnt) {                            /* until enuf bytes */
         if (ppc < 0)
             Read ((PC + ibcnt) & ~03, L_LONG, RA);
         }
+#if defined (VAX_820)
+    if (ka_cache_ctl && ADDR_IS_MEM (ppc))              /* KA820 cache off: */
+        ka_cache_ifetch ((uint32) ppc);                 /* fetch from the bus */
+#endif
     if (ibcnt == 0)                                     /* fill low */
         ibufl = ReadLP (ppc);
     else ibufh = ReadLP (ppc);                          /* or high */
