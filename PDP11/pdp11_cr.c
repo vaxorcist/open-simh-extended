@@ -100,6 +100,7 @@
     ECOs (at least) for Data Buffer status and augmented image mode.
 
   Revision History:
+   01-Dec-26    Ulli    HELP CR ATTACH (attach help routine) (HELP/SHOW audit)
    19-Jan-17    RMS     CR11 is BR6, CD11 is BR4
    14-Mar-16    RMS     Added UC15 support (CR11 only)
    23-Feb-13    JGP     Added DEC version of the 026 codepage
@@ -472,6 +473,7 @@ t_stat cr_show_eof (FILE *, UNIT *, int32, CONST void *);
 t_stat cr_set_trans (UNIT *, int32, CONST char*, void *);
 t_stat cr_show_trans (FILE *, UNIT *, int32, CONST void *);
 static t_stat cr_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+static t_stat cr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *cr_description (DEVICE *dptr);
 void cr_set_int (void);
 void cr_clr_int (void);
@@ -587,7 +589,7 @@ DEVICE cr_dev = {
     NULL, NULL, &cr_reset,
     NULL, &cr_attach, &cr_detach,
     &cr_dib, DEV_DISABLE | DEV_DIS | DFLT_QB | DEV_UBUS | DEV_DEBUG, 0,
-    NULL, NULL, NULL, &cr_help, NULL, NULL,
+    NULL, NULL, NULL, &cr_help, &cr_attach_help, NULL,
     &cr_description
     };
 
@@ -1988,6 +1990,21 @@ fprintf (st, "stop on file I/O errors.  Instead the controller signals a reader 
 fprintf (st, "to the CPU.\n");
 
 fprint_reg_help (st, dptr);
+return SCPE_OK;
+}
+
+/* ATTACH help of the card reader */
+
+static t_stat cr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH {-A|-B|-I} %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Loads a card deck from <file>; the file is always attached read-only.\n");
+fprintf (st, "    -A  the file is ASCII text\n");
+fprintf (st, "    -B  the file is column binary\n");
+fprintf (st, "    -I  the file is in card image format\n");
+fprintf (st, "  Without a switch the format follows the file extension (see HELP %s).\n", dptr->name);
+fprintf (st, "  Set the controller type before attaching a deck.\n");
 return SCPE_OK;
 }
 

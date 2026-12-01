@@ -26,6 +26,7 @@
 
    rq           MSCP disk controller
 
+   01-Dec-26    Ulli    Help text of SET RQn RA8U (HELP/SHOW audit)
    17-Nov-26    Ulli    Realism mode: SET SOUND ENABLED checks the rules on
                         a snapshot first (dry run), so that a refusal by
                         another device leaves the RQ units as they were
@@ -1756,7 +1757,7 @@ MTAB rq_mod[] = {
     { MTAB_XTD|MTAB_VUN|MTAB_VALR, RA8U_DTYPE, NULL, "RAUSER=SizeInMB",
       &rq_set_type, NULL, NULL, "Set RAUSER Disk Type and its size" },
     { MTAB_XTD|MTAB_VUN, RA8U_DTYPE, NULL, "RA8U",
-      &rq_set_type, NULL, NULL, NULL },
+      &rq_set_type, NULL, NULL, "Set the user defined disk type (as RAUSER)" },
     { MTAB_XTD|MTAB_VUN, 0, "TYPE", NULL,
       NULL, &rq_show_type, NULL, "Display device type" },
     { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "UNIT", "UNIT=val (0-65534)",

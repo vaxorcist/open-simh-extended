@@ -25,6 +25,7 @@
 
    uw           M7452 Unibus window module for VAXstation 100
 
+   01-Dec-2026  Ulli    HELP UW ATTACH (the multiplexer attach help) (HELP/SHOW audit)
    20-Feb-2023  LB      First version
 
    Related documents:
@@ -148,7 +149,7 @@ DEVICE uw_dev = {
     NULL, NULL, &uw_reset,
     NULL, &uw_attach, &uw_detach,
     &uw_dib, DEV_UBUS | DEV_DISABLE | DEV_DIS | DEV_DEBUG, 0,
-    uw_debug, NULL, NULL, NULL, NULL, NULL,
+    uw_debug, NULL, NULL, NULL, &tmxr_attach_help, NULL,
     &uw_description
     };
 

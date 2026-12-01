@@ -27,6 +27,7 @@
    tto          terminal output
    clk          100Hz and TODR clock
 
+   01-Dec-26    Ulli    HELP CLK ATTACH (attach help routine) (HELP/SHOW audit)
    18-Apr-12    RMS     Revised TTI to use clock coscheduling and
                         remove IORESET bug
    13-Jan-12    MP      Normalized the saved format of the TODR persistent 
@@ -123,6 +124,7 @@ const char *clk_description (DEVICE *dptr);
 t_stat tti_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat tto_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat clk_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 
 extern int32 sysd_hlt_enb (void);
 extern int32 fault_PC;
@@ -254,7 +256,7 @@ DEVICE clk_dev = {
     NULL, NULL, &clk_reset,
     NULL, &clk_attach, &clk_detach,
     &clk_dib, DEV_DEBUG, 0, clk_debug, 
-    NULL, NULL, &clk_help, NULL, NULL, 
+    NULL, NULL, &clk_help, &clk_attach_help, NULL, 
     &clk_description
     };
 
@@ -622,6 +624,20 @@ fprintf (st, "                      answer to the prompt for up to the SYSGEN pa
 fprintf (st, "                      TIMEPROMPTWAIT seconds.  A value of 0 for TIMEPROMPTWAIT\n");
 fprintf (st, "                      will disable the clock setting prompt.\n");
 fprint_reg_help (st, dptr);
+return SCPE_OK;
+}
+
+/* ATTACH help of the time-of-year clock (battery backup file) */
+
+t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Keeps the time-of-year clock (TODR) in <file>, a battery backup state\n");
+fprintf (st, "  file (e.g. sim> ATTACH %s TOY_CLOCK).  This selects the OS agnostic\n", dptr->name);
+fprintf (st, "  mode of the TODR described in HELP %s: with a new file the clock starts\n", dptr->name);
+fprintf (st, "  counting from 0, and it keeps its time across simulator runs.  A file\n");
+fprintf (st, "  that does not exist is created (with -E it must exist).\n");
 return SCPE_OK;
 }
 

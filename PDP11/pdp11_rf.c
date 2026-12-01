@@ -25,6 +25,7 @@
 
    rf           RF11 fixed head disk
 
+   01-Dec-26    Ulli    HELP RF ATTACH (attach help routine) (HELP/SHOW audit)
    13-Feb-17    RMS     Fixed CSR address in boot code (Paul Koning)
    23-Oct-13    RMS     Revised for new boot setup routine
    03-Sep-13    RMS     Added explicit void * cast
@@ -133,6 +134,7 @@ t_stat rf_attach (UNIT *uptr, CONST char *cptr);
 t_stat rf_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 uint32 update_rfcs (uint32 newcs, uint32 newdae);
 t_stat rf_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat rf_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *rf_description (DEVICE *dptr);
 
 /* RF11 data structures
@@ -199,7 +201,7 @@ DEVICE rf_dev = {
     NULL, NULL, &rf_reset,
     &rf_boot, &rf_attach, NULL,
     &rf_dib, DEV_DISABLE | DEV_DIS | DEV_UBUS | DEV_DEBUG, 0,
-    NULL, NULL, NULL, &rf_help, NULL, NULL,
+    NULL, NULL, NULL, &rf_help, &rf_attach_help, NULL,
     &rf_description
     };
 
@@ -561,6 +563,19 @@ text3 =
 " RF11 data files are buffered in memory; therefore, end of file and OS\n"
 " I/O errors cannot occur.\n";
 fprintf (st, "%s", text3);
+return SCPE_OK;
+}
+
+/* ATTACH help of the RF11 fixed head disk */
+
+t_stat rf_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Attaches the disk image <file> to the RF11 fixed head disk.  Its size is\n");
+fprintf (st, "  set with SET %s 1P to 8P (one to eight platters) before the ATTACH.  A\n", dptr->name);
+fprintf (st, "  file that does not exist is created (with -E it must exist, with -R it is\n");
+fprintf (st, "  read only).\n");
 return SCPE_OK;
 }
 

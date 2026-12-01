@@ -26,6 +26,7 @@
    ptr          paper tape reader
    ptp          paper tape punch
 
+   01-Dec-26    Ulli    HELP PTR ATTACH, HELP PTP ATTACH (attach help routines) (HELP/SHOW audit)
    07-Jul-05    RMS     Removed extraneous externs
    19-May-03    RMS     Revised for new conditional compilation scheme
    25-Apr-03    RMS     Revised for extended file support
@@ -60,6 +61,7 @@ t_stat ptr_wr (int32 data, int32 PA, int32 access);
 t_stat ptr_svc (UNIT *uptr);
 t_stat ptr_reset (DEVICE *dptr);
 t_stat ptr_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat ptr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *ptr_description (DEVICE *dptr);
 t_stat ptr_attach (UNIT *uptr, CONST char *ptr);
 t_stat ptr_detach (UNIT *uptr);
@@ -68,6 +70,7 @@ t_stat ptp_wr (int32 data, int32 PA, int32 access);
 t_stat ptp_svc (UNIT *uptr);
 t_stat ptp_reset (DEVICE *dptr);
 t_stat ptp_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat ptp_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *ptp_description (DEVICE *dptr);
 t_stat ptp_attach (UNIT *uptr, CONST char *ptr);
 t_stat ptp_detach (UNIT *uptr);
@@ -123,7 +126,7 @@ DEVICE ptr_dev = {
     NULL, NULL, &ptr_reset,
     NULL, &ptr_attach, &ptr_detach,
     &ptr_dib, DEV_DISABLE | PT_DIS | DEV_UBUS | DEV_QBUS, 0,
-    NULL, NULL, NULL, &ptr_help, NULL, NULL,
+    NULL, NULL, NULL, &ptr_help, &ptr_attach_help, NULL,
     &ptr_description
     };
 
@@ -174,7 +177,7 @@ DEVICE ptp_dev = {
     NULL, NULL, &ptp_reset,
     NULL, &ptp_attach, &ptp_detach,
     &ptp_dib, DEV_DISABLE | PT_DIS | DEV_UBUS | DEV_QBUS, 0,
-    NULL, NULL, NULL, &ptp_help, NULL, NULL,
+    NULL, NULL, NULL, &ptp_help, &ptp_attach_help, NULL,
     &ptp_description
     };
 
@@ -396,6 +399,16 @@ fprintf (st, "    OS I/O error  x          report error and stop\n");
 return SCPE_OK;
 }
 
+/* ATTACH help of the paper tape reader */
+
+t_stat ptr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Loads the paper tape <file> into the reader; it is read from the start.\n");
+return SCPE_OK;
+}
+
 const char *ptr_description (DEVICE *dptr)
 {
 return "PC11 paper tape reader";
@@ -417,6 +430,17 @@ fprintf (st, "    error         STOP_IOE   processed as\n");
 fprintf (st, "    not attached  1          report error and stop\n");
 fprintf (st, "                  0          out of tape\n\n");
 fprintf (st, "    OS I/O error  x          report error and stop\n");
+return SCPE_OK;
+}
+
+/* ATTACH help of the paper tape punch */
+
+t_stat ptp_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH {-N} %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  The punched tape goes to <file>.  It is added at the end of an existing\n");
+fprintf (st, "  file; with -N a new file is created (an existing one is overwritten).\n");
 return SCPE_OK;
 }
 

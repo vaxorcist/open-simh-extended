@@ -29,6 +29,7 @@
    todr         TODR clock
    tmr          interval timer
 
+   01-Dec-26    Ulli    HELP TODR ATTACH, HELP CS ATTACH (attach help routines) (HELP/SHOW audit)
    11-Nov-26    Ulli    Console floppy (CS): sound realism mode (SET SOUND
                         ENABLED): the RX01 drive of the console subsystem
                         with realistic timing (stepping, head load, rotational
@@ -251,6 +252,7 @@ const char *fl_description (DEVICE *dptr);
 t_stat tti_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat tto_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat clk_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat clk_attach (UNIT *uptr, CONST char *cptr);
 t_stat clk_detach (UNIT *uptr);
 t_stat tmr_reset (DEVICE *dptr);
@@ -266,6 +268,7 @@ t_stat fl_attach (UNIT *uptr, CONST char *cptr);
 t_stat fl_detach (UNIT *uptr);
 t_stat fl_show_drive (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat fl_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat fl_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 static double fl_rw_us (UNIT *uptr, t_bool wr);
 
 /* Realism mode (SET REALISM ENABLED): the console floppy is an RX01
@@ -389,7 +392,7 @@ DEVICE clk_dev = {
     1, 0, 8, 4, 0, 32,
     NULL, NULL, &clk_reset,
     NULL, &clk_attach, &clk_detach,
-    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, NULL, NULL, 
+    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, &clk_attach_help, NULL, 
     &clk_description
     };
 
@@ -476,7 +479,7 @@ DEVICE fl_dev = {
     1, DEV_RDX, 20, 1, DEV_RDX, 8,
     NULL, NULL, &fl_reset,
     NULL, &fl_attach, &fl_detach,
-    NULL, DEV_DEBUG, 0, fl_deb, NULL, NULL, &fl_help, NULL, NULL, 
+    NULL, DEV_DEBUG, 0, fl_deb, NULL, NULL, &fl_help, &fl_attach_help, NULL, 
     &fl_description
     };
 
@@ -834,6 +837,20 @@ fprintf (st, "                      answer to the prompt for up to the SYSGEN pa
 fprintf (st, "                      TIMEPROMPTWAIT seconds.  A value of 0 for TIMEPROMPTWAIT\n");
 fprintf (st, "                      will disable the clock setting prompt.\n");
 fprint_reg_help (st, dptr);
+return SCPE_OK;
+}
+
+/* ATTACH help of the time-of-year clock (battery backup file) */
+
+t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Keeps the time-of-year clock (TODR) in <file>, a battery backup state\n");
+fprintf (st, "  file (e.g. sim> ATTACH %s TOY_CLOCK).  This selects the OS agnostic\n", dptr->name);
+fprintf (st, "  mode of the TODR described in HELP %s: with a new file the clock starts\n", dptr->name);
+fprintf (st, "  counting from 0, and it keeps its time across simulator runs.  A file\n");
+fprintf (st, "  that does not exist is created (with -E it must exist).\n");
 return SCPE_OK;
 }
 
@@ -1392,6 +1409,18 @@ fprintf (st, "  - Sounds: those of the RX01 (sound/rx01, else the RX02's sound/r
 fprintf (st, "    same drive mechanics, else sound/default_floppy).\n");
 fprintf (st, "  - SHOW CS DRIVE shows diskette, head, track and motor; SET CS DEBUG=OPS\n");
 fprintf (st, "    traces every drive operation with its time.\n");
+return SCPE_OK;
+}
+
+/* ATTACH help of the console floppy (RX01) */
+
+t_stat fl_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Inserts the RX01 diskette image <file> (256,256 bytes) into the console\n");
+fprintf (st, "  floppy drive; DETACH removes it.  With -E the file must exist, with -R it\n");
+fprintf (st, "  is read only (see HELP %s).\n", dptr->name);
 return SCPE_OK;
 }
 

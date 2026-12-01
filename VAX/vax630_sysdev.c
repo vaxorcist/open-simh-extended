@@ -30,6 +30,8 @@
    nvr          non-volatile RAM (no registers)
    sysd         system devices
 
+   01-Dec-2026  Ulli    HELP NVR ATTACH (attach help routine) (HELP/SHOW audit)
+   01-Dec-2026  Ulli    SHOW CPU NOAUTOBOOT ends its line (known issue 156)
    08-Nov-2012  MB      First version
 */
 
@@ -145,6 +147,7 @@ t_stat nvr_ex (t_value *vptr, t_addr exta, UNIT *uptr, int32 sw);
 t_stat nvr_dep (t_value val, t_addr exta, UNIT *uptr, int32 sw);
 t_stat nvr_reset (DEVICE *dptr);
 t_stat nvr_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat nvr_attach (UNIT *uptr, CONST char *cptr);
 t_stat nvr_detach (UNIT *uptr);
 const char *nvr_description (DEVICE *dptr);
@@ -238,7 +241,7 @@ DEVICE nvr_dev = {
     1, 16, NVRAWIDTH, 4, 16, 32,
     &nvr_ex, &nvr_dep, &nvr_reset,
     NULL, &nvr_attach, &nvr_detach,
-    NULL, DEV_DEBUG, 0, nvr_debug, NULL, NULL, &nvr_help, NULL, NULL, 
+    NULL, DEV_DEBUG, 0, nvr_debug, NULL, NULL, &nvr_help, &nvr_attach_help, NULL, 
     &nvr_description
     };
 
@@ -529,6 +532,20 @@ if ((uptr->flags & UNIT_ATT) == 0) {
     wtc_set_invalid ();
     }
 return r;
+}
+
+/* ATTACH help of the non-volatile memory */
+
+t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Keeps the contents of the non-volatile memory in <file>, so that they are\n");
+fprintf (st, "  preserved across simulator runs; a successful ATTACH clears the battery-low\n");
+fprintf (st, "  indicator.  Without a file the NVR is saved and restored with the other\n");
+fprintf (st, "  memories (SAVE, RESTORE).  A file that does not exist is created (with -E\n");
+fprintf (st, "  it must exist).\n");
+return SCPE_OK;
 }
 
 const char *nvr_description (DEVICE *dptr)
@@ -955,9 +972,13 @@ ka_hltenab = val;
 return SCPE_OK;
 }
 
+/* Shows the autoboot state: the AUTOBOOT item (match 0) in the plain SHOW CPU
+   and by name, the NOAUTOBOOT item (match 1, MTAB_NMO) by name only; SCP adds
+   no line end to an MTAB_NMO item, so that one ends its line itself. */
+
 t_stat sysd_show_halt (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
-fprintf(st, "%s", ka_hltenab ? "NOAUTOBOOT" : "AUTOBOOT");
+fprintf(st, "%s%s", ka_hltenab ? "NOAUTOBOOT" : "AUTOBOOT", (val == 1) ? "\n" : "");
 return SCPE_OK;
 }
 

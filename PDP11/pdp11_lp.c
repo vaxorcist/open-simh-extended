@@ -25,6 +25,7 @@
 
    lpt          LP11 line printer
 
+   01-Dec-26    Ulli    HELP LPT ATTACH (attach help routine) (HELP/SHOW audit)
    20-Mar-21    RMS     Reverted use of ftell for pipe compatibility
    19-Jan-07    RMS     Added UNIT_TEXT flag
    07-Jul-05    RMS     Removed extraneous externs
@@ -62,6 +63,7 @@ t_stat lpt_reset (DEVICE *dptr);
 t_stat lpt_attach (UNIT *uptr, CONST char *ptr);
 t_stat lpt_detach (UNIT *uptr);
 t_stat lpt_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat lpt_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *lpt_description (DEVICE *dptr);
 
 /* LPT data structures
@@ -111,7 +113,7 @@ DEVICE lpt_dev = {
     NULL, NULL, &lpt_reset,
     NULL, &lpt_attach, &lpt_detach,
     &lpt_dib, DEV_DISABLE | DEV_UBUS | DEV_QBUS, 0,
-    NULL, NULL, NULL, &lpt_help, NULL, NULL, 
+    NULL, NULL, NULL, &lpt_help, &lpt_attach_help, NULL, 
     &lpt_description
     };
 
@@ -219,6 +221,17 @@ fprintf (st, "    error         STOP_IOE   processed as\n");
 fprintf (st, "    not attached  1          out of paper\n");
 fprintf (st, "                  0          disk not ready\n\n");
 fprintf (st, "    OS I/O error  x          report error and stop\n");
+return SCPE_OK;
+}
+
+/* ATTACH help of the line printer */
+
+t_stat lpt_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH {-N} %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  The printer output goes to <file>.  It is added at the end of an existing\n");
+fprintf (st, "  file; with -N a new file is created (an existing one is overwritten).\n");
 return SCPE_OK;
 }
 

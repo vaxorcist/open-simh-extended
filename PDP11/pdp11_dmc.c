@@ -30,6 +30,11 @@
 
   Modification history:
 
+  01-Dec-26  Ulli Every setting in the plain SHOW of a line (MODE,
+                  TRIBUTARY, BOOTUNIT, POWERONBOOT, REMOTELOAD, PROGRAM,
+                  BOOTOFFSET, PASSWORD, CORRUPTION), as the DUP and DU show
+                  theirs; the DMC's SHOW name CORRUPTION (was CORRUPT, while
+                  SET takes CORRUPTION); no stray line ends (known issue 154)
   01-Dec-26  Ulli ATTACH DMCn/DMPn/DMVn LOOPBACK (a loopback test connector):
                   no PEER or port needed, also a DMP/DMV listens on no hub;
                   the connector stays while the program switches the
@@ -1662,22 +1667,22 @@ REG dmv_reg[] = {
    number switches, ponsw the power-on boot and rldsw the remote load detect
    switch, pk1 and pk2 the two packs. */
 #define DMX_SWITCH_MTAB(modesw, unitsw, unitrange, ponsw, rldsw, pk1, pk2)                                    \
-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "MODE",                                                        \
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "MODE",                                                        \
       "MODE={SOFTWARE|HDXDMC|FDXDMC|HDXPOINT|FDXPOINT|HDXCONTROL|FDXCONTROL|HDXTRIBUTARY|FDXTRIBUTARY}",      \
         &dmv_set_mode, &dmv_show_mode, NULL, "Mode switches " modesw },                                       \
-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "TRIBUTARY", "TRIBUTARY=n (0-255)",                            \
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "TRIBUTARY", "TRIBUTARY=n (0-255)",                            \
         &dmv_set_tributary, &dmv_show_tributary, NULL, "Tributary address/password switches " pk2 },         \
-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "BOOTUNIT", "BOOTUNIT=" unitrange,                             \
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "BOOTUNIT", "BOOTUNIT=" unitrange,                             \
         &dmv_set_bootunit, &dmv_show_bootunit, NULL, "Unit number for booting, " unitsw },                   \
-    { MTAB_XTD|MTAB_VUN|MTAB_NMO, DMX_SW_POWERON, "POWERONBOOT", "POWERONBOOT",                               \
+    { MTAB_XTD|MTAB_VUN, DMX_SW_POWERON, "POWERONBOOT", "POWERONBOOT",                                        \
         &dmv_set_bootswitch, &dmv_show_bootswitch, NULL, "Power-on boot, " ponsw },                           \
     { MTAB_XTD|MTAB_VUN, DMX_SW_POWERON|DMX_SW_NO, NULL, "NOPOWERONBOOT",                                     \
         &dmv_set_bootswitch, NULL, NULL, "No power-on boot, " ponsw },                                        \
-    { MTAB_XTD|MTAB_VUN|MTAB_NMO, DMX_SW_REMOTELOAD, "REMOTELOAD", "REMOTELOAD",                              \
+    { MTAB_XTD|MTAB_VUN, DMX_SW_REMOTELOAD, "REMOTELOAD", "REMOTELOAD",                                       \
         &dmv_set_bootswitch, &dmv_show_bootswitch, NULL, "Remote load detect, " rldsw },                      \
     { MTAB_XTD|MTAB_VUN, DMX_SW_REMOTELOAD|DMX_SW_NO, NULL, "NOREMOTELOAD",                                   \
         &dmv_set_bootswitch, NULL, NULL, "No remote load detect, " rldsw },                                   \
-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "PROGRAM", "PROGRAM={SECONDARY|TERTIARY|SYSTEM}",              \
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "PROGRAM", "PROGRAM={SECONDARY|TERTIARY|SYSTEM}",                       \
         &dmv_set_program, &dmv_show_program, NULL, "MOP program type the boot requests (not a switch)" },     \
     { MTAB_XTD|MTAB_VUN|MTAB_NMO, 0, "SWITCHES", NULL,                                                        \
         NULL, &dmv_show_switches, NULL, "Display the switch packs " pk1 " and " pk2 " and the boot state" }
@@ -1706,7 +1711,7 @@ MTAB dmc_mod[] = {
         NULL, &dmc_showddcmp, NULL, "Display DDCMP state information" },
     { MTAB_XTD|MTAB_VDV,          0, "CONNECTPOLL", "CONNECTPOLL=seconds",
         &dmc_setconnectpoll, &dmc_showconnectpoll, (void *) &dmc_connect_poll, "Display connection poll interval" },
-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "CORRUPT", "CORRUPTION=factor (0=uncorrupted)" ,
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "CORRUPTION", "CORRUPTION=factor (0=uncorrupted)" ,
       &dmc_setcorrupt, &dmc_showcorrupt, NULL, "Display corruption factor (0.1% of packets)" },
     { MTAB_XTD|MTAB_VDV|MTAB_VALR,        020, "ADDRESS", "ADDRESS",
         &set_addr, &show_addr, NULL, "Bus address" },
@@ -1716,11 +1721,11 @@ MTAB dmc_mod[] = {
       NULL, &tmxr_show_sync, NULL, "Display attachable DDCMP synchronous links" },
     /* DMC11 (line unit switch packs 2 and 3) and DMR11 (E121 and E134):
        the switches of the remote load detect boot */
-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "BOOTOFFSET", "BOOTOFFSET=n (octal 0-377)",
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "BOOTOFFSET", "BOOTOFFSET=n (octal 0-377)",
         &dmr_set_switchbyte, &dmr_show_switchbyte, NULL, "Boot ROM offset (DMC11 pack 3: words, DMR11 E121: bytes from 173000)" },
-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 1, "PASSWORD", "PASSWORD=n (octal 0-377; 377: no remote load detect)",
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 1, "PASSWORD", "PASSWORD=n (octal 0-377; 377: no remote load detect)",
         &dmr_set_switchbyte, &dmr_show_switchbyte, NULL, "Remote load detect password (DMC11 pack 2, DMR11 E134)" },
-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "PROGRAM", "PROGRAM={SECONDARY|TERTIARY|SYSTEM}",
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "PROGRAM", "PROGRAM={SECONDARY|TERTIARY|SYSTEM}",
         &dmv_set_program, &dmv_show_program, NULL, "MOP program type the board's own load requests (not a switch)" },
     { MTAB_XTD|MTAB_VUN|MTAB_NMO, 0, "SWITCHES", NULL,
         NULL, &dmv_show_switches, NULL, "Display the switch packs and the boot state" },
@@ -1745,7 +1750,7 @@ MTAB dmp_mod[] = {
         NULL, &dmc_showddcmp, NULL, "Display DDCMP state information" },
     { MTAB_XTD|MTAB_VDV,          0, "CONNECTPOLL", "CONNECTPOLL=seconds",
         &dmc_setconnectpoll, &dmc_showconnectpoll, (void *) &dmp_connect_poll, "Display connection poll interval" },
-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "CORRUPTION", "CORRUPTION=factor (0=uncorrupted)" ,
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "CORRUPTION", "CORRUPTION=factor (0=uncorrupted)" ,
       &dmc_setcorrupt, &dmc_showcorrupt, NULL, "Display corruption factor (0.1% of packets)" },
     { MTAB_XTD|MTAB_VDV|MTAB_VALR,        020, "ADDRESS", "ADDRESS",
         &set_addr, &show_addr, NULL, "Bus address" },
@@ -1776,7 +1781,7 @@ MTAB dmv_mod[] = {
         &dmc_setconnectpoll, &dmc_showconnectpoll, (void *) &dmp_connect_poll, "Display connection poll interval" },
     /* as on the DMP: the corruption troll for this line (shares dmp_corruption,
        since the DMP and DMV devices share their lines) */
-    { MTAB_XTD|MTAB_VUN|MTAB_VALR|MTAB_NMO, 0, "CORRUPTION", "CORRUPTION=factor (0=uncorrupted)" ,
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "CORRUPTION", "CORRUPTION=factor (0=uncorrupted)" ,
       &dmc_setcorrupt, &dmc_showcorrupt, NULL, "Display corruption factor (0.1% of packets)" },
     { MTAB_XTD|MTAB_VDV|MTAB_VALR,        020, "ADDRESS", "ADDRESS",
         &set_addr, &show_addr, NULL, "Bus address" },
@@ -2493,7 +2498,8 @@ const char helpDmvSet[] =
     " be set:\n"
     " %9s.\n"
     " The bus address and vector are set with SET %D ADDRESS and SET %D\n"
-    " VECTOR.\n"
+    " VECTOR.  SHOW %U lists the switch settings and PROGRAM with the line's\n"
+    " other settings.\n"
     "\n"
     "+sim> SHOW %U SWITCHES\n"
     "\n"
@@ -2522,7 +2528,8 @@ const char helpDmrSet[] =
     " load (see Booting).  The DMR11's E121 SW9 (DMC11 line compatible),\n"
     " E121 SW10 (line speed) and E134 SW9 (auto answer) have no effect in the\n"
     " simulation; E134 SW10 is the microdiagnostics switch: SET %U\n"
-    " MICRODIAG=ENABLE is the switch OFF.\n"
+    " MICRODIAG=ENABLE is the switch OFF.  SHOW %U lists the three settings\n"
+    " with the line's other settings.\n"
     "\n"
     "+sim> SHOW %U SWITCHES\n"
     "\n"
@@ -2539,7 +2546,7 @@ const char helpMid[] =
     " The troll selects messages with a probablility selected by the SET %U\n"
     " CORRUPTION command.  The units are 0.1%%; that is, a value of 1 means that\n"
     " every message has a 1/1000 chance of being selected to be corrupted\n"
-    " or discarded.\n"
+    " or discarded.  SHOW %U (or SHOW %U CORRUPTION) displays the factor.\n"
      /****************************************************************************/
 #define DMC_HLP_ATTACH "Configuration Attach"
     "2 Attach\n"
@@ -2741,7 +2748,7 @@ const char helpMonitor[] =
     " The troll selects messages with a probablility selected by the SET %U\n"
     " CORRUPTION command.  The units are 0.1%%; that is, a value of 1 means that\n"
     " every message has a 1/1000 chance of being selected to be corrupted\n"
-    " or discarded.\n"
+    " or discarded.  SHOW %U (or SHOW %U CORRUPTION) displays the factor.\n"
     ;
 const char helpMp[] =
     "1 Multipoint\n"
@@ -6376,9 +6383,9 @@ const DMX_BOARD *b;
 
 DMX_UNIT_BOARD (uptr, controller, b);
 if (dmv_mode_from_switches (controller))
-    fprintf (st, "MODE=%s\n", dmv_mode_names[dmv_switch_mode (controller)]);
+    fprintf (st, "mode=%s", dmv_mode_names[dmv_switch_mode (controller)]);
 else
-    fprintf (st, "MODE=SOFTWARE\n");
+    fprintf (st, "mode=SOFTWARE");
 return SCPE_OK;
 }
 
@@ -6407,7 +6414,7 @@ CTLR *controller;
 const DMX_BOARD *b;
 
 DMX_UNIT_BOARD (uptr, controller, b);
-fprintf (st, "TRIBUTARY=%d\n", dmv_switch_address (controller));
+fprintf (st, "tributary=%d", dmv_switch_address (controller));
 return SCPE_OK;
 }
 
@@ -6442,7 +6449,7 @@ CTLR *controller;
 const DMX_BOARD *b;
 
 DMX_UNIT_BOARD (uptr, controller, b);
-fprintf (st, "BOOTUNIT=%d\n", (*dmx_pack (controller, 0) & b->m_unit) >> b->v_unit);
+fprintf (st, "bootunit=%d", (*dmx_pack (controller, 0) & b->m_unit) >> b->v_unit);
 return SCPE_OK;
 }
 
@@ -6473,7 +6480,7 @@ CTLR *controller;
 const DMX_BOARD *b;
 
 DMX_UNIT_BOARD (uptr, controller, b);
-fprintf (st, "PROGRAM=%s\n", dmv_program_names[*dmx_program (controller) % 3]);
+fprintf (st, "program=%s", dmv_program_names[*dmx_program (controller) % 3]);
 return SCPE_OK;
 }
 
@@ -6517,9 +6524,9 @@ const DMX_BOARD *b;
 
 DMX_UNIT_BOARD (uptr, controller, b);
 if (val == DMX_SW_POWERON)
-    fprintf (st, "%sPOWERONBOOT\n", dmx_poweron (controller) ? "" : "NO");
+    fprintf (st, "%spoweronboot", dmx_poweron (controller) ? "" : "no");
 else
-    fprintf (st, "%sREMOTELOAD\n", dmx_remoteload (controller) ? "" : "NO");
+    fprintf (st, "%sremoteload", dmx_remoteload (controller) ? "" : "no");
 return SCPE_OK;
 }
 
@@ -6552,7 +6559,7 @@ CTLR *controller;
 const DMX_BOARD *b;
 
 DMX_UNIT_BOARD (uptr, controller, b);
-fprintf (st, "%s=%03o\n", val ? "PASSWORD" : "BOOTOFFSET", *dmx_pack (controller, val) & 0xFF);
+fprintf (st, "%s=%03o", val ? "password" : "bootoffset", *dmx_pack (controller, val) & 0xFF);
 return SCPE_OK;
 }
 

@@ -56,6 +56,7 @@ t_stat nvr_ex (t_value *vptr, t_addr exta, UNIT *uptr, int32 sw);
 t_stat nvr_dep (t_value val, t_addr exta, UNIT *uptr, int32 sw);
 t_stat nvr_reset (DEVICE *dptr);
 t_stat nvr_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat nvr_attach (UNIT *uptr, CONST char *cptr);
 t_stat nvr_detach (UNIT *uptr);
 const char *nvr_description (DEVICE *dptr);
@@ -113,7 +114,7 @@ DEVICE nvr_dev = {
     1, 16, NVRAWIDTH, 4, 16, 8,
     &nvr_ex, &nvr_dep, &nvr_reset,
     NULL, &nvr_attach, &nvr_detach,
-    NULL, 0, 0, NULL, NULL, NULL, &nvr_help, NULL, NULL,
+    NULL, 0, 0, NULL, NULL, NULL, &nvr_help, &nvr_attach_help, NULL,
     &nvr_description
     };
 
@@ -350,6 +351,20 @@ if ((uptr->flags & UNIT_ATT) == 0) {
     wtc_set_invalid ();
     }
 return r;
+}
+
+/* ATTACH help of the non-volatile memory */
+
+t_stat nvr_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Keeps the contents of the non-volatile memory in <file>, so that they are\n");
+fprintf (st, "  preserved across simulator runs; a successful ATTACH clears the battery-low\n");
+fprintf (st, "  indicator.  Without a file the NVR is saved and restored with the other\n");
+fprintf (st, "  memories (SAVE, RESTORE).  A file that does not exist is created (with -E\n");
+fprintf (st, "  it must exist).\n");
+return SCPE_OK;
 }
 
 const char *nvr_description (DEVICE *dptr)

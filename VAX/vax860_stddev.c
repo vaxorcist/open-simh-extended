@@ -30,6 +30,7 @@
    todr         TODR clock
    tmr          interval timer
 
+   01-Dec-2026  Ulli    HELP TODR ATTACH, HELP CS ATTACH (attach help routines) (HELP/SHOW audit)
    26-Dec-2012  MB      First Version
    12-Nov-2026  Ulli    Console RL02 (CS): realism mode (SET SOUND
                         ENABLED): LOAD button (SET CS ONLINE/OFFLINE, spin-up
@@ -317,6 +318,7 @@ const char *rlcs_description (DEVICE *dptr);
 t_stat tti_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat tto_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat clk_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat clk_attach (UNIT *uptr, CONST char *cptr);
 t_stat clk_detach (UNIT *uptr);
 t_stat tmr_reset (DEVICE *dptr);
@@ -326,6 +328,7 @@ t_stat rlcs_detach (UNIT *uptr);
 t_stat rlcs_set_online (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 t_stat rlcs_show_spindle (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat rlcs_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat rlcs_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 static t_bool rlcs_ready (void);
 static void rlcs_rlz_start (const char *what);
 static void rlcs_on_ready (UNIT *uptr);
@@ -445,7 +448,7 @@ DEVICE clk_dev = {
     1, 0, 8, 4, 0, 32,
     NULL, NULL, &clk_reset,
     NULL, &clk_attach, &clk_detach,
-    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, NULL, NULL, 
+    NULL, DEV_DEBUG, 0, todr_deb, NULL, NULL, &clk_help, &clk_attach_help, NULL, 
     &clk_description
     };
 
@@ -534,7 +537,7 @@ DEVICE rlcs_dev = {
     1, 10, 24, 1, 16, 16,
     NULL, NULL, &rlcs_reset,
     NULL, &rlcs_attach, &rlcs_detach,
-    NULL, DEV_DEBUG, 0, rlcs_deb, NULL, NULL, &rlcs_help, NULL, NULL, 
+    NULL, DEV_DEBUG, 0, rlcs_deb, NULL, NULL, &rlcs_help, &rlcs_attach_help, NULL, 
     &rlcs_description
     };
 
@@ -1020,6 +1023,20 @@ fprint_reg_help (st, dptr);
 return SCPE_OK;
 }
 
+/* ATTACH help of the time-of-year clock (battery backup file) */
+
+t_stat clk_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Keeps the time-of-year clock (TODR) in <file>, a battery backup state\n");
+fprintf (st, "  file (e.g. sim> ATTACH %s TOY_CLOCK).  This selects the OS agnostic\n", dptr->name);
+fprintf (st, "  mode of the TODR described in HELP %s: with a new file the clock starts\n", dptr->name);
+fprintf (st, "  counting from 0, and it keeps its time across simulator runs.  A file\n");
+fprintf (st, "  that does not exist is created (with -E it must exist).\n");
+return SCPE_OK;
+}
+
 const char *clk_description (DEVICE *dptr)
 {
 return "time of year clock";
@@ -1421,6 +1438,19 @@ sim_cancel (&rlcs_unit);                                /* deactivate unit */
 sim_spindle_init (&rlcs_spindle, &rlcs_unit, &rlcs_spinup_ms, &rlcs_spindown_ms,
                   &rlcs_on_ready, NULL, SND_GRP_DISK, RLCS_SPIN_GAIN);  /* (once) */
 sim_sound_register_storage (&rlcs_dev);                 /* not DEV_DISK (no sim_disk) */
+return SCPE_OK;
+}
+
+/* ATTACH help of the console RL02 */
+
+t_stat rlcs_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH %s <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Loads the RL02 cartridge image <file> (10,485,760 bytes) into the console\n");
+fprintf (st, "  RL02 drive; DETACH removes it.  With -Y a new image gets the DEC standard\n");
+fprintf (st, "  bad block table, with -R it is read only.  In the realism mode the drive\n");
+fprintf (st, "  then waits for SET %s ONLINE (see HELP %s).\n", dptr->name, dptr->name);
 return SCPE_OK;
 }
 

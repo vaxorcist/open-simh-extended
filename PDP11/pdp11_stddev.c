@@ -26,6 +26,7 @@
    tti,tto      DL11 terminal input/output
    clk          KW11L (and other) line frequency clock
 
+   01-Dec-26    Ulli    Help texts of SET CLK 50HZ/60HZ; TTI and TTO descriptions (HELP/SHOW audit)
    22-Nov-26    Claude  Console DL11 maintenance loopback (XCSR<2>); a reset
                         lets the character being sent go out; the TTI debug
                         line prints non-printable characters as '.'
@@ -108,6 +109,8 @@ t_stat clk_reset (DEVICE *dptr);
 t_stat clk_set_freq (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 t_stat clk_show_freq (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 const char *clk_description (DEVICE *dptr);
+const char *tti_description (DEVICE *dptr);
+const char *tto_description (DEVICE *dptr);
 
 
 /* TTI data structures
@@ -173,7 +176,8 @@ DEVICE tti_dev = {
     1, 10, 31, 1, 8, 8,
     NULL, NULL, &tti_reset,
     NULL, NULL, NULL,
-    &tti_dib, DEV_DEBUG | DEV_UBUS | DEV_QBUS | DEV_DISABLE, 0, tti_debug
+    &tti_dib, DEV_DEBUG | DEV_UBUS | DEV_QBUS | DEV_DISABLE, 0, tti_debug,
+    NULL, NULL, NULL, NULL, NULL, &tti_description
     };
 
 /* TTO data structures
@@ -225,7 +229,8 @@ DEVICE tto_dev = {
     1, 10, 31, 1, 8, 8,
     NULL, NULL, &tto_reset,
     NULL, NULL, NULL,
-    &tto_dib, DEV_UBUS | DEV_QBUS | DEV_DISABLE
+    &tto_dib, DEV_UBUS | DEV_QBUS | DEV_DISABLE, 0, NULL,
+    NULL, NULL, NULL, NULL, NULL, &tto_description
     };
 
 /* CLK data structures
@@ -266,9 +271,9 @@ REG clk_reg[] = {
 
 MTAB clk_mod[] = {
     { MTAB_XTD|MTAB_VDV, 50, NULL, "50HZ",
-      &clk_set_freq, NULL, NULL },
+      &clk_set_freq, NULL, NULL, "Set the line clock to 50 Hz" },
     { MTAB_XTD|MTAB_VDV, 60, NULL, "60HZ",
-      &clk_set_freq, NULL, NULL },
+      &clk_set_freq, NULL, NULL, "Set the line clock to 60 Hz" },
     { MTAB_XTD|MTAB_VDV, 0, "FREQUENCY", NULL,
       NULL, &clk_show_freq, NULL },
     { MTAB_XTD|MTAB_VDV, 0, "ADDRESS", NULL,
@@ -619,6 +624,16 @@ t_stat clk_show_freq (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
 fprintf (st, "%dHz", clk_tps);
 return SCPE_OK;
+}
+
+const char *tti_description (DEVICE *dptr)
+{
+return "console terminal input";
+}
+
+const char *tto_description (DEVICE *dptr)
+{
+return "console terminal output";
 }
 
 const char *clk_description (DEVICE *dptr)

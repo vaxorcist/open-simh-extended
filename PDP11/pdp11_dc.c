@@ -25,6 +25,7 @@
 
    dci,dco    DC11 terminal input/output
 
+   01-Dec-2026  Ulli    Help texts of the parity and dataset settings (HELP/SHOW audit)
    11-Oct-2013  RMS     Poll DCI immediately after attach to pick up connect
    18-Apr-2012  RMS     Modified to use clock coscheduling
    17-Aug-2011  RMS     Added AUTOCONFIGURE modifier
@@ -241,11 +242,11 @@ MTAB dco_mod[] = {
     { TT_MODE, TT_MODE_7B, "7b", "7B", NULL, NULL, NULL, "7 bit mode" },
     { TT_MODE, TT_MODE_8B, "8b", "8B", NULL, NULL, NULL, "8 bit mode" },
     { TT_MODE, TT_MODE_7P, "7p", "7P", NULL, NULL, NULL, "7 bit mode - non printing suppressed" },
-    { DCX_OPAR+DCX_EPAR, 0,        "no parity",   "NOPARITY",   NULL },
-    { DCX_OPAR+DCX_EPAR, DCX_OPAR, "odd parity",  "ODDPARITY",  NULL },
-    { DCX_OPAR+DCX_EPAR, DCX_EPAR, "even parity", "EVENPARITY", NULL },
-    { DCX_MDM, 0,       "no dataset", "NODATASET", NULL },
-    { DCX_MDM, DCX_MDM, "dataset",    "DATASET",   NULL },
+    { DCX_OPAR+DCX_EPAR, 0,        "no parity",   "NOPARITY",   NULL, NULL, NULL, "No parity" },
+    { DCX_OPAR+DCX_EPAR, DCX_OPAR, "odd parity",  "ODDPARITY",  NULL, NULL, NULL, "Odd parity" },
+    { DCX_OPAR+DCX_EPAR, DCX_EPAR, "even parity", "EVENPARITY", NULL, NULL, NULL, "Even parity" },
+    { DCX_MDM, 0,       "no dataset", "NODATASET", NULL, NULL, NULL, "No modem control (dataset) signals" },
+    { DCX_MDM, DCX_MDM, "dataset",    "DATASET",   NULL, NULL, NULL, "Modem control (dataset) signals" },
     { MTAB_XTD|MTAB_VUN, 1, NULL, "DISCONNECT",
         &tmxr_dscln, NULL, &dcx_desc, "Disconnect a specific line" },
     { MTAB_XTD|MTAB_VUN|MTAB_NC, 0, NULL, "LOG=file",

@@ -25,6 +25,7 @@
 
    tc           TC11/TU56 DECtape
 
+   01-Dec-26    Ulli    HELP TC ATTACH (attach help routine) (HELP/SHOW audit)
    15-Mar-17    RMS     Fixed to defer error interrupts (Paul Koning)
    14-Mar-17    RMS     Fixed spurious interrupt when setting GO (Paul Koning)
    04-Dec-16    RMS     Revised to model TCCM correctly (Josh Dersch)
@@ -313,6 +314,7 @@ int32 dt_gethdr (UNIT *uptr, int32 blk, int32 relpos);
 t_stat dt_set_writelock (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 t_stat dt_show_writelock (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat dt_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat dt_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *dt_description (DEVICE *dptr);
 
 /* DT data structures
@@ -407,7 +409,7 @@ DEVICE dt_dev = {
     NULL, NULL, &dt_reset,
     &dt_boot, &dt_attach, &dt_detach,
     &dt_dib, DEV_DISABLE | DEV_DIS | DEV_UBUS | DEV_DEBUG, 0,
-    dt_deb, NULL, NULL, &dt_help, NULL, NULL,
+    dt_deb, NULL, NULL, &dt_help, &dt_attach_help, NULL,
     &dt_description
     };
 
@@ -1562,6 +1564,21 @@ text2 =
 "\n"
 " Acceleration time is set to 75% of deceleration time.\n";
 fprintf (st, "%s", text2);
+return SCPE_OK;
+}
+
+/* ATTACH help of the TC11 DECtape */
+
+t_stat dt_attach_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "ATTACH {-T|-F|-A} %sn <file>\n", dptr->name);
+fprintf (st, "\n");
+fprintf (st, "  Mounts the DECtape image <file> on drive n.  The image is taken as PDP-11\n");
+fprintf (st, "  format unless a switch says otherwise:\n");
+fprintf (st, "    -T  PDP-8 format\n");
+fprintf (st, "    -F  18b format\n");
+fprintf (st, "    -A  format chosen by the file size\n");
+fprintf (st, "  With -R the tape is read only.\n");
 return SCPE_OK;
 }
 

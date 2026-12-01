@@ -382,7 +382,7 @@ DEVICE rd_dev = {
     NULL, NULL, &rd_reset,
     NULL, &rd_attach, &rd_detach,
     &rd_dib, DEV_DEBUG | RD_FLAGS, 0,
-    rd_debug, NULL, NULL, &rd_help, NULL, NULL,
+    rd_debug, NULL, NULL, &rd_help, &sim_disk_attach_help, NULL,
     &rd_description
     };
 
