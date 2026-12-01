@@ -1,0 +1,883 @@
+From 53bf3e31b6cfd145fe7af5ecd0ca8d20ae8b8942 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 10:08:13 +0100
+Subject: Loopback connectors and maintenance loops (known issues 146-151)
+
+sim_tmxr: a line's loopback has two sources, the connector of
+ATTACH ...,Loopback (until DETACH) and the device's own maintenance loop
+(tmxr_set_line_loopback); the line is looped while either is on, so a
+device reset or a maintenance mode change no longer removes the connector.
+A connector loops the modem leads as DEC's H325 (DTR to DSR and RI, RTS to
+CTS and DCD).  SHOW names a connector-only line; the attach string keeps
+it.
+
+DMC/DMR/DMP/DMV: ATTACH <unit> LOOPBACK needs no PEER or port (a DMP/DMV
+opens no hub); the DMC11/DMR11 LU LOOP bit only drives the device loop.
+DU11/DUV11: SET CONNECTOR=H315|H325|DEFAULT (DU11 H315, DUV11 H325), the
+external loop mode has the H315A.  DZ11: CSR MAINT turns the lines around;
+a connector line shows carrier and ring together, a DTR drop reaches it.
+DL11 lines: transmitter maintenance bit.  DH11: SCR maintenance bit.
+DHU11/DHV11: automatic echo and remote loopback.  HELP of DMC/DMP/DMV, DUP,
+DU/DUV, DZ, DLI, VH, DMF, DMB and the multiplexer attach help.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SuavtcfNXddpPXVkZBYnBh
+---
+ PDP11/pdp11_dh.c  |  21 ++++++++-
+ PDP11/pdp11_dl.c  |  28 +++++++++--
+ PDP11/pdp11_dmc.c |  42 ++++++++++++++++-
+ PDP11/pdp11_dup.c |  14 ++++++
+ PDP11/pdp11_duv.c | 117 +++++++++++++++++++++++++++++++++++++++++++---
+ PDP11/pdp11_dz.c  |  50 ++++++++++++++++++--
+ PDP11/pdp11_vh.c  |  28 +++++++++++
+ VAX/vax_dmb.c     |   6 +++
+ VAX/vax_dmf.c     |   5 ++
+ sim_tmxr.c        |  81 +++++++++++++++++++++++++++-----
+ sim_tmxr.h        |   5 +-
+ 11 files changed, 367 insertions(+), 30 deletions(-)
+
+diff --git a/PDP11/pdp11_dh.c b/PDP11/pdp11_dh.c
+index f22affdc..aa1e9a85 100644
+--- a/PDP11/pdp11_dh.c
++++ b/PDP11/pdp11_dh.c
+@@ -24,6 +24,13 @@
+    in this Software without prior written authorization from the authors.
+ */
+ 
++/* 01-Dec-26  Ulli  Maintenance bit (SCR bit 9): the 16 lines are turned
++                    around, a transmitted character becomes the next
++                    received character of its line (the DH11 manual: the
++                    transmitted data leads are looped to the received data
++                    leads); input from the lines is dropped meanwhile
++                    (known issue 150) */
++
+ #include "pdp11_defs.h"
+ #include "sim_tmxr.h"
+ 
+@@ -287,6 +294,8 @@ t_stat dh_input_svc(UNIT *uptr)
+ 
+   for (i = 0; i < DH_LINES; i++) {
+     ch = tmxr_getc_ln (&dh_ldsc[i]);
++    if (dh_scr & MAINT)                 /* maintenance: the lines' input */
++      ch = 0;                           /*   is not connected */
+     if (ch & TMXR_VALID) {
+       ch &= (1 << ((dh_lpr[i] & 3) + 5)) - 1;
+       dh_nrcr = ch | (i << 8) | DPR;
+@@ -316,7 +325,17 @@ t_stat dh_output_svc(UNIT *uptr)
+       continue;
+     ch = RdMemB (dh_car[i]);
+     ch &= (1 << ((dh_lpr[i] & 3) + 5)) - 1;
+-    if (tmxr_putc_ln (&dh_ldsc[i], ch) != SCPE_STALL) {
++    if (dh_scr & MAINT) {               /* maintenance: the character is */
++      if (dh_nrcr & DPR)                /*   received on its own line; */
++        continue;                       /*   wait until the last one is read */
++      dh_nrcr = ch | (i << 8) | DPR;
++      dh_scr |= RI;
++      if (dh_scr & RIE)
++        SET_INT (DHRX);
++      sim_debug(DBG_IO, &dh_dev, "Maintenance loop character %03o line %d\n", ch, i);
++      }
++    if ((dh_scr & MAINT) ||
++        (tmxr_putc_ln (&dh_ldsc[i], ch) != SCPE_STALL)) {
+       sim_debug(DBG_IO, &dh_dev, "Output character %03o line %d\n", ch, i);
+       dh_car[i]++;
+       dh_car[i] &= 0777777;
+diff --git a/PDP11/pdp11_dl.c b/PDP11/pdp11_dl.c
+index 59737104..368a780f 100644
+--- a/PDP11/pdp11_dl.c
++++ b/PDP11/pdp11_dl.c
+@@ -25,6 +25,11 @@
+ 
+    dli,dlo      DL11 terminal input/output
+ 
++   01-Dec-2026  Ulli    Maintenance bit (XCSR bit 2): the transmitted character
++                        goes to the line's own receiver (done, overrun,
++                        interrupt) instead of the line, and the line's input
++                        is dropped while it is set, as on the console DL11
++                        (known issues 107, 150); HELP
+    11-Oct-2013  RMS     Poll DLI immediately after attach to pick up connect
+    18-Apr-2012  RMS     Modified to use clock coscheduling
+    17-Aug-2011  RMS     Added AUTOCONFIGURE modifier
+@@ -74,7 +79,7 @@
+ #define DLIBUF_OVR      0040000
+ #define DLIBUF_RBRK     0020000
+ #define DLIBUF_RD       (DLIBUF_ERR|DLIBUF_OVR|DLIBUF_RBRK|0377)
+-#define DLOCSR_MNT      0000004                         /* maint, RWNI */
++#define DLOCSR_MNT      0000004                         /* maint: transmitter into receiver */
+ #define DLOCSR_XBR      0000001                         /* xmit brk, RWNI */
+ #define DLOCSR_RD       (CSR_DONE|CSR_IE|DLOCSR_MNT|DLOCSR_XBR)
+ #define DLOCSR_WR       (CSR_IE|DLOCSR_MNT|DLOCSR_XBR)
+@@ -397,7 +402,8 @@ for (ln = 0; ln < DLX_LINES; ln++) {                    /* loop thru lines */
+         if ((dli_csr[ln] & CSR_DONE) &&                 /* input still pending and < 500ms? */
+             ((sim_os_msec () - dli_buftime[ln]) < 500))
+             continue;
+-        if ((temp = tmxr_getc_ln (&dlx_ldsc[ln]))) {    /* get char */
++        if ((temp = tmxr_getc_ln (&dlx_ldsc[ln])) &&    /* get char (dropped while */
++            !(dlo_csr[ln] & DLOCSR_MNT)) {              /*   in maintenance mode) */
+             if (temp & SCPE_BREAK)                      /* break? */
+                 c = DLIBUF_ERR|DLIBUF_RBRK;
+             else c = sim_tt_inpcvt (temp, TT_GET_MODE (dlo_unit[ln].flags));
+@@ -433,7 +439,17 @@ int32 ln = uptr - dlo_unit;                             /* line # */
+ 
+ sim_debug(DBG_TRC, &dlo_dev, "dlo_svc()\n");
+ 
+-if (dlx_ldsc[ln].conn) {                                /* connected? */
++if (dlo_csr[ln] & DLOCSR_MNT) {                         /* maintenance: the character */
++    c = dlo_buf[ln] & 0377;                             /* goes into the line's own */
++    if (dli_csr[ln] & CSR_DONE)                         /* receiver, not to the line */
++        c |= DLIBUF_ERR|DLIBUF_OVR;
++    else dli_csr[ln] |= CSR_DONE;
++    if (dli_csr[ln] & CSR_IE)
++        dli_set_int (ln, DLI_RCI);
++    dli_buf[ln] = (uint16)c;
++    dli_buftime[ln] = sim_os_msec ();
++    }
++else if (dlx_ldsc[ln].conn) {                           /* connected? */
+     if (dlx_ldsc[ln].xmte) {                            /* tx enabled? */
+         TMLN *lp = &dlx_ldsc[ln];                       /* get line */
+         c = sim_tt_outcvt (dlo_buf[ln], TT_GET_MODE (dlo_unit[ln].flags));
+@@ -725,6 +741,12 @@ fprintf (st, "for connections on the specified port.  It assumes that the incomi
+ fprintf (st, "connections are Telnet connections.  The connection remains open until\n");
+ fprintf (st, "disconnected by the simulated program, the Telnet client, a\n");
+ fprintf (st, "SET DLOn DISCONNECT command, or a DETACH DLI command.\n\n");
++fprintf (st, "The maintenance bit of a line's transmitter status register (bit 2) loops\n");
++fprintf (st, "the line inside the DL11: a transmitted character goes into the line's own\n");
++fprintf (st, "receiver (receiver done, overrun if the last one was not read) instead of\n");
++fprintf (st, "to the line, and input from the line is dropped while the bit is set.  For\n");
++fprintf (st, "tests with an external loopback connector attach the line to one:\n\n");
++fprintf (st, "   sim> ATTACH DLI Line=n,Loopback\n\n");
+ fprintf (st, "Other special DLI/DLO commands:\n\n");
+ fprintf (st, "   sim> SHOW DLI CONNECTIONS           show current connections\n");
+ fprintf (st, "   sim> SHOW DLI STATISTICS            show statistics for active connections\n");
+diff --git a/PDP11/pdp11_dmc.c b/PDP11/pdp11_dmc.c
+index cd7d5e61..5b4421c6 100644
+--- a/PDP11/pdp11_dmc.c
++++ b/PDP11/pdp11_dmc.c
+@@ -30,6 +30,11 @@
+ 
+   Modification history:
+ 
++  01-Dec-26  Ulli ATTACH DMCn/DMPn/DMVn LOOPBACK (a loopback test connector):
++                  no PEER or port needed, also a DMP/DMV listens on no hub;
++                  the connector stays while the program switches the
++                  DMC11/DMR11 line unit loop (SEL0 LU LOOP) on and off, and
++                  on the DMP11/DMV11 (known issues 146, 149, 151); HELP
+   29-Nov-26  Ulli A reset of the disabled DMP or DMV no longer sizes the DIB
+                   they share: on the PDP-11 the DMV's reset made every DMP
+                   line from 1 on answer as line 0 (known issue 143)
+@@ -2565,6 +2570,19 @@ const char helpMid[] =
+     " RS232_DCE.  The \"speed\" argument is the bit rate for the line.\n"
+     " In SYNC mode, the \"PEER\" parameter is not used and need not be set.\n"
+     " You can use \"SHOW SYNC\" to see the list of synchronous DDCMP devices.\n"
++    "\n"
++    " For tests with a loopback test connector (DEC's H325, e.g. DECnet's\n"
++    " LOOP CIRCUIT with a connector, or a diagnostic's external loopback\n"
++    " test) attach the line to a loopback connector:\n"
++    "\n"
++    "+sim> ATTACH %U LOOPBACK\n"
++    "\n"
++    " Everything the board sends comes back to it; no PEER and no port are\n"
++    " needed (a PEER that is set is not used), and a DMP11/DMV11 does not\n"
++    " listen for stations.  The modem leads are reflected as the H325 wires\n"
++    " them (DTR to DSR and RI, RTS to CTS and carrier).  The connector stays\n"
++    " until DETACH.  The DMC11/DMR11's own line unit loop, which a program\n"
++    " switches with SEL0 bit 11 (LU LOOP), works with or without it.\n"
+     "2 Examples\n"
+     " To configure two simulators to talk to each other use the following\n"
+     " example:\n"
+@@ -6011,8 +6029,11 @@ if (!dmc_is_dmc (controller) ||
+         dmc_start_transfer_buffer(controller);
+         }
+     }
+-if (tmxr_get_line_loopback (controller->line) ^ dmc_is_lu_loop_set (controller)) {
+-    sim_debug(DBG_INF, controller->device, "%s%d: %s loopback mode\n", controller->device->name, controller->index, dmc_is_lu_loop_set (controller) ? "Enabling" : "Disabling");
++/* The DMC11/DMR11 line unit loop (SEL0 LU LOOP) is the board's own loop:
++   it adds to a loopback connector (ATTACH ... LOOPBACK) and leaves it in
++   place when it goes off.  The DMP11/DMV11 have no such bit here. */
++if (controller->line->loopback_device != (dmc_is_lu_loop_set (controller) != 0)) {
++    sim_debug(DBG_INF, controller->device, "%s%d: %s line unit loop\n", controller->device->name, controller->index, dmc_is_lu_loop_set (controller) ? "Enabling" : "Disabling");
+     tmxr_set_line_loopback (controller->line, dmc_is_lu_loop_set (controller));
+     }
+ }
+@@ -7554,11 +7575,28 @@ t_stat ans = SCPE_OK;
+ char *peer = ((dptr == &dmc_dev)? &dmc_peer[dmc][0] : &dmp_peer[dmc][0]);
+ char *port = ((dptr == &dmc_dev)? &dmc_port[dmc][0] : &dmp_port[dmc][0]);
+ char attach_string[1024];
++t_bool loopback;
+ 
+ if (!cptr || !*cptr)
+     return SCPE_ARG;
+ if (!(uptr->flags & UNIT_ATTABLE))
+     return SCPE_NOATT;
++loopback = (0 == strcasecmp (cptr, "LOOPBACK"));        /* a loopback test connector: */
++if (loopback) {                                         /*  no peer, no port, no hub */
++    sprintf (attach_string, "Line=%d,Loopback", dmc);
++    ans = tmxr_open_master (mp, attach_string);
++    if (ans != SCPE_OK)
++        return ans;
++    mp->dptr = dptr;
++    strncpy (port, "Loopback", sizeof(dmc_port[0]));
++    uptr->filename = (char *)malloc (strlen(port)+1);
++    strcpy (uptr->filename, port);
++    uptr->flags |= UNIT_ATT;
++    sim_activate_after (dptr->units+(dptr->numunits-2), DMC_CONNECT_POLL*1000000);/* start poll */
++    if (uptr->ctlr && dmv_remote_load_watch((CTLR *)uptr->ctlr))    /* DMV11 remote load detect: DTR on */
++        dmc_set_modem_dtr((CTLR *)uptr->ctlr);
++    return SCPE_OK;
++    }
+ if ((((CTLR *)uptr->ctlr)->dev_type == DMP) && !peer[0] && strncasecmp (cptr, "SYNC", 4)) {
+     /* DMP/DMV without a PEER: listen on the port for as many stations as
+        the controller has tributaries (DMV11 12, DMP11 32), each on its own
+diff --git a/PDP11/pdp11_dup.c b/PDP11/pdp11_dup.c
+index 2b38dac9..456570eb 100644
+--- a/PDP11/pdp11_dup.c
++++ b/PDP11/pdp11_dup.c
+@@ -36,6 +36,9 @@
+    characters both initially and between DDCMP packets.
+ 
+    15-May-13    MP      Initial implementation
++   01-Dec-26    Ulli    HELP Attach: ATTACH %U LOOPBACK (loopback test
++                        connector), which a device reset or the maintenance
++                        modes no longer remove (sim_tmxr; known issues 148, 151)
+    29-Nov-26    Ulli    HELP: SET PEER and SET CONNECTPOLL, which do not exist,
+                         replaced by the ATTACH CONNECT= way (known issue 137);
+                         two prototypes of functions that do not exist removed
+@@ -2199,6 +2202,17 @@ const char helpString[] =
+     "\n"
+     "+sim> ATTACH %U SYNC=ifname:mode:speed\n"
+     "\n"
++    " For tests with a loopback test connector (DEC's H325, e.g. DECnet's\n"
++    " LOOP CIRCUIT with a connector, or a diagnostic's external loopback\n"
++    " test) attach the line to a loopback connector, no port or peer:\n"
++    "\n"
++    "+sim> ATTACH %U LOOPBACK\n"
++    "\n"
++    " Everything the board sends comes back to it; the modem leads are\n"
++    " reflected as the H325 wires them (DTR to DSR and RI, RTS to CTS and\n"
++    " carrier).  The connector stays until DETACH, also through a device\n"
++    " reset and the board's maintenance modes (TXCSR bits 12-11).\n"
++    "\n"
+     " Communicate via the synchronous DDCMP framer interface \"ifname\", \n"
+     " and framer mode \"mode\" -- one of INTEGRAL, RS232_DTE, or\n"
+     " RS232_DCE.  The \"speed\" argument is the bit rate for the line.\n"
+diff --git a/PDP11/pdp11_duv.c b/PDP11/pdp11_duv.c
+index 24b5eed6..bcd08230 100644
+--- a/PDP11/pdp11_duv.c
++++ b/PDP11/pdp11_duv.c
+@@ -54,6 +54,15 @@
+    clock bit, system test by the board's 5 kHz test clock; nothing goes to
+    the line in these modes.
+ 
++   01-Dec-26    Ulli    ATTACH DUn/DUVn LOOPBACK (loopback test connector) stays
++                        through a master reset and the maintenance modes
++                        (sim_tmxr; known issue 147); the modem leads of a looped
++                        line as DEC's test connector wires them: the DU11's H315
++                        (DTR to carrier and CTS, RTS to ring, SEC XMIT to DSR
++                        and SEC RCV), the DUV11's H325 (DTR to DSR and ring,
++                        RTS to CTS and carrier, SEC XMIT to SEC RCV), chosen
++                        with SET DUn/DUVn CONNECTOR=; the external loop mode
++                        has the H315A; HELP Attach, Configuration Connector
+    29-Nov-26    Ulli    Received messages are preceded by sync characters in
+                         internal sync mode and the receiver hunts in them: a
+                         program that resynchronizes between two messages (RSX
+@@ -256,6 +265,8 @@ typedef struct {
+     t_bool      clropt;                         /* SW1 / W4: INIT clears RXCSR 3-1 */
+     t_bool      onesync;                        /* SW4 / W2: sync on one sync character */
+     t_bool      sysclk;                         /* SW7: system test clock present */
++    uint8       connector;                      /* loopback connector: 0 the board's own
++                                                   (DU11 H315, DUV11 H325), 1 H315, 2 H325 */
+     /* line timing */
+     uint32      speed;                          /* bits per second (0: unrestricted) */
+     int32       corruption;                     /* corruption troll appetite */
+@@ -318,6 +329,9 @@ static t_stat duv_showspeed (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ static t_stat duv_setcorrupt (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ static t_stat duv_showcorrupt (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ static t_stat duv_setsw (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++static t_stat duv_setconn (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++static int32 duv_conn (int32 l);
++static t_stat duv_showconn (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ static t_stat duv_showsw (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ static t_stat duv_showstats (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ #if defined (VM_PDP11)
+@@ -395,6 +409,8 @@ static MTAB duv_mod[] = {
+         &duv_setsw, NULL, NULL, "System test clock present (DUV11 switch SW7 on)" },
+     { MTAB_XTD|MTAB_VUN,          4, NULL, "NOSYSCLOCK",
+         &duv_setsw, NULL, NULL, "System test clock absent" },
++    { MTAB_XTD|MTAB_VUN,          0, "CONNECTOR", "CONNECTOR={DEFAULT|H315|H325}",
++        &duv_setconn, &duv_showconn, NULL, "Loopback test connector of ATTACH ... LOOPBACK" },
+     { MTAB_XTD|MTAB_VUN|MTAB_NMO, 0, "SWITCHES", NULL,
+         NULL, &duv_showsw, NULL, "Display option switches" },
+     { MTAB_XTD|MTAB_VUN|MTAB_NMO, 0, "STATISTICS", NULL,
+@@ -639,7 +655,7 @@ switch (reg) {
+ 
+     case 00:                                    /* RXCSR */
+         dl->rxcsr = (dl->rxcsr & ~RXCSR_WRITEABLE) | (data & RXCSR_WRITEABLE);
+-        if ((orig ^ dl->rxcsr) & (RXCSR_M_DTR|RXCSR_M_RTS))
++        if ((orig ^ dl->rxcsr) & (RXCSR_M_DTR|RXCSR_M_RTS|RXCSR_M_SECXMT))
+             duv_set_modem (l);
+         if ((orig & RXCSR_M_SCHSYN) && !(dl->rxcsr & RXCSR_M_SCHSYN)) {   /* search sync off */
+             dl->rxcsr &= ~RXCSR_M_RXACT;        /*   synchronization lost */
+@@ -689,6 +705,7 @@ switch (reg) {
+             dl->b_txn = 0;
+             dl->b_txout = 1;
+             tmxr_set_line_loopback (&duv_ldsc[l], newmaint == MAINT_EXTLOOP);  /* H315A loops the modem lines */
++            duv_get_modem (l);                  /*   (the device's own loop: a connector stays) */
+             if ((newmaint == MAINT_SYSTEST) && dl->sysclk)
+                 sim_activate (duv_units + l, 1);
+             sim_debug (DBG_BIT, DUVDPTR, "line %d: maintenance mode %s\n", l, duv_maints[newmaint]);
+@@ -755,7 +772,12 @@ return SCPE_OK;
+ }
+ 
+ /* Modem control.  SIMH's line gives DSR with DTR and CTS with RTS (and
+-   carrier); the secondary channel is not connected. */
++   carrier); the secondary channel is not connected.  A looped line has the
++   leads of DEC's test connector: the external loop mode the H315A of the
++   DUV11 manual, a loopback connector (ATTACH ... LOOPBACK) the one of SET
++   CONNECTOR.  H315 and H315A: DTR to carrier and CTS, RTS to ring (and
++   busy), SEC XMIT to DSR and SEC RCV.  H325: DTR to DSR and ring, RTS to
++   CTS and carrier, SEC XMIT to SEC RCV. */
+ 
+ static void duv_set_modem (int32 l)
+ {
+@@ -775,10 +797,20 @@ int32 bits;
+ uint16 newm, oldm = dl->rxcsr & RXCSR_MODEM;
+ 
+ tmxr_set_get_modem_bits (duv_ldsc + l, 0, 0, &bits);
+-newm = ((bits & TMXR_MDM_RNG) ? RXCSR_M_RING : 0) |
+-       ((bits & TMXR_MDM_CTS) ? RXCSR_M_CTS : 0) |
+-       ((bits & TMXR_MDM_DCD) ? RXCSR_M_DCD : 0) |
+-       ((bits & TMXR_MDM_DSR) ? RXCSR_M_DSR : 0);
++if ((duv_maint (l) == MAINT_EXTLOOP) ||         /* H315A, or an H315 connector */
++    (tmxr_get_line_loopback_connector (duv_ldsc + l) && (duv_conn (l) == 1)))
++    newm = ((dl->rxcsr & RXCSR_M_DTR) ? (RXCSR_M_DCD | RXCSR_M_CTS) : 0) |
++           ((dl->rxcsr & RXCSR_M_RTS) ? RXCSR_M_RING : 0) |
++           ((dl->rxcsr & RXCSR_M_SECXMT) ? (RXCSR_M_DSR | RXCSR_M_SECRX) : 0);
++else if (tmxr_get_line_loopback_connector (duv_ldsc + l))  /* H325 connector */
++    newm = ((dl->rxcsr & RXCSR_M_DTR) ? (RXCSR_M_DSR | RXCSR_M_RING) : 0) |
++           ((dl->rxcsr & RXCSR_M_RTS) ? (RXCSR_M_CTS | RXCSR_M_DCD) : 0) |
++           ((dl->rxcsr & RXCSR_M_SECXMT) ? RXCSR_M_SECRX : 0);
++else
++    newm = ((bits & TMXR_MDM_RNG) ? RXCSR_M_RING : 0) |
++           ((bits & TMXR_MDM_CTS) ? RXCSR_M_CTS : 0) |
++           ((bits & TMXR_MDM_DCD) ? RXCSR_M_DCD : 0) |
++           ((bits & TMXR_MDM_DSR) ? RXCSR_M_DSR : 0);
+ if (newm != oldm) {
+     dl->rxcsr = (dl->rxcsr & ~RXCSR_MODEM) | newm | RXCSR_M_DSCHNG;
+     sim_debug (DBG_MDM, DUVDPTR, "line %d: modem change ", l);
+@@ -1319,8 +1351,10 @@ sim_cancel (duv_units + l);
+ sim_cancel (DUV_RXUNIT (l));
+ if (duv_ldsc) {
+     tmxr_set_line_loopback (&duv_ldsc[l], FALSE);
+-    if ((old ^ dl->rxcsr) & (RXCSR_M_DTR|RXCSR_M_RTS))
++    if ((old ^ dl->rxcsr) & (RXCSR_M_DTR|RXCSR_M_RTS|RXCSR_M_SECXMT))
+         duv_set_modem (l);
++    else
++        duv_get_modem (l);                      /* the maintenance mode ended */
+     }
+ dl->rxcond = dl->txcond = FALSE;
+ duv_rxi &= ~(1u << l);
+@@ -1527,6 +1561,47 @@ switch (val >> 1) {
+ return SCPE_OK;
+ }
+ 
++/* SET/SHOW CONNECTOR: the loopback test connector of ATTACH ... LOOPBACK.
++   DEC names the H315 for the DU11 (DECnet-RSX Network Management Concepts
++   and Procedures, figure 4-12) and the H325 for the DUV11 (table 4-1);
++   DEFAULT takes the board's. */
++
++static const char *duv_conn_names[] = {"DEFAULT", "H315", "H325"};
++
++static int32 duv_conn (int32 l)                 /* 1 = H315, 2 = H325 */
++{
++if (duv_line[l].connector)
++    return duv_line[l].connector;
++return UNIBUS ? 1 : 2;                          /* DU11: H315, DUV11: H325 */
++}
++
++static t_stat duv_setconn (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
++{
++int32 l = (int32)(uptr - duv_units);
++int32 i;
++
++if (!cptr || !*cptr)
++    return SCPE_ARG;
++for (i = 0; i < 3; i++)
++    if (0 == strcasecmp (cptr, duv_conn_names[i])) {
++        duv_line[l].connector = (uint8)i;
++        if (duv_ldsc)
++            duv_get_modem (l);
++        return SCPE_OK;
++        }
++return SCPE_ARG;
++}
++
++static t_stat duv_showconn (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
++{
++int32 l = (int32)(uptr - duv_units);
++
++fprintf (st, "connector=%s", duv_conn_names[duv_conn (l)]);
++if (duv_line[l].connector == 0)
++    fprintf (st, " (default)");
++return SCPE_OK;
++}
++
+ static t_stat duv_showsw (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+ {
+ int32 l = (int32)(uptr - duv_units);
+@@ -1673,6 +1748,23 @@ const char helpString[] =
+     " SHOW %U SWITCHES displays them.  The sync character setting matters in\n"
+     " the maintenance modes only: on the line, messages arrive with their\n"
+     " sync characters already recognized.\n"
++    "3 Connector\n"
++    " The loopback test connector of ATTACH %U LOOPBACK:\n"
++    "\n"
++    "+sim> SET %U CONNECTOR=H315\n"
++    "++DTR loops to carrier and CTS, RTS to ring, SEC XMIT to DSR and SEC\n"
++    "++RCV (DEC names it for the DU11)\n"
++    "+sim> SET %U CONNECTOR=H325\n"
++    "++DTR loops to DSR and ring, RTS to CTS and carrier, SEC XMIT to SEC\n"
++    "++RCV (DEC names it for the DUV11)\n"
++    "+sim> SET %U CONNECTOR=DEFAULT\n"
++    "++the board's: H315 for the DU11, H325 for the DUV11 (the default)\n"
++    "\n"
++    " With the H315 a program sees DSR only while it sets SEC XMIT; RSX\n"
++    " DECnet's DU driver waits for DSR and does not set SEC XMIT, so its\n"
++    " LOOP CIRCUIT needs the H325.  SHOW %U CONNECTOR displays the setting.\n"
++    " The external loop maintenance mode always has the H315A of the DUV11\n"
++    " manual.\n"
+     "3 Speed\n"
+     "+sim> SET %U SPEED=n\n"
+     "\n"
+@@ -1702,6 +1794,17 @@ const char helpString[] =
+     " It carries whole DDCMP messages, as SIMH's DMC11, DMR11, DMP11, DMV11,\n"
+     " DUP11 and DPV11 do, so the other end can be any of them.  DTR and RTS\n"
+     " go to the line; DSR, CTS and carrier come from it.  DETACH %U ends it.\n"
++    "\n"
++    " For tests with a loopback test connector (e.g. DECnet's LOOP CIRCUIT with\n"
++    " a connector, or a diagnostic's external test) attach the line to a\n"
++    " loopback connector, no port or peer:\n"
++    "\n"
++    "+sim> ATTACH %U LOOPBACK\n"
++    "\n"
++    " Everything the board sends comes back to it.  The modem leads are\n"
++    " looped as the connector of SET %U CONNECTOR wires them (see\n"
++    " Configuration Connector).  The connector stays until DETACH, also\n"
++    " through a master reset and the maintenance modes.\n"
+     "2 Examples\n"
+     " A PDP-11/73 with a DUV11 and a MicroVAX II with a DMV11:\n"
+     "\n"
+diff --git a/PDP11/pdp11_dz.c b/PDP11/pdp11_dz.c
+index 2e81aefd..3aa1bb61 100644
+--- a/PDP11/pdp11_dz.c
++++ b/PDP11/pdp11_dz.c
+@@ -25,6 +25,14 @@
+ 
+    dz           DZ11 terminal multiplexor
+ 
++   01-Dec-26    Ulli    Maintenance mode (CSR bit 3, MAINT): every line of the
++                        board is turned around, a transmitted character goes
++                        into the silo of its own line (if its receiver is
++                        enabled) and nothing to or from the lines; cleared by
++                        CLR and BUS INIT.  A line with a loopback connector
++                        (ATTACH DZ Line=n,Loopback) reports carrier and ring as
++                        DEC's H325 connector loops them, both at once (known
++                        issue 150); HELP
+    29-Dec-08    RMS     Added MTAB_NC to SET LOG command (Walter Mueller)
+    19-Nov-08    RMS     Revised for common TMXR show routines
+    18-Jun-07    RMS     Added UNIT_IDLE flag
+@@ -94,7 +102,7 @@
+ 
+ /* DZCSR - 160100 - control/status register */
+ 
+-#define CSR_MAINT       0000010                         /* maint - NI */
++#define CSR_MAINT       0000010                         /* maint: lines turned around */
+ #define CSR_CLR         0000020                         /* clear */
+ #define CSR_MSE         0000040                         /* master scan enb */
+ #define CSR_RIE         0000100                         /* rcv int enb */
+@@ -105,8 +113,8 @@
+ #define CSR_SA          0020000                         /* silo alm - RO */
+ #define CSR_TIE         0040000                         /* xmit int enb */
+ #define CSR_TRDY        0100000                         /* xmit rdy - RO */
+-#define CSR_RW          (CSR_MSE | CSR_RIE | CSR_SAE | CSR_TIE)
+-#define CSR_MBZ         (0004003 | CSR_CLR | CSR_MAINT)
++#define CSR_RW          (CSR_MSE | CSR_RIE | CSR_SAE | CSR_TIE | CSR_MAINT)
++#define CSR_MBZ         (0004003 | CSR_CLR)
+ 
+ #define CSR_GETTL(x)    (((x) >> CSR_V_TLINE) & DZ_LNOMASK)
+ #define CSR_PUTTL(x,y)  x = ((x) & ~CSR_TLINE) | (((y) & DZ_LNOMASK) << CSR_V_TLINE)
+@@ -229,6 +237,7 @@ uint16 dz_tdr[MAX_DZ_MUXES] = { 0 };                    /* xmit data */
+ uint16 dz_silo[MAX_DZ_MUXES][DZ_SILO_ALM] = { {0} };    /* silo */
+ uint16 dz_scnt[MAX_DZ_MUXES] = { 0 };                   /* silo used */
+ uint8 dz_sae[MAX_DZ_MUXES] = { 0 };                     /* silo alarm enabled */
++uint16 dz_lnlpr[MAX_DZ_MUXES * 8] = { 0 };              /* last LPR of each line (maintenance loop) */
+ uint32 dz_rxi = 0;                                      /* rcv interrupts */
+ uint32 dz_txi = 0;                                      /* xmt interrupts */
+ int32 dz_mctl = 0;                                      /* modem ctrl enabled */
+@@ -427,6 +436,10 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+             tmxr_set_get_modem_bits (lp, 0, 0, &modem_bits);
+ 
+             dz_msr[dz] &= ~((1 << (MSR_V_RI + i)) | (1 << (MSR_V_CD + i)));
++            if (tmxr_get_line_loopback_connector (lp))  /* H325 connector: both leads as */
++                dz_msr[dz] |= ((modem_bits&TMXR_MDM_DCD) ? (1 << (MSR_V_CD + i)) : 0) |
++                              ((modem_bits&TMXR_MDM_RNG) ? (1 << (MSR_V_RI + i)) : 0);
++            else                                        /*   wired, not a telnet session */
+             dz_msr[dz] |= (dz_tcr[dz] & (1 << (i + TCR_V_DTR))) ?
+                           ((modem_bits&TMXR_MDM_DCD) ? (1 << (MSR_V_CD + i)) : 0) :
+                           ((modem_bits&TMXR_MDM_RNG) ? (1 << (MSR_V_RI + i)) : 0);
+@@ -486,6 +499,7 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+     case 01:                                            /* LPR */
+         dz_lpr[dz] = data;
+         line = (dz * DZ_LINES) + LPR_GETLN (data);      /* get line num */
++        dz_lnlpr[line] = (uint16)data;                  /* its character length, for MAINT */
+         lp = &dz_ldsc[line];                            /* get line desc */
+         if (dz_lpr[dz] & LPR_RCVE)                      /* rcv enb? on */
+             lp->rcve = 1;
+@@ -516,7 +530,8 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+                     tmxr_set_get_modem_bits (lp, TMXR_MDM_DTR|TMXR_MDM_RTS, 0, NULL);
+                     }
+                 else                                    /* just deasserted, so turn off */
+-                    if (dz_auto)
++                    if (dz_auto ||                      /*  (a loopback connector always */
++                        tmxr_get_line_loopback_connector (lp))   /*   sees DTR drop) */
+                         tmxr_set_get_modem_bits (lp, 0, TMXR_MDM_DTR|TMXR_MDM_RTS, NULL);
+                 }
+             }
+@@ -536,6 +551,20 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+         if (dz_csr[dz] & CSR_MSE) {                     /* enabled? */
+             line = (dz * DZ_LINES) + CSR_GETTL (dz_csr[dz]);
+             lp = &dz_ldsc[line];                        /* get line desc */
++            if (dz_csr[dz] & CSR_MAINT) {               /* maintenance: the line is */
++                int32 clen = 5 + ((dz_lnlpr[line] & LPR_M_CHARSIZE) >> LPR_V_CHARSIZE);
++                                                        /* turned around: the character */
++                dz_csr[dz] &= ~CSR_TRDY;                /* goes into its own receiver */
++                if (lp->rcve && (dz_scnt[dz] < DZ_SILO_ALM)) {
++                    dz_silo[dz][dz_scnt[dz]] = (uint16)((dz_tdr[dz] & ((1 << clen) - 1)) |
++                        RBUF_VALID | (CSR_GETTL (dz_csr[dz]) << RBUF_V_RLINE));
++                    ++dz_scnt[dz];
++                    sim_debug(DBG_XMT, &dz_dev, "DZ Device %d - maintenance loop, line %d: 0x%X\n", dz, CSR_GETTL (dz_csr[dz]), dz_tdr[dz] & ((1 << clen) - 1));
++                    }
++                dz_update_rcvi ();
++                sim_activate_abs (&dz_unit[1], 0);
++                break;
++                }
+             c = sim_tt_outcvt (dz_tdr[dz], TT_GET_MODE (dz_unit[0].flags));
+             if (c >= 0) {                               /* store char */
+                 dz_csr[dz] &= ~CSR_TRDY;                /* clear TRDY for now */
+@@ -629,6 +658,8 @@ for (dz = 0; dz < dz_desc.lines/DZ_LINES; dz++) {       /* loop thru muxes */
+                 break;
+             lp = &dz_ldsc[(dz * DZ_LINES) + i];         /* get line desc */
+             c = tmxr_getc_ln (lp);                      /* test for input */
++            if (dz_csr[dz] & CSR_MAINT)                 /* maintenance: the lines' */
++                c = 0;                                  /*   input is not connected */
+             if (c & SCPE_BREAK)                         /* break? frame err */
+                 c = RBUF_FRME;
+             if (c) {                                    /* save in silo */
+@@ -1004,6 +1035,17 @@ fprintf (st, "connections on the specified port.  It assumes that the incoming c
+ fprintf (st, "are Telnet connections.  The connection remains open until disconnected by the\n");
+ fprintf (st, "simulated program, the Telnet client, a SET %s DISCONNECT command, or a\n", dptr->name);
+ fprintf (st, "DETACH %s command.\n\n", dptr->name);
++fprintf (st, "The maintenance bit of the CSR (bit 3) turns every line of the %s\n", devtype);
++fprintf (st, "around, as on the board: a character transmitted on a line goes into the\n");
++fprintf (st, "silo as received on the same line (if its receiver is enabled), with the\n");
++fprintf (st, "line's character length; nothing goes to or comes from the lines.  For the\n");
++fprintf (st, "external tests of DEC's diagnostics with the H325 loopback test connector,\n");
++fprintf (st, "attach the line to a loopback connector:\n\n");
++fprintf (st, "   sim> ATTACH -m %s Line=n,Loopback\n\n", dptr->name);
++fprintf (st, "The connector loops the line's data and its modem leads as the H325 does\n");
++fprintf (st, "(DTR to DSR and ring, RTS to CTS and carrier; the %s sets RTS with DTR),\n", devtype);
++fprintf (st, "so the modem status register shows carrier and ring together.  The H3271\n");
++fprintf (st, "staggered connector (line pairs 0-1, 2-3, ...) is not simulated.\n\n");
+ fprintf (st, "Other special %s commands:\n\n", dptr->name);
+ fprintf (st, "   sim> SHOW %s CONNECTIONS           show current connections\n", dptr->name);
+ fprintf (st, "   sim> SHOW %s STATISTICS            show statistics for active connections\n", dptr->name);
+diff --git a/PDP11/pdp11_vh.c b/PDP11/pdp11_vh.c
+index d5e9d0a6..5da44202 100644
+--- a/PDP11/pdp11_vh.c
++++ b/PDP11/pdp11_vh.c
+@@ -26,6 +26,14 @@
+ 
+    vh           DHQ11 asynch multiplexor for SIMH
+ 
++   01-Dec-26    Ulli    Maintenance modes of LNCTRL bits 7-6 as the DHU11 User's
++                        Guide describes them: automatic echo (01) retransmits
++                        every received character and also gives it to the
++                        program, remote loopback (11) retransmits it without
++                        giving it to the program, local loopback (10) ignores
++                        the line's input (the transmitter was already looped);
++                        the program's transmissions are not sent in 01 and 11
++                        (known issue 150); HELP
+    23-Jul-22    JAD     Correct RBUF_GETLINE & RBUF_PUTLINE: these are both
+                         sensitive to modeling DHU vs. DHV; the correct bit
+                         mask was not generated for DHU.
+@@ -965,6 +973,18 @@ static void vh_getc (   int32   vh  )
+             continue;                       /* don't bother checking for data */
+         lp = &vh_parm[(vh * VH_LINES) + i];
+         while ((c = tmxr_getc_ln (lp->tmln)) != 0) {
++            int32 maint = (lp->lnctrl >> LNCTRL_V_MAINT) & LNCTRL_M_MAINT;
++
++            if (maint == 2)             /* local loopback: the line's */
++                continue;               /*   input is ignored */
++            if ((maint == 1) || (maint == 3)) { /* automatic echo, remote */
++                if (!(c & SCPE_BREAK)) {/*   loopback: back to the line */
++                    tmxr_putc_ln (lp->tmln, c & 0377);
++                    tmxr_send_buffered_data (lp->tmln);
++                }
++                if (maint == 3)         /* remote loopback: not to the */
++                    continue;           /*   program */
++            }
+             if (c & SCPE_BREAK) {
+                 fifo_put (vh, lp,
+                     RBUF_FRAME_ERR | RBUF_PUTLINE (vh, i));
+@@ -1951,6 +1971,14 @@ fprintf (st, "listen for connections on the specified port.  It assumes that the
+ fprintf (st, "connections are Telnet connections.  The connection remains open until\n");
+ fprintf (st, "disconnected by the simulated program, the Telnet client, a SET %s DISCONNECT\n", dptr->name);
+ fprintf (st, "command, or a DETACH %s command.\n\n", dptr->name);
++fprintf (st, "The maintenance modes of a line (LNCTRL bits 7-6) work as on the board:\n");
++fprintf (st, "local loopback (10) loops the transmitter into the receiver and ignores\n");
++fprintf (st, "the line's input; automatic echo (01) sends every received character back\n");
++fprintf (st, "to the line and gives it to the program; remote loopback (11) sends it\n");
++fprintf (st, "back without giving it to the program.  In 01 and 11 nothing the program\n");
++fprintf (st, "transmits is sent.  For tests with the H325 loopback test connector attach\n");
++fprintf (st, "the line to a loopback connector:\n\n");
++fprintf (st, "   sim> ATTACH %s Line=n,Loopback\n\n", dptr->name);
+ fprintf (st, "Other special %s commands:\n\n", dptr->name);
+ fprintf (st, "   sim> SHOW %s CONNECTIONS       show current connections\n", dptr->name);
+ fprintf (st, "   sim> SHOW %s STATISTICS        show statistics for active connections\n", dptr->name);
+diff --git a/VAX/vax_dmb.c b/VAX/vax_dmb.c
+index f5a42e13..54f2ffaa 100644
+--- a/VAX/vax_dmb.c
++++ b/VAX/vax_dmb.c
+@@ -59,6 +59,8 @@
+ 
+    Modification history:
+ 
++   01-Dec-26    Ulli/Claude  HELP: ATTACH DMB-SYNC LOOPBACK (loopback test
++                             connector, known issue 151)
+    28-Nov-26    Ulli/Claude  SET DMB-SYNC NOPEER (known issue 131)
+    17-Nov-26    Ulli/Claude  Synchronous line (DDCMP), with the link and
+                              framing of vax_combo_lib.c (VMS V5.5 SIDRIVER)
+@@ -1990,6 +1992,10 @@ fprintf (st, "connect to the peer's port:\n\n");
+ fprintf (st, "   sim> SET DMB-SYNC PEER=localhost:4001\n");
+ fprintf (st, "   sim> ATTACH DMB-SYNC 4000\n\n");
+ fprintf (st, "SET DMB-SYNC NOPEER clears the peer again (only while detached).\n");
++fprintf (st, "For tests with a loopback test connector attach the line to one instead;\n");
++fprintf (st, "no port or peer is needed:\n\n");
++fprintf (st, "   sim> ATTACH DMB-SYNC LOOPBACK\n\n");
++fprintf (st, "Everything the line sends comes back to it until DETACH.\n");
+ fprintf (st, "The peer does the same with the ports swapped.  While connected the\n");
+ fprintf (st, "modem signals (DSR, DCD, CTS, clocks) are on.  Only DDCMP is supported;\n");
+ fprintf (st, "a buffer for another protocol ends with a buffer error.\n\n");
+diff --git a/VAX/vax_dmf.c b/VAX/vax_dmf.c
+index b9e459ea..bcf4e9c2 100644
+--- a/VAX/vax_dmf.c
++++ b/VAX/vax_dmf.c
+@@ -2516,6 +2516,11 @@ fprintf (st, "peer's address and port, then attach the local port the peer conne
+ fprintf (st, "   sim> SET DMF-SYNC PEER=host:port\n");
+ fprintf (st, "   sim> ATTACH DMF-SYNC port\n\n");
+ fprintf (st, "SET DMF-SYNC NOPEER clears the peer again (only while detached).\n");
++/* 01-Dec-26 Ulli/Claude: the loopback test connector (known issue 151) */
++fprintf (st, "For tests with a loopback test connector (e.g. DECnet's LOOP CIRCUIT with\n");
++fprintf (st, "a connector) attach the line to one instead; no port or peer is needed:\n\n");
++fprintf (st, "   sim> ATTACH DMF-SYNC LOOPBACK\n\n");
++fprintf (st, "Everything the line sends comes back to it until DETACH.\n");
+ fprintf (st, "Without a PEER the line only listens.  In DDCMP mode (as used by DECnet,\n");
+ fprintf (st, "VMS line DMF-0) the connection carries standard DDCMP frames, so the peer\n");
+ fprintf (st, "can be another DMF32 or a DMC11, DMR11, DMP11 or DMV11 emulation.  HDLC/SDLC\n");
+diff --git a/sim_tmxr.c b/sim_tmxr.c
+index 84da1934..940abc49 100644
+--- a/sim_tmxr.c
++++ b/sim_tmxr.c
+@@ -26,6 +26,14 @@
+    Based on the original DZ11 simulator by Thord Nilson, as updated by
+    Arthur Krewat.
+ 
++   01-Dec-26    Claude  A line's loopback has two sources: the loopback
++                        connector of ATTACH ...,Loopback and the device's own
++                        maintenance loop (tmxr_set_line_loopback).  The line is
++                        looped while either is on, so a device that clears its
++                        maintenance loop (a reset) no longer removes the
++                        connector.  A connector reflects the modem leads as
++                        DEC's H325 test connector: DTR to DSR and RI, RTS to
++                        CTS and DCD.
+    28-Nov-26    Claude  HELP: -U is needed on Windows only (listening ports
+                         are always reusable elsewhere, see sim_sock.c)
+    23-Nov-26    Claude  Per line listener: an incoming connection that the
+@@ -991,7 +999,8 @@ tptr = (char *) calloc (1, 1);
+ if (tptr == NULL)                                       /* no more mem? */
+     return tptr;
+ 
+-if (lp->destination || lp->port || lp->txlogname || (lp->conn == TMXR_LINE_DISABLED)) {
++if (lp->destination || lp->port || lp->txlogname || (lp->conn == TMXR_LINE_DISABLED) ||
++    lp->loopback_connector) {                           /* a line with only a loopback connector too */
+     if ((lp->mp->lines > 1) || (lp->port))
+         sprintf (growstring(&tptr, 32), "Line=%d", (int)(lp-lp->mp->ldsc));
+     if (lp->conn == TMXR_LINE_DISABLED)
+@@ -1032,8 +1041,10 @@ if (lp->destination || lp->port || lp->txlogname || (lp->conn == TMXR_LINE_DISAB
+         }
+     if (lp->txlogname)
+         sprintf (growstring(&tptr, 12 + strlen (lp->txlogname)), ",Log=%s", lp->txlogname);
+-    if (lp->loopback)
+-        sprintf (growstring(&tptr, 12 ), ",Loopback");
++    if (lp->loopback_connector)                         /* the connector only: a device's */
++        sprintf (growstring(&tptr, 12 ), ",Loopback");  /* own loop is not an attach option */
++    if (*tptr == ',')                                   /* nothing before it (one line, no port) */
++        memmove (tptr, tptr + 1, strlen (tptr));
+     }
+ if (*tptr == '\0') {
+     free (tptr);
+@@ -1840,7 +1851,15 @@ if (lp->framer) {
+ before_modem_bits = lp->modembits;
+ lp->modembits |= bits_to_set;
+ lp->modembits &= ~bits_to_clear;
+-if ((lp->sock) || (lp->serport) || (lp->loopback)) {
++if (lp->loopback_connector) {                       /* loopback connector: DEC's H325 */
++    lp->modembits &= ~TMXR_MDM_INCOMING;            /* (the leads follow DTR and RTS: */
++    incoming_state = 0;                             /*  wires DTR to DSR and RI, */
++    if (lp->modembits & TMXR_MDM_DTR)               /* RTS to CTS and DCD */
++        incoming_state |= TMXR_MDM_DSR | TMXR_MDM_RNG;
++    if (lp->modembits & TMXR_MDM_RTS)
++        incoming_state |= TMXR_MDM_CTS | TMXR_MDM_DCD;
++    }
++else if ((lp->sock) || (lp->serport) || (lp->loopback)) {
+     if (lp->modembits & TMXR_MDM_DTR) {
+         incoming_state = TMXR_MDM_DSR;
+         if (lp->modembits & TMXR_MDM_RTS)
+@@ -1974,13 +1993,18 @@ return SCPE_INCOMP;
+        serial port connections will be restored.
+ 
+ */
+-t_stat tmxr_set_line_loopback (TMLN *lp, t_bool enable_loopback)
++/* A line is looped while its loopback connector (ATTACH ...,Loopback) or
++   the device's own maintenance loop (tmxr_set_line_loopback) is on.
++   _tmxr_update_loopback applies the combination to the line. */
++
++static t_stat _tmxr_update_loopback (TMLN *lp)
+ {
+ DEVICE *dptr = (lp->dptr ? lp->dptr : (lp->mp ? lp->mp->dptr : NULL));
++t_bool enable_loopback = (lp->loopback_connector || lp->loopback_device);
+ 
+-if (lp->loopback == (enable_loopback != FALSE))
++if (lp->loopback == enable_loopback)
+     return SCPE_OK;                 /* Nothing to do */
+-lp->loopback = (enable_loopback != FALSE);
++lp->loopback = enable_loopback;
+ if (lp->loopback) {
+     lp->lpbsz = lp->rxbsz;
+     lp->lpb = (char *)realloc(lp->lpb, lp->lpbsz);
+@@ -1997,11 +2021,38 @@ sim_debug (TMXR_DBG_CFG, dptr, "Loopback %s for line %d\n", enable_loopback ? "E
+ return SCPE_OK;
+ }
+ 
++/* The device's own maintenance loop (e.g. a board's internal loopback
++   mode).  It adds to a loopback connector given at ATTACH and does not
++   remove it. */
++
++t_stat tmxr_set_line_loopback (TMLN *lp, t_bool enable_loopback)
++{
++lp->loopback_device = (enable_loopback != FALSE);
++return _tmxr_update_loopback (lp);
++}
++
++/* The loopback connector: ATTACH ...,Loopback, removed by DETACH */
++
++static t_stat _tmxr_set_line_loopback_connector (TMLN *lp, t_bool enable_loopback)
++{
++lp->loopback_connector = (enable_loopback != FALSE);
++return _tmxr_update_loopback (lp);
++}
++
++/* TRUE while the line is looped, by its connector or by the device */
++
+ t_bool tmxr_get_line_loopback (TMLN *lp)
+ {
+ return (lp->loopback != FALSE);
+ }
+ 
++/* TRUE while the line has a loopback connector (ATTACH ...,Loopback) */
++
++t_bool tmxr_get_line_loopback_connector (TMLN *lp)
++{
++return (lp->loopback_connector != FALSE);
++}
++
+ /* Enable or Disable halfduplex mode on a line
+ 
+    Inputs:
+@@ -2751,7 +2802,8 @@ if (lp->serport) {                          /* close current serial connection *
+     free (lp->destination);
+     lp->destination = NULL;
+     }
+-tmxr_set_line_loopback (lp, FALSE);
++lp->loopback_device = FALSE;                            /* no loop of any kind after a detach */
++_tmxr_set_line_loopback_connector (lp, FALSE);
+ }
+ 
+ t_stat tmxr_detach_ln (TMLN *lp)
+@@ -3377,7 +3429,7 @@ while (*tptr) {
+             sim_messagef (SCPE_OK, "Operating in loopback mode\n");
+             for (i = 0; i < mp->lines; i++) {
+                 lp = mp->ldsc + i;
+-                tmxr_set_line_loopback (lp, loopback);
++                _tmxr_set_line_loopback_connector (lp, loopback);
+                 if (speed[0])
+                     tmxr_set_line_speed (lp, speed);
+                 }
+@@ -3617,7 +3669,7 @@ while (*tptr) {
+                 }
+             }
+         if (loopback) {
+-            tmxr_set_line_loopback (lp, loopback);
++            _tmxr_set_line_loopback_connector (lp, loopback);
+             sim_messagef (SCPE_OK, "Line %d operating in loopback mode\n", line);
+             }
+         if (disabled)
+@@ -4592,8 +4644,10 @@ for (j = 0; j < mp->lines; j++) {
+             fprintf (st, " - Output Unit: %s", sim_uname (lp->o_uptr));
+         if (mp->modem_control != lp->modem_control)
+             fprintf(st, ", ModemControl=%s", lp->modem_control ? "enabled" : "disabled");
+-        if (lp->loopback)
++        if (lp->loopback_connector)
+             fprintf(st, ", Loopback");
++        else if (lp->loopback)
++            fprintf(st, ", Device Loopback");
+         if (lp->rxbps) {
+             fprintf(st, ", Speed=%d", lp->rxbps);
+             if (lp->bpsfactor != 1.0)
+@@ -5177,7 +5231,10 @@ else {
+     }
+ fprintf (st, "When operating in LOOPBACK mode, all outgoing data arrives as input and\n");
+ fprintf (st, "outgoing modem signals (if enabled) (DTR and RTS) are reflected in the\n");
+-fprintf (st, "incoming modem signals (DTR->(DCD and DSR), RTS->CTS)\n\n");
++fprintf (st, "incoming modem signals as DEC's H325 loopback test connector wires them\n");
++fprintf (st, "(DTR->(DSR and RI), RTS->(CTS and DCD)).  LOOPBACK is the external test\n");
++fprintf (st, "connector of DEC's diagnostics: it stays until DETACH, also while the\n");
++fprintf (st, "device switches its own maintenance (internal) loop on and off.\n\n");
+ if (single_line)            /* Single Line Multiplexer */
+     fprintf (st, "The connection configured for the %s device is unconfigured by:\n\n", dptr->name);
+ else
+diff --git a/sim_tmxr.h b/sim_tmxr.h
+index 2d88a670..25d293d3 100644
+--- a/sim_tmxr.h
++++ b/sim_tmxr.h
+@@ -197,7 +197,9 @@ struct tmln {
+     t_bool              ser_connect_pending;            /* serial connection notice pending */
+     SOCKET              connecting;                     /* Outgoing socket while connecting */
+     char                *destination;                   /* Outgoing destination address:port */
+-    t_bool              loopback;                       /* Line in loopback mode */
++    t_bool              loopback;                       /* Line in loopback mode (connector or device) */
++    t_bool              loopback_connector;             /* ATTACH ...,Loopback: an external loopback connector */
++    t_bool              loopback_device;                /* the device's own maintenance loop (tmxr_set_line_loopback) */
+     t_bool              halfduplex;                     /* Line in half-duplex mode */
+     t_bool              datagram;                       /* Line is datagram packet oriented */
+     t_bool              packet;                         /* Line is packet oriented */
+@@ -275,6 +277,7 @@ t_stat tmxr_clear_line_port_speed_control (TMXR *mp, int line);
+ t_stat tmxr_set_get_modem_bits (TMLN *lp, int32 bits_to_set, int32 bits_to_clear, int32 *incoming_bits);
+ t_stat tmxr_set_line_loopback (TMLN *lp, t_bool enable_loopback);
+ t_bool tmxr_get_line_loopback (TMLN *lp);
++t_bool tmxr_get_line_loopback_connector (TMLN *lp);
+ t_stat tmxr_set_line_halfduplex (TMLN *lp, t_bool enable_loopback);
+ t_bool tmxr_get_line_halfduplex (TMLN *lp);
+ t_stat tmxr_set_line_speed (TMLN *lp, CONST char *speed);
+-- 
+2.43.0
+

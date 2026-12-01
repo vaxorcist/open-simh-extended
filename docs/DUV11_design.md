@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/DUV11_design.md  v4, 2026-11-29 (v4: section 6, DDCMP run mode with RSX-11M-PLUS DECnet: receive preamble and character time (patch 33, known issue 145); v3: VMS V4.7 as the load host tested (section 5), HELP fix (known issue 141); v2: built and tested as patch 32: section 5; the DU11 manuals confirm 1.2; v1: design before coding: relation to DU11/DUP11/DPV11, model, reuse, boot, tests; Ulli's decisions of 2026-11-29) -->
+<!-- open-simh-extended/docs/DUV11_design.md  v5, 2026-12-01 (v5: section 7, loopback test connector (patch 34): kept through master reset, SET CONNECTOR=H315|H325; v4: section 6, DDCMP run mode with RSX-11M-PLUS DECnet: receive preamble and character time (patch 33, known issue 145); v3: VMS V4.7 as the load host tested (section 5), HELP fix (known issue 141); v2: built and tested as patch 32: section 5; the DU11 manuals confirm 1.2; v1: design before coding: relation to DU11/DUP11/DPV11, model, reuse, boot, tests; Ulli's decisions of 2026-11-29) -->
 # DUV11 and DU11 for SIMH (design)
 
 Ulli asked (2026-11-29) for the DUV11 (Qbus single-line synchronous
@@ -330,3 +330,27 @@ PASS (`tests/rsx_decnet/README.txt`).  `tests/duv11`: U2 v2 reads the
 second fill character of its earlier message before checking that nothing
 else arrives (with the preamble it arrives after the first one, where v1
 relied on it overrunning the first); U1-U3, V1, B1-B4, K1 PASS.
+
+## 7. Loopback test connector (patch 34, 2026-12-01)
+
+`ATTACH DUn LOOPBACK` (or DUVn) was cleared by the first master reset
+(known issue 147): the reset and the maintenance modes used the same
+loopback flag of the line.  Since patch 34 the multiplexer library keeps the
+attach option (the connector) apart from the device's own loop, so the
+connector stays until DETACH.
+
+The modem leads of a line with a connector follow DEC's test connectors
+(DECnet-RSX Network Management Concepts and Procedures AA-EB28B-TC):
+
+| Connector | DEC names it for | DTR loops to | RTS loops to | SEC XMIT loops to |
+|---|---|---|---|---|
+| H315 (figure 4-12) | DU11, DQ11, DL11-E | carrier, CTS | ring (busy) | DSR, SEC RCV |
+| H325 (figure 4-13, table 4-1) | DUV11, DUP11, DZ11, DMC11, DHU11 | DSR, ring | CTS, carrier | SEC RCV |
+| H315A (DUV11 TM, external loop mode) | DUV11 | carrier, CTS | ring | DSR, SEC RCV |
+
+`SET DUn CONNECTOR=H315|H325|DEFAULT` chooses it (DEFAULT: the DU11's H315,
+the DUV11's H325); the external loop maintenance mode always has the H315A.
+RSX-11M-PLUS DECnet's DU driver waits for DSR and never sets SEC XMIT, so
+with the H315 its `LOOP CIRCUIT` gets no answer; with the H325 DU-0 and DU-1
+PASS (`tests/rsx_decnet/loopconn.py` v6).  `tests/loopback` L2 checks the
+leads of both connectors and the master reset.
