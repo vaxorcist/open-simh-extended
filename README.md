@@ -1,4 +1,4 @@
-<!-- open-simh-extended/README.md  v9 (v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
+<!-- open-simh-extended/README.md  v10 (v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
 # open-simh-extended
 
 **A fork of [Open SIMH](https://github.com/open-simh/simh) with new devices and
@@ -31,6 +31,11 @@ The work is by Ulli (vaxorcist), developed with Claude (Anthropic).
   (KDP), tested line by line against VMS V4.7, after fixes to the KMC11
   (vector count, kill report), the DMP11's address decoding and the DU11
   receiver.
+- **Loopback test connectors** for DEC diagnostics and DECnet's LOOP CIRCUIT:
+  `ATTACH <unit> LOOPBACK` stays until DETACH (also through resets and the
+  board's maintenance modes), loops the modem leads like DEC's H325 (DU11:
+  H315), and needs no PEER on the DMC11/DMR11/DMP11/DMV11; the DZ11, DL11,
+  DH11 and DHU11/DHV11 maintenance loop modes work.
 - **DMF32** multi-function interface for the Unibus VAXen: 8 asynchronous
   lines, a synchronous line (DDCMP, HDLC/SDLC), a line printer port and a
   DR11-C compatible parallel interface.
@@ -61,7 +66,7 @@ The work is by Ulli (vaxorcist), developed with Claude (Anthropic).
 | Branch | Content |
 |---|---|
 | `integration` | everything below, together (default branch) |
-| `dmv11-dmp11`, `dmf32`, `dmc-ultrix`, `vax8200-uba`, `rb730`, `sound`, `vax8300-mp`, `dmb32`, `kdb50`, `debna`, `klesib`, `dmb32-sync`, `realism`, `vaxbi-config`, `ka820-clock`, `dmb32-trib`, `ts-online`, `dmv-boot`, `rq-xtime`, `help-boot`, `dmp-dmr-boot`, `m9312-roms`, `deuna-boot`, `dmc-bootstrap`, `tmxr-peer`, `wait-interrupt`, `xq-boot`, `dup-boot`, `dmv-mp-boot`, `nopeer`, `listen-reuse`, `duv11`, `rsx-sync` | one topic each |
+| `dmv11-dmp11`, `dmf32`, `dmc-ultrix`, `vax8200-uba`, `rb730`, `sound`, `vax8300-mp`, `dmb32`, `kdb50`, `debna`, `klesib`, `dmb32-sync`, `realism`, `vaxbi-config`, `ka820-clock`, `dmb32-trib`, `ts-online`, `dmv-boot`, `rq-xtime`, `help-boot`, `dmp-dmr-boot`, `m9312-roms`, `deuna-boot`, `dmc-bootstrap`, `tmxr-peer`, `wait-interrupt`, `xq-boot`, `dup-boot`, `dmv-mp-boot`, `nopeer`, `listen-reuse`, `duv11`, `rsx-sync`, `loopback` | one topic each |
 | `notes` | documentation, tools, test scripts and the same work as patch files |
 | `master` | Open SIMH, unchanged |
 
