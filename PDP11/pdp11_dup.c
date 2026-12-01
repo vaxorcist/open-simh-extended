@@ -36,6 +36,9 @@
    characters both initially and between DDCMP packets.
 
    15-May-13    MP      Initial implementation
+   01-Dec-26    Ulli    HELP Attach: ATTACH %U LOOPBACK (loopback test
+                        connector), which a device reset or the maintenance
+                        modes no longer remove (sim_tmxr; known issues 148, 151)
    29-Nov-26    Ulli    HELP: SET PEER and SET CONNECTPOLL, which do not exist,
                         replaced by the ATTACH CONNECT= way (known issue 137);
                         two prototypes of functions that do not exist removed
@@ -2198,6 +2201,17 @@ const char helpString[] =
     " Refer to https://github.com/pkoning2/ddcmp for documentation.\n"
     "\n"
     "+sim> ATTACH %U SYNC=ifname:mode:speed\n"
+    "\n"
+    " For tests with a loopback test connector (DEC's H325, e.g. DECnet's\n"
+    " LOOP CIRCUIT with a connector, or a diagnostic's external loopback\n"
+    " test) attach the line to a loopback connector, no port or peer:\n"
+    "\n"
+    "+sim> ATTACH %U LOOPBACK\n"
+    "\n"
+    " Everything the board sends comes back to it; the modem leads are\n"
+    " reflected as the H325 wires them (DTR to DSR and RI, RTS to CTS and\n"
+    " carrier).  The connector stays until DETACH, also through a device\n"
+    " reset and the board's maintenance modes (TXCSR bits 12-11).\n"
     "\n"
     " Communicate via the synchronous DDCMP framer interface \"ifname\", \n"
     " and framer mode \"mode\" -- one of INTEGRAL, RS232_DTE, or\n"

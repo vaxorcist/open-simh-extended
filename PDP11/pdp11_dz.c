@@ -25,6 +25,14 @@
 
    dz           DZ11 terminal multiplexor
 
+   01-Dec-26    Ulli    Maintenance mode (CSR bit 3, MAINT): every line of the
+                        board is turned around, a transmitted character goes
+                        into the silo of its own line (if its receiver is
+                        enabled) and nothing to or from the lines; cleared by
+                        CLR and BUS INIT.  A line with a loopback connector
+                        (ATTACH DZ Line=n,Loopback) reports carrier and ring as
+                        DEC's H325 connector loops them, both at once (known
+                        issue 150); HELP
    29-Dec-08    RMS     Added MTAB_NC to SET LOG command (Walter Mueller)
    19-Nov-08    RMS     Revised for common TMXR show routines
    18-Jun-07    RMS     Added UNIT_IDLE flag
@@ -94,7 +102,7 @@
 
 /* DZCSR - 160100 - control/status register */
 
-#define CSR_MAINT       0000010                         /* maint - NI */
+#define CSR_MAINT       0000010                         /* maint: lines turned around */
 #define CSR_CLR         0000020                         /* clear */
 #define CSR_MSE         0000040                         /* master scan enb */
 #define CSR_RIE         0000100                         /* rcv int enb */
@@ -105,8 +113,8 @@
 #define CSR_SA          0020000                         /* silo alm - RO */
 #define CSR_TIE         0040000                         /* xmit int enb */
 #define CSR_TRDY        0100000                         /* xmit rdy - RO */
-#define CSR_RW          (CSR_MSE | CSR_RIE | CSR_SAE | CSR_TIE)
-#define CSR_MBZ         (0004003 | CSR_CLR | CSR_MAINT)
+#define CSR_RW          (CSR_MSE | CSR_RIE | CSR_SAE | CSR_TIE | CSR_MAINT)
+#define CSR_MBZ         (0004003 | CSR_CLR)
 
 #define CSR_GETTL(x)    (((x) >> CSR_V_TLINE) & DZ_LNOMASK)
 #define CSR_PUTTL(x,y)  x = ((x) & ~CSR_TLINE) | (((y) & DZ_LNOMASK) << CSR_V_TLINE)
@@ -229,6 +237,7 @@ uint16 dz_tdr[MAX_DZ_MUXES] = { 0 };                    /* xmit data */
 uint16 dz_silo[MAX_DZ_MUXES][DZ_SILO_ALM] = { {0} };    /* silo */
 uint16 dz_scnt[MAX_DZ_MUXES] = { 0 };                   /* silo used */
 uint8 dz_sae[MAX_DZ_MUXES] = { 0 };                     /* silo alarm enabled */
+uint16 dz_lnlpr[MAX_DZ_MUXES * 8] = { 0 };              /* last LPR of each line (maintenance loop) */
 uint32 dz_rxi = 0;                                      /* rcv interrupts */
 uint32 dz_txi = 0;                                      /* xmt interrupts */
 int32 dz_mctl = 0;                                      /* modem ctrl enabled */
@@ -427,6 +436,10 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
             tmxr_set_get_modem_bits (lp, 0, 0, &modem_bits);
 
             dz_msr[dz] &= ~((1 << (MSR_V_RI + i)) | (1 << (MSR_V_CD + i)));
+            if (tmxr_get_line_loopback_connector (lp))  /* H325 connector: both leads as */
+                dz_msr[dz] |= ((modem_bits&TMXR_MDM_DCD) ? (1 << (MSR_V_CD + i)) : 0) |
+                              ((modem_bits&TMXR_MDM_RNG) ? (1 << (MSR_V_RI + i)) : 0);
+            else                                        /*   wired, not a telnet session */
             dz_msr[dz] |= (dz_tcr[dz] & (1 << (i + TCR_V_DTR))) ?
                           ((modem_bits&TMXR_MDM_DCD) ? (1 << (MSR_V_CD + i)) : 0) :
                           ((modem_bits&TMXR_MDM_RNG) ? (1 << (MSR_V_RI + i)) : 0);
@@ -486,6 +499,7 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
     case 01:                                            /* LPR */
         dz_lpr[dz] = data;
         line = (dz * DZ_LINES) + LPR_GETLN (data);      /* get line num */
+        dz_lnlpr[line] = (uint16)data;                  /* its character length, for MAINT */
         lp = &dz_ldsc[line];                            /* get line desc */
         if (dz_lpr[dz] & LPR_RCVE)                      /* rcv enb? on */
             lp->rcve = 1;
@@ -516,7 +530,8 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
                     tmxr_set_get_modem_bits (lp, TMXR_MDM_DTR|TMXR_MDM_RTS, 0, NULL);
                     }
                 else                                    /* just deasserted, so turn off */
-                    if (dz_auto)
+                    if (dz_auto ||                      /*  (a loopback connector always */
+                        tmxr_get_line_loopback_connector (lp))   /*   sees DTR drop) */
                         tmxr_set_get_modem_bits (lp, 0, TMXR_MDM_DTR|TMXR_MDM_RTS, NULL);
                 }
             }
@@ -536,6 +551,20 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
         if (dz_csr[dz] & CSR_MSE) {                     /* enabled? */
             line = (dz * DZ_LINES) + CSR_GETTL (dz_csr[dz]);
             lp = &dz_ldsc[line];                        /* get line desc */
+            if (dz_csr[dz] & CSR_MAINT) {               /* maintenance: the line is */
+                int32 clen = 5 + ((dz_lnlpr[line] & LPR_M_CHARSIZE) >> LPR_V_CHARSIZE);
+                                                        /* turned around: the character */
+                dz_csr[dz] &= ~CSR_TRDY;                /* goes into its own receiver */
+                if (lp->rcve && (dz_scnt[dz] < DZ_SILO_ALM)) {
+                    dz_silo[dz][dz_scnt[dz]] = (uint16)((dz_tdr[dz] & ((1 << clen) - 1)) |
+                        RBUF_VALID | (CSR_GETTL (dz_csr[dz]) << RBUF_V_RLINE));
+                    ++dz_scnt[dz];
+                    sim_debug(DBG_XMT, &dz_dev, "DZ Device %d - maintenance loop, line %d: 0x%X\n", dz, CSR_GETTL (dz_csr[dz]), dz_tdr[dz] & ((1 << clen) - 1));
+                    }
+                dz_update_rcvi ();
+                sim_activate_abs (&dz_unit[1], 0);
+                break;
+                }
             c = sim_tt_outcvt (dz_tdr[dz], TT_GET_MODE (dz_unit[0].flags));
             if (c >= 0) {                               /* store char */
                 dz_csr[dz] &= ~CSR_TRDY;                /* clear TRDY for now */
@@ -629,6 +658,8 @@ for (dz = 0; dz < dz_desc.lines/DZ_LINES; dz++) {       /* loop thru muxes */
                 break;
             lp = &dz_ldsc[(dz * DZ_LINES) + i];         /* get line desc */
             c = tmxr_getc_ln (lp);                      /* test for input */
+            if (dz_csr[dz] & CSR_MAINT)                 /* maintenance: the lines' */
+                c = 0;                                  /*   input is not connected */
             if (c & SCPE_BREAK)                         /* break? frame err */
                 c = RBUF_FRME;
             if (c) {                                    /* save in silo */
@@ -1004,6 +1035,17 @@ fprintf (st, "connections on the specified port.  It assumes that the incoming c
 fprintf (st, "are Telnet connections.  The connection remains open until disconnected by the\n");
 fprintf (st, "simulated program, the Telnet client, a SET %s DISCONNECT command, or a\n", dptr->name);
 fprintf (st, "DETACH %s command.\n\n", dptr->name);
+fprintf (st, "The maintenance bit of the CSR (bit 3) turns every line of the %s\n", devtype);
+fprintf (st, "around, as on the board: a character transmitted on a line goes into the\n");
+fprintf (st, "silo as received on the same line (if its receiver is enabled), with the\n");
+fprintf (st, "line's character length; nothing goes to or comes from the lines.  For the\n");
+fprintf (st, "external tests of DEC's diagnostics with the H325 loopback test connector,\n");
+fprintf (st, "attach the line to a loopback connector:\n\n");
+fprintf (st, "   sim> ATTACH -m %s Line=n,Loopback\n\n", dptr->name);
+fprintf (st, "The connector loops the line's data and its modem leads as the H325 does\n");
+fprintf (st, "(DTR to DSR and ring, RTS to CTS and carrier; the %s sets RTS with DTR),\n", devtype);
+fprintf (st, "so the modem status register shows carrier and ring together.  The H3271\n");
+fprintf (st, "staggered connector (line pairs 0-1, 2-3, ...) is not simulated.\n\n");
 fprintf (st, "Other special %s commands:\n\n", dptr->name);
 fprintf (st, "   sim> SHOW %s CONNECTIONS           show current connections\n", dptr->name);
 fprintf (st, "   sim> SHOW %s STATISTICS            show statistics for active connections\n", dptr->name);

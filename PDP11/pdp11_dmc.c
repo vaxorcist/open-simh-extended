@@ -30,6 +30,11 @@
 
   Modification history:
 
+  01-Dec-26  Ulli ATTACH DMCn/DMPn/DMVn LOOPBACK (a loopback test connector):
+                  no PEER or port needed, also a DMP/DMV listens on no hub;
+                  the connector stays while the program switches the
+                  DMC11/DMR11 line unit loop (SEL0 LU LOOP) on and off, and
+                  on the DMP11/DMV11 (known issues 146, 149, 151); HELP
   29-Nov-26  Ulli A reset of the disabled DMP or DMV no longer sizes the DIB
                   they share: on the PDP-11 the DMV's reset made every DMP
                   line from 1 on answer as line 0 (known issue 143)
@@ -2565,6 +2570,19 @@ const char helpMid[] =
     " RS232_DCE.  The \"speed\" argument is the bit rate for the line.\n"
     " In SYNC mode, the \"PEER\" parameter is not used and need not be set.\n"
     " You can use \"SHOW SYNC\" to see the list of synchronous DDCMP devices.\n"
+    "\n"
+    " For tests with a loopback test connector (DEC's H325, e.g. DECnet's\n"
+    " LOOP CIRCUIT with a connector, or a diagnostic's external loopback\n"
+    " test) attach the line to a loopback connector:\n"
+    "\n"
+    "+sim> ATTACH %U LOOPBACK\n"
+    "\n"
+    " Everything the board sends comes back to it; no PEER and no port are\n"
+    " needed (a PEER that is set is not used), and a DMP11/DMV11 does not\n"
+    " listen for stations.  The modem leads are reflected as the H325 wires\n"
+    " them (DTR to DSR and RI, RTS to CTS and carrier).  The connector stays\n"
+    " until DETACH.  The DMC11/DMR11's own line unit loop, which a program\n"
+    " switches with SEL0 bit 11 (LU LOOP), works with or without it.\n"
     "2 Examples\n"
     " To configure two simulators to talk to each other use the following\n"
     " example:\n"
@@ -6011,8 +6029,11 @@ if (!dmc_is_dmc (controller) ||
         dmc_start_transfer_buffer(controller);
         }
     }
-if (tmxr_get_line_loopback (controller->line) ^ dmc_is_lu_loop_set (controller)) {
-    sim_debug(DBG_INF, controller->device, "%s%d: %s loopback mode\n", controller->device->name, controller->index, dmc_is_lu_loop_set (controller) ? "Enabling" : "Disabling");
+/* The DMC11/DMR11 line unit loop (SEL0 LU LOOP) is the board's own loop:
+   it adds to a loopback connector (ATTACH ... LOOPBACK) and leaves it in
+   place when it goes off.  The DMP11/DMV11 have no such bit here. */
+if (controller->line->loopback_device != (dmc_is_lu_loop_set (controller) != 0)) {
+    sim_debug(DBG_INF, controller->device, "%s%d: %s line unit loop\n", controller->device->name, controller->index, dmc_is_lu_loop_set (controller) ? "Enabling" : "Disabling");
     tmxr_set_line_loopback (controller->line, dmc_is_lu_loop_set (controller));
     }
 }
@@ -7554,11 +7575,28 @@ t_stat ans = SCPE_OK;
 char *peer = ((dptr == &dmc_dev)? &dmc_peer[dmc][0] : &dmp_peer[dmc][0]);
 char *port = ((dptr == &dmc_dev)? &dmc_port[dmc][0] : &dmp_port[dmc][0]);
 char attach_string[1024];
+t_bool loopback;
 
 if (!cptr || !*cptr)
     return SCPE_ARG;
 if (!(uptr->flags & UNIT_ATTABLE))
     return SCPE_NOATT;
+loopback = (0 == strcasecmp (cptr, "LOOPBACK"));        /* a loopback test connector: */
+if (loopback) {                                         /*  no peer, no port, no hub */
+    sprintf (attach_string, "Line=%d,Loopback", dmc);
+    ans = tmxr_open_master (mp, attach_string);
+    if (ans != SCPE_OK)
+        return ans;
+    mp->dptr = dptr;
+    strncpy (port, "Loopback", sizeof(dmc_port[0]));
+    uptr->filename = (char *)malloc (strlen(port)+1);
+    strcpy (uptr->filename, port);
+    uptr->flags |= UNIT_ATT;
+    sim_activate_after (dptr->units+(dptr->numunits-2), DMC_CONNECT_POLL*1000000);/* start poll */
+    if (uptr->ctlr && dmv_remote_load_watch((CTLR *)uptr->ctlr))    /* DMV11 remote load detect: DTR on */
+        dmc_set_modem_dtr((CTLR *)uptr->ctlr);
+    return SCPE_OK;
+    }
 if ((((CTLR *)uptr->ctlr)->dev_type == DMP) && !peer[0] && strncasecmp (cptr, "SYNC", 4)) {
     /* DMP/DMV without a PEER: listen on the port for as many stations as
        the controller has tributaries (DMV11 12, DMP11 32), each on its own

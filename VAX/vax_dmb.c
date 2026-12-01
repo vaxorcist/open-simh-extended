@@ -59,6 +59,8 @@
 
    Modification history:
 
+   01-Dec-26    Ulli/Claude  HELP: ATTACH DMB-SYNC LOOPBACK (loopback test
+                             connector, known issue 151)
    28-Nov-26    Ulli/Claude  SET DMB-SYNC NOPEER (known issue 131)
    17-Nov-26    Ulli/Claude  Synchronous line (DDCMP), with the link and
                              framing of vax_combo_lib.c (VMS V5.5 SIDRIVER)
@@ -1990,6 +1992,10 @@ fprintf (st, "connect to the peer's port:\n\n");
 fprintf (st, "   sim> SET DMB-SYNC PEER=localhost:4001\n");
 fprintf (st, "   sim> ATTACH DMB-SYNC 4000\n\n");
 fprintf (st, "SET DMB-SYNC NOPEER clears the peer again (only while detached).\n");
+fprintf (st, "For tests with a loopback test connector attach the line to one instead;\n");
+fprintf (st, "no port or peer is needed:\n\n");
+fprintf (st, "   sim> ATTACH DMB-SYNC LOOPBACK\n\n");
+fprintf (st, "Everything the line sends comes back to it until DETACH.\n");
 fprintf (st, "The peer does the same with the ports swapped.  While connected the\n");
 fprintf (st, "modem signals (DSR, DCD, CTS, clocks) are on.  Only DDCMP is supported;\n");
 fprintf (st, "a buffer for another protocol ends with a buffer error.\n\n");

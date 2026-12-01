@@ -25,6 +25,11 @@
 
    dli,dlo      DL11 terminal input/output
 
+   01-Dec-2026  Ulli    Maintenance bit (XCSR bit 2): the transmitted character
+                        goes to the line's own receiver (done, overrun,
+                        interrupt) instead of the line, and the line's input
+                        is dropped while it is set, as on the console DL11
+                        (known issues 107, 150); HELP
    11-Oct-2013  RMS     Poll DLI immediately after attach to pick up connect
    18-Apr-2012  RMS     Modified to use clock coscheduling
    17-Aug-2011  RMS     Added AUTOCONFIGURE modifier
@@ -74,7 +79,7 @@
 #define DLIBUF_OVR      0040000
 #define DLIBUF_RBRK     0020000
 #define DLIBUF_RD       (DLIBUF_ERR|DLIBUF_OVR|DLIBUF_RBRK|0377)
-#define DLOCSR_MNT      0000004                         /* maint, RWNI */
+#define DLOCSR_MNT      0000004                         /* maint: transmitter into receiver */
 #define DLOCSR_XBR      0000001                         /* xmit brk, RWNI */
 #define DLOCSR_RD       (CSR_DONE|CSR_IE|DLOCSR_MNT|DLOCSR_XBR)
 #define DLOCSR_WR       (CSR_IE|DLOCSR_MNT|DLOCSR_XBR)
@@ -397,7 +402,8 @@ for (ln = 0; ln < DLX_LINES; ln++) {                    /* loop thru lines */
         if ((dli_csr[ln] & CSR_DONE) &&                 /* input still pending and < 500ms? */
             ((sim_os_msec () - dli_buftime[ln]) < 500))
             continue;
-        if ((temp = tmxr_getc_ln (&dlx_ldsc[ln]))) {    /* get char */
+        if ((temp = tmxr_getc_ln (&dlx_ldsc[ln])) &&    /* get char (dropped while */
+            !(dlo_csr[ln] & DLOCSR_MNT)) {              /*   in maintenance mode) */
             if (temp & SCPE_BREAK)                      /* break? */
                 c = DLIBUF_ERR|DLIBUF_RBRK;
             else c = sim_tt_inpcvt (temp, TT_GET_MODE (dlo_unit[ln].flags));
@@ -433,7 +439,17 @@ int32 ln = uptr - dlo_unit;                             /* line # */
 
 sim_debug(DBG_TRC, &dlo_dev, "dlo_svc()\n");
 
-if (dlx_ldsc[ln].conn) {                                /* connected? */
+if (dlo_csr[ln] & DLOCSR_MNT) {                         /* maintenance: the character */
+    c = dlo_buf[ln] & 0377;                             /* goes into the line's own */
+    if (dli_csr[ln] & CSR_DONE)                         /* receiver, not to the line */
+        c |= DLIBUF_ERR|DLIBUF_OVR;
+    else dli_csr[ln] |= CSR_DONE;
+    if (dli_csr[ln] & CSR_IE)
+        dli_set_int (ln, DLI_RCI);
+    dli_buf[ln] = (uint16)c;
+    dli_buftime[ln] = sim_os_msec ();
+    }
+else if (dlx_ldsc[ln].conn) {                           /* connected? */
     if (dlx_ldsc[ln].xmte) {                            /* tx enabled? */
         TMLN *lp = &dlx_ldsc[ln];                       /* get line */
         c = sim_tt_outcvt (dlo_buf[ln], TT_GET_MODE (dlo_unit[ln].flags));
@@ -725,6 +741,12 @@ fprintf (st, "for connections on the specified port.  It assumes that the incomi
 fprintf (st, "connections are Telnet connections.  The connection remains open until\n");
 fprintf (st, "disconnected by the simulated program, the Telnet client, a\n");
 fprintf (st, "SET DLOn DISCONNECT command, or a DETACH DLI command.\n\n");
+fprintf (st, "The maintenance bit of a line's transmitter status register (bit 2) loops\n");
+fprintf (st, "the line inside the DL11: a transmitted character goes into the line's own\n");
+fprintf (st, "receiver (receiver done, overrun if the last one was not read) instead of\n");
+fprintf (st, "to the line, and input from the line is dropped while the bit is set.  For\n");
+fprintf (st, "tests with an external loopback connector attach the line to one:\n\n");
+fprintf (st, "   sim> ATTACH DLI Line=n,Loopback\n\n");
 fprintf (st, "Other special DLI/DLO commands:\n\n");
 fprintf (st, "   sim> SHOW DLI CONNECTIONS           show current connections\n");
 fprintf (st, "   sim> SHOW DLI STATISTICS            show statistics for active connections\n");
