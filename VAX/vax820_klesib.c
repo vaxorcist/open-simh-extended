@@ -26,6 +26,8 @@
 
    tb           KLESI-B VAXBI tape adapter
 
+   02-Dec-26    Ulli    Byte and word writes to the BIIC registers merged
+                        with the register (before: taken as a longword)
    16-Nov-26    Ulli/Claude  First version (VAX 8200/8300)
 
    The KLESI-B (BI device type 0103) is a VAXBI node with a DWBUA-like
@@ -437,6 +439,14 @@ return SCPE_OK;
 t_stat kb_wrreg (int32 val, int32 pa, int32 lnt)
 {
 int32 idx, ofs = NEXUS_GETOFS (pa);
+
+if ((lnt != L_LONG) && (ofs <= BI_GPR3)) {              /* BIIC register, byte or */
+    int32 old = 0;                                      /* word: merge with it */
+    if (kb_rdreg (&old, pa & ~3, L_LONG) != SCPE_OK)
+        return SCPE_NXM;
+    val = bi_merge_write (old, val, pa, lnt,
+        (ofs == BI_BER) ? BIBER_W1C: ((ofs == BI_EICR) ? BIECR_W1C: 0));
+    }
 
 if (ofs >= KBMAP_OF) {
     idx = ofs - KBMAP_OF;

@@ -25,6 +25,10 @@
 
    mctl                 MS820 memory boards MCTL0-MCTL11
 
+   02-Dec-26    Ulli    BIIC user interface interrupt control register
+                        (forced interrupts, IDENT answer, passive release),
+                        byte and word writes to the BIIC registers, ECC
+                        diagnostic mode derived from EBKAX (CRD, RDS)
    17-Nov-26    Ulli    Twelve MS820 boards (units MCTL0-MCTL11 of the MCTL
                         device), each with its type (MS820-AA 2MB, -BA 4MB,
                         -CA 16MB, SIMH-128MB outside the realism mode) and
@@ -75,7 +79,47 @@
 /* MS820 CSR2 (longword 0x41, byte offset 104) */
 
 #define MCSR2_OF        0x41
+#define MS2_RDS         0x80000000                      /* uncorrectable (RDS) */
+#define MS2_HIER        0x40000000                      /* high error rate */
+#define MS2_CRD         0x20000000                      /* corrected (CRD) */
+#define MS2_ADRS        0x10000000                      /* address error */
+#define MS2_SYND        0x0000007F                      /* syndrome */
 #define MS2_W1C         0xF0000000                      /* RDS, high, CRD, address errors */
+
+/* ECC (derived from EBKAX tests 29 and 30; the MS820 manual was not
+   available).  7 check bits per longword, a single-error-correcting,
+   double-error-detecting code with odd-weight columns: the column of data
+   bit i has i's position in its byte in <2:0>, the byte (0-3) as 011, 101,
+   110, 111 in <5:3>, and <6> makes its weight odd.  The board-relative
+   longword address enters as parity: odd parity inverts check bits 49
+   (EBKAX's test locations at relative 0 and AEC00 differ by exactly 49).
+   In ECC diagnostic mode (CSR1 <30>) a longword read is checked against
+   CSR1 <6:0> in place of the stored check bits, so a program can force
+   single- and double-bit errors: a single one is corrected (the data comes
+   back corrected, CSR2 CRD and syndrome, a CRD interrupt to the KA820 if
+   its PCntl CSR enables it and CSR1 does not inhibit it); a double one
+   gives read data substitute (CSR2 RDS, machine check with VAXBI event
+   18).  SIMH stores no check bits, so without diagnostic mode memory has
+   no errors. */
+
+/* BIIC user interface interrupt control register (UINTRCSR, nodespace +40;
+   VAXBI BIIC: <31:28> INTR ABORT, <27:24> INTR COMPLETE, <23:20> INTR
+   SENT (all W1C, one per level 7-4), <19:16> INTR FORCE (R/W), <15>
+   external vector, <13:2> vector).  A force bit sends an INTR at its
+   level to the nodes in INTRDES (SIMH: to KA0's node); the KA820 then
+   IDENTs the board, which answers with the vector if the force bit is
+   still set; otherwise nobody answers and the KA820 takes vector 0, the
+   passive release (KA820 TM 5.1, vector 0; EBKAX test 53; VEC_PASSREL
+   tells the CPU core). */
+
+#define MUI_OF          0x10                            /* longword 10 (+40) */
+#define MUI_ABORT       0xF0000000
+#define MUI_COMPL       0x0F000000
+#define MUI_SENT        0x00F00000
+#define MUI_V_FORCE     16
+#define MUI_FORCE       0x000F0000
+#define MUI_RW          0x0000BFFC                      /* EXVEC, vector */
+#define MUI_W1C         (MUI_ABORT | MUI_COMPL | MUI_SENT)
 
 #define MCTL_MB         (1u << 20)
 #define MCTL_NONODE     16                              /* board without a node */
@@ -135,6 +179,10 @@ uint32 mctl_bcsr[MCTL_NUM];                             /* BIIC CSR, BER, EICR, 
 uint32 mctl_ber[MCTL_NUM];
 uint32 mctl_eicr[MCTL_NUM];
 uint32 mctl_idest[MCTL_NUM];
+uint32 mctl_uintr[MCTL_NUM];                            /* UINTRCSR */
+int32 mctl_ecc_diag = 0;                                /* boards in ECC diagnostic mode */
+extern uint32 nexus_req[];
+int32 ka_node (int32 cpu);
 int32 mctl_resize_tag = 0;                              /* (MCTL_RESIZE) */
 static t_bool mctl_init_done = FALSE;
 static DIB mctl_dib[MCTL_NUM];
@@ -147,6 +195,10 @@ t_stat mctl_reset (DEVICE *dptr);
 const char *mctl_description (DEVICE *dptr);
 t_stat mctl_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat mctl_rdreg (int32 *val, int32 pa, int32 mode);
+int32 mctl_ack (void);
+void mctl_ecc_upd (void);
+void ka_cache_check (void);
+void ka_crd (void);
 t_stat mctl_wrreg (int32 val, int32 pa, int32 mode);
 t_stat mctl_set_type (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 t_stat mctl_show_type (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
@@ -282,6 +334,7 @@ mctl_bcsr[i] = (1u << BICSR_V_IF) | BICSR_STS | (mctl_nodes[i] & BICSR_NODE);
 mctl_ber[i] = 0;
 mctl_eicr[i] = 0;
 mctl_idest[i] = 0;
+mctl_uintr[i] = 0;
 mcsr_1[i] = 0;
 mcsr_2[i] = 0;
 }
@@ -592,6 +645,7 @@ for (i = 0; i < MCTL_NUM; i++) {
     mctl_dib[i].lnt = 0;
     mctl_dib[i].rd = &mctl_rdreg;
     mctl_dib[i].wr = &mctl_wrreg;
+    mctl_dib[i].ack[0] = &mctl_ack;                     /* IDENT: UINTRCSR */
     if ((r = build_nexus_tab (&mctl_dev, &mctl_dib[i])) != SCPE_OK) {
         sim_printf ("MCTL%d: VAXBI node %u is in use (SHOW BI)\n", i, mctl_nodes[i]);
         return r;
@@ -651,11 +705,126 @@ switch (ofs) {
         *val = (int32) mcsr_2[i];
         break;
 
+    case MUI_OF:                                        /* UINTRCSR */
+        *val = (int32) mctl_uintr[i];
+        break;
+
     default:
         return SCPE_NXM;
         }
 
 return SCPE_OK;
+}
+
+/* UINTRCSR: send the forced interrupts (each level once, until it is
+   answered or the force bit goes) */
+
+static void mctl_uintr_send (int32 i)
+{
+int32 lvl;
+uint32 f;
+
+for (lvl = 4; lvl <= 7; lvl++) {
+    f = 1u << (MUI_V_FORCE + lvl - 4);                  /* force bit of the level */
+    if (!(mctl_uintr[i] & f) ||                         /* not forced, */
+        (mctl_uintr[i] & (f << 8)) ||                   /* answered (COMPLETE) */
+        (mctl_uintr[i] & (f << 4)))                     /* or sent already */
+        continue;
+    if (!((mctl_idest[i] >> ka_node (0)) & 1))          /* KA0 not a destination */
+        continue;
+    mctl_uintr[i] |= f << 4;                            /* INTR SENT */
+    nexus_req[lvl - 4] |= (1u << mctl_nodes[i]);        /* the KA820 got the INTR */
+    }
+}
+
+/* IDENT from the KA820 at bi_ident_level: the vector, or 0 (no answer:
+   the KA820 microcode takes vector 0, passive release) */
+
+int32 mctl_ack (void)
+{
+int32 i = mctl_board_at (bi_ident_node);
+uint32 f;
+
+if (i < 0)
+    return VEC_PASSREL;
+f = 1u << (MUI_V_FORCE + bi_ident_level - 4);
+mctl_uintr[i] &= ~(f << 4);                             /* INTR SENT goes */
+if (!(mctl_uintr[i] & f))                               /* no longer forced: */
+    return VEC_PASSREL;                                 /* passive release */
+mctl_uintr[i] |= f << 8;                                /* INTR COMPLETE */
+return (int32) (mctl_uintr[i] & 0x3FFC);                /* the vector */
+}
+
+/* ECC: the check bits of a longword at a board-relative address */
+
+static int32 mctl_ecc_col (int32 b)                     /* column of data bit b */
+{
+static const int32 bytecode[4] = { 3, 5, 6, 7 };
+int32 c = (b & 7) | (bytecode[b >> 3] << 3);
+int32 w = 0, t;
+
+for (t = c; t; t >>= 1)
+    w += t & 1;
+return (w & 1) ? c: (c | 0x40);                         /* odd weight */
+}
+
+static int32 mctl_ecc_check (uint32 data, uint32 rel)
+{
+int32 b, c = 0, p = 0;
+uint32 a;
+
+for (b = 0; b < 32; b++)
+    if ((data >> b) & 1)
+        c ^= mctl_ecc_col (b);
+for (a = rel >> 2; a; a >>= 1)                          /* address parity */
+    p ^= a & 1;
+return p ? (c ^ 0x49): c;
+}
+
+void mctl_ecc_upd (void)
+{
+int32 i;
+
+mctl_ecc_diag = 0;
+for (i = 0; i < MCTL_NUM; i++)
+    if (mctl_pres[i] && (mcsr_1[i] & MS1_ECCDIAG))
+        mctl_ecc_diag = 1;
+ka_cache_check ();                                      /* hooks on or off */
+}
+
+/* A longword read while some board is in ECC diagnostic mode */
+
+int32 mctl_ecc_read (uint32 pa)
+{
+int32 i, b, s;
+uint32 d = M[pa >> 2];
+
+for (i = 0; i < MCTL_NUM; i++) {
+    if (!mctl_pres[i] || (pa < mctl_start (i)) ||
+        (pa >= (mctl_start (i) + mctl_size (i))))
+        continue;
+    if (!(mcsr_1[i] & MS1_ECCDIAG) || (mcsr_1[i] & MS1_ECCDIS))
+        return (int32) d;                               /* checked normally */
+    s = (mcsr_1[i] & MS1_DIAGC) ^ mctl_ecc_check (d, pa - mctl_start (i));
+    if (s == 0)                                         /* no error */
+        return (int32) d;
+    for (b = 0; b < 32; b++)                            /* single data bit? */
+        if (s == mctl_ecc_col (b))
+            break;
+    if ((b < 32) || ((s & (s - 1)) == 0)) {             /* single (data or check */
+        if (b < 32)                                     /* bit): corrected */
+            d ^= (1u << b);
+        if (mcsr_2[i] & MS2_CRD)                        /* a second one */
+            mcsr_2[i] |= MS2_HIER;
+        mcsr_2[i] = (mcsr_2[i] & ~MS2_SYND) | MS2_CRD | (uint32) s;
+        if (!(mcsr_1[i] & MS1_CRDINH))                  /* CRD to the KA820 */
+            ka_crd ();
+        return (int32) d;
+        }
+    mcsr_2[i] = (mcsr_2[i] & ~MS2_SYND) | MS2_RDS | (uint32) s; /* double: */
+    bi_mchk (pa, 0x18);                                 /* read data substitute */
+    }
+return (int32) d;
 }
 
 /* Memory board register write */
@@ -668,6 +837,15 @@ i = mctl_board_at (NEXUS_GETNEX (pa));
 if (i < 0)
     return SCPE_NXM;
 ofs = NEXUS_GETOFS (pa);                                /* get offset */
+if (lnt != L_LONG) {                                    /* byte or word: merge */
+    int32 old = 0;                                      /* with the register */
+    if (mctl_rdreg (&old, pa & ~3, L_LONG) != SCPE_OK)
+        return SCPE_NXM;
+    val = bi_merge_write (old, val, pa, lnt,
+        (ofs == BI_BER) ? BIBER_W1C: ((ofs == BI_EICR) ? BIECR_W1C:
+        ((ofs == MCSR1_OF) ? MS1_W1C: ((ofs == MCSR2_OF) ? MS2_W1C:
+        ((ofs == MUI_OF) ? MUI_W1C: 0)))));
+    }
 switch (ofs) {
 
     case BI_CSR:
@@ -694,10 +872,19 @@ switch (ofs) {
     case MCSR1_OF:                                      /* CSR 1 */
         mcsr_1[i] = (mcsr_1[i] & ~MS1_RW) | ((uint32) val & MS1_RW);
         mcsr_1[i] = mcsr_1[i] & ~((uint32) val & MS1_W1C);
+        mctl_ecc_upd ();                                /* diagnostic mode? */
         break;
 
     case MCSR2_OF:                                      /* CSR 2 */
         mcsr_2[i] = mcsr_2[i] & ~((uint32) val & MS2_W1C);
+        break;
+
+    case MUI_OF:                                        /* UINTRCSR */
+        mctl_uintr[i] = mctl_uintr[i] & ~((uint32) val & MUI_W1C);
+        mctl_uintr[i] = (mctl_uintr[i] & ~(MUI_FORCE | MUI_RW)) |
+            ((uint32) val & (MUI_FORCE | MUI_RW));
+        mctl_uintr[i] &= ~(((~mctl_uintr[i] & MUI_FORCE) >> MUI_V_FORCE) << (MUI_V_FORCE + 8));
+        mctl_uintr_send (i);                            /* (COMPLETE goes with the force) */
         break;
 
     default:

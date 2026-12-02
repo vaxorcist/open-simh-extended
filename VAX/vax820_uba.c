@@ -26,6 +26,8 @@
 
    uba                  DWBUA Unibus adapter
 
+   02-Dec-26    Ulli    Byte and word writes to the BIIC registers merged
+                        with the register (before: taken as a longword)
    16-Nov-26    Ulli/Claude  VAXBI-only mode: SET UBA DISABLE disables the
                              DWBUA (its node and window are gone) and every
                              enabled Unibus device, SET UBA ENABLE brings
@@ -402,6 +404,13 @@ t_stat uba_wrreg (int32 val, int32 pa, int32 lnt)
 int32 idx, ofs;
 
 ofs = NEXUS_GETOFS (pa);                                /* get offset */
+if ((lnt != L_LONG) && (ofs <= BI_GPR3)) {              /* BIIC register, byte or */
+    int32 old = 0;                                      /* word: merge with it */
+    if (uba_rdreg (&old, pa & ~3, L_LONG) != SCPE_OK)
+        return SCPE_NXM;
+    val = bi_merge_write (old, val, pa, lnt,
+        (ofs == BI_BER) ? BIBER_W1C: ((ofs == BI_EICR) ? BIECR_W1C: 0));
+    }
 if (uba_aiip && (ofs >= UBACSR_OF)) {                   /* init in prog? */
     return SCPE_OK;                                     /* only BIIC */
     }
