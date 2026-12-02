@@ -27,21 +27,20 @@
 
    ka0, ka1         KA820 CPU
 
-   2026-12-01   Boot RAM (2009 0000) and EEPROM (2009 8000) of each KA820:
-                the VAX Diagnostic Supervisor's autosizer (EVSBA) and the
-                CPU cluster exerciser (EBKAX) read them and took a machine
-                check.  EEPROM defaults from the KA820 Technical Manual,
-                ATTACH KAn file keeps the EEPROM in a file, SET KAn
-                EEPROM=WRITE|NOWRITE is the write enable.
-                Serial-line units 1-3 of each KA820 (device SLU) with their
-                loopback bus, done/ready flags, interrupts and baud rates
-                (EBKAX test 40); before, their registers were constants.
-                Control store patches: patch RAM and CAM, MTPR WCSL loads
-                a patch block, WCSA/WCSD read the control store back, the
-                EEPROM's primary patches load at power-up (EBKAX test 51).
-                Cache as software sees it: CADR disable (memory reads
-                slower, EBKAX test 45), wrong parity forced by the PCntl
-                CSR (machine check 08, EBKAX test 47), CACHEX.
+   02-Dec-26    Ulli    For the VAX Diagnostic Supervisor (EVSBA, EBKAX):
+                        boot RAM (2009 0000) and EEPROM (2009 8000) of each
+                        KA820 (before: machine check), EEPROM defaults from
+                        the KA820 Technical Manual, ATTACH KAn file, SET KAn
+                        EEPROM=WRITE|NOWRITE; serial-line units 1-3 (device
+                        SLU: loopback bus, done/ready, interrupts, baud
+                        rates, telnet/serial lines); control store patches
+                        (patch RAM, CAM, WCSA/WCSD/WCSL, EEPROM primary
+                        patches); the BIIC's BCICSR, SADR/EADR, WSTAT,
+                        FIPSCMD, UINTRCSR, GPRs, R/W DTYPE, byte and word
+                        writes, IPINTR mask and W1C IPINTRSRC; RXCD of the
+                        own node; PCntl CSR writes (before: could only
+                        clear bits), CRD interrupt; the cache as software
+                        sees it (CADR, forced wrong parity, CACHEX)
 */
 
 #include "vax_defs.h"

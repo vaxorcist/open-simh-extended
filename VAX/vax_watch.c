@@ -25,7 +25,7 @@
 
    wtc          Watch chip
    
-   01-Dec-2026  Claude  KA820 (wtc_rd_pa/wtc_wr_pa): registers on even
+   02-Dec-2026  Ulli    KA820 (wtc_rd_pa/wtc_wr_pa): registers on even
                         addresses with the data in their byte lane, the RAM
                         reachable, the PCI bus's one-bit data rotation, and
                         the clock registers as on the chip (they keep

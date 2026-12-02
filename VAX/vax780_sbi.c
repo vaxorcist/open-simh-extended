@@ -27,6 +27,8 @@
 
    sbi                  bus controller
 
+   02-Dec-2026  Ulli    Machine check logout: the VA of the failing reference
+                        (before: an address on the stack)
    29-Mar-2015  RMS     Added in-exception test to machine check
    16-Dec-2014  RMS     Removed TQ boot entry (VMB doesn't support tape boot)
    21-Mar-2011  RMS     Added autoreboot capability (Mark Pizzolato)

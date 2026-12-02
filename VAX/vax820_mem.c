@@ -25,6 +25,10 @@
 
    mctl                 MS820 memory boards MCTL0-MCTL11
 
+   02-Dec-26    Ulli    BIIC user interface interrupt control register
+                        (forced interrupts, IDENT answer, passive release),
+                        byte and word writes to the BIIC registers, ECC
+                        diagnostic mode derived from EBKAX (CRD, RDS)
    17-Nov-26    Ulli    Twelve MS820 boards (units MCTL0-MCTL11 of the MCTL
                         device), each with its type (MS820-AA 2MB, -BA 4MB,
                         -CA 16MB, SIMH-128MB outside the realism mode) and

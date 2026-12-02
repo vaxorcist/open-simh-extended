@@ -30,6 +30,8 @@
    todr         TODR clock
    tmr          interval timer
 
+   02-Dec-26    Ulli    RCX50 registers read in the byte lane of their
+                        address (before: odd registers read as 0)
    01-Dec-26    Ulli    HELP TODR ATTACH, HELP CS ATTACH (attach help routines) (HELP/SHOW audit)
    12-Nov-26    Ulli    Console floppy: physical track 0 (logical track 79,
                         blocks 790-799) gave a negative disk address and
