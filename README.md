@@ -1,4 +1,4 @@
-<!-- open-simh-extended/README.md  v12 (v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
+<!-- open-simh-extended/README.md  v13 (v13: a saved KA820 EEPROM image (DEC's EBUCA EEPROM.IMA) attaches as it is, the console RCX50 as the diagnostics check it; v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
 # open-simh-extended
 
 **A fork of [Open SIMH](https://github.com/open-simh/simh) with new devices and
@@ -59,7 +59,10 @@ The work is by Ulli (vaxorcist), developed with Claude (Anthropic).
   watch chip as on the PCI bus, BIIC registers, passive release, the cache
   as software sees it, the machine check logout, and the MS820's ECC
   diagnostic mode: the autosizer EVSBA sizes the system and the CPU cluster
-  exerciser EBKAX passes (one test with documented differences).
+  exerciser EBKAX passes (one test with documented differences), also with
+  a real machine's EEPROM image saved by DEC's EEPROM utility (EEPROM.IMA,
+  attached as it is: device register and microcode patches from it) and
+  with the console RCX50 controller's self-test checks.
 - **VAX 8200/8300 VAXBI devices**: DMB32 communications interface (`DMB`),
   KDB50 disk controller (`KDB`, bootable), DEBNA Ethernet adapter (`ET`,
   DECnet under VMS) and KLESI-B tape adapter (`TB`, TU81). `SET UBA DISABLE`
