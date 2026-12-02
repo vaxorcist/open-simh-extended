@@ -835,6 +835,10 @@ if (val & PCSR_CONCLR)
     rxcd_int = 0;
 if (val & PCSR_IPCLR)
     ipir &= ~(1u << cur_cpu);
+if (val & PCSR_CRDCLR) {                                /* clear CRD interrupt */
+    ka_pcsr[cur_cpu] &= ~PCSR_CRDINT;
+    crd_err = 0;
+    }
 }
 
 #if defined (VAX_MP)
@@ -1444,11 +1448,13 @@ static struct {
     } ka_cbad[KA_NUM][KA_CBAD_MAX];
 static int32 ka_ncbad[KA_NUM] = { 0 };
 
+extern int32 mctl_ecc_diag;
+
 static void ka_cache_upd (void)
 {
 int32 c;
 
-ka_cache_ctl = 0;
+ka_cache_ctl = mctl_ecc_diag;                           /* (MS820 ECC diagnostic) */
 for (c = 0; c < KA_NUM; c++)
     if ((ka_cadr[c] & KA_CADR_DIS) || ka_ncbad[c] ||
         (ka_pcsr[c] & (PCSR_WWPE | PCSR_WWPO)))
@@ -1567,4 +1573,19 @@ void cachex_wr (int32 val)
 {
 ka_ncbad[cur_cpu] = 0;                                  /* invalidated */
 ka_cache_upd ();
+}
+
+/* For the MS820: re-evaluate the memory hooks; a corrected read (CRD) */
+
+void ka_cache_check (void)
+{
+ka_cache_upd ();
+}
+
+void ka_crd (void)
+{
+if (ka_pcsr[cur_cpu] & PCSR_CRDEN) {                    /* PCntl CSR: CRD enabled */
+    ka_pcsr[cur_cpu] |= PCSR_CRDINT;
+    crd_err = 1;                                        /* IPL 1A, vector 54 */
+    }
 }

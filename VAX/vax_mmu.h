@@ -143,8 +143,11 @@ else {
     off = 0;
     }
 #if defined (VAX_820)
-if (ka_cache_ctl && ADDR_IS_MEM (pa))                   /* KA820 cache disabled */
+if (ka_cache_ctl && ADDR_IS_MEM (pa)) {                 /* KA820 cache disabled */
     ka_cache_rd ((uint32) pa, lnt);                     /* or parity forced */
+    if (mctl_ecc_diag && ((pa & 3) == 0) && (lnt == L_LONG))
+        return mctl_ecc_read ((uint32) pa);             /* MS820 ECC diagnostic */
+    }
 #endif
 if ((pa & (lnt - 1)) == 0) {                            /* aligned? */
     if (lnt >= L_LONG)                                  /* long, quad? */

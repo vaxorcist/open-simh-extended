@@ -75,7 +75,28 @@
 /* MS820 CSR2 (longword 0x41, byte offset 104) */
 
 #define MCSR2_OF        0x41
+#define MS2_RDS         0x80000000                      /* uncorrectable (RDS) */
+#define MS2_HIER        0x40000000                      /* high error rate */
+#define MS2_CRD         0x20000000                      /* corrected (CRD) */
+#define MS2_ADRS        0x10000000                      /* address error */
+#define MS2_SYND        0x0000007F                      /* syndrome */
 #define MS2_W1C         0xF0000000                      /* RDS, high, CRD, address errors */
+
+/* ECC (derived from EBKAX tests 29 and 30; the MS820 manual was not
+   available).  7 check bits per longword, a single-error-correcting,
+   double-error-detecting code with odd-weight columns: the column of data
+   bit i has i's position in its byte in <2:0>, the byte (0-3) as 011, 101,
+   110, 111 in <5:3>, and <6> makes its weight odd.  The board-relative
+   longword address enters as parity: odd parity inverts check bits 49
+   (EBKAX's test locations at relative 0 and AEC00 differ by exactly 49).
+   In ECC diagnostic mode (CSR1 <30>) a longword read is checked against
+   CSR1 <6:0> in place of the stored check bits, so a program can force
+   single- and double-bit errors: a single one is corrected (the data comes
+   back corrected, CSR2 CRD and syndrome, a CRD interrupt to the KA820 if
+   its PCntl CSR enables it and CSR1 does not inhibit it); a double one
+   gives read data substitute (CSR2 RDS, machine check with VAXBI event
+   18).  SIMH stores no check bits, so without diagnostic mode memory has
+   no errors. */
 
 /* BIIC user interface interrupt control register (UINTRCSR, nodespace +40;
    VAXBI BIIC: <31:28> INTR ABORT, <27:24> INTR COMPLETE, <23:20> INTR
@@ -155,6 +176,7 @@ uint32 mctl_ber[MCTL_NUM];
 uint32 mctl_eicr[MCTL_NUM];
 uint32 mctl_idest[MCTL_NUM];
 uint32 mctl_uintr[MCTL_NUM];                            /* UINTRCSR */
+int32 mctl_ecc_diag = 0;                                /* boards in ECC diagnostic mode */
 extern uint32 nexus_req[];
 int32 ka_node (int32 cpu);
 int32 mctl_resize_tag = 0;                              /* (MCTL_RESIZE) */
@@ -170,6 +192,9 @@ const char *mctl_description (DEVICE *dptr);
 t_stat mctl_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat mctl_rdreg (int32 *val, int32 pa, int32 mode);
 int32 mctl_ack (void);
+void mctl_ecc_upd (void);
+void ka_cache_check (void);
+void ka_crd (void);
 t_stat mctl_wrreg (int32 val, int32 pa, int32 mode);
 t_stat mctl_set_type (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 t_stat mctl_show_type (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
@@ -726,6 +751,78 @@ mctl_uintr[i] |= f << 8;                                /* INTR COMPLETE */
 return (int32) (mctl_uintr[i] & 0x3FFC);                /* the vector */
 }
 
+/* ECC: the check bits of a longword at a board-relative address */
+
+static int32 mctl_ecc_col (int32 b)                     /* column of data bit b */
+{
+static const int32 bytecode[4] = { 3, 5, 6, 7 };
+int32 c = (b & 7) | (bytecode[b >> 3] << 3);
+int32 w = 0, t;
+
+for (t = c; t; t >>= 1)
+    w += t & 1;
+return (w & 1) ? c: (c | 0x40);                         /* odd weight */
+}
+
+static int32 mctl_ecc_check (uint32 data, uint32 rel)
+{
+int32 b, c = 0, p = 0;
+uint32 a;
+
+for (b = 0; b < 32; b++)
+    if ((data >> b) & 1)
+        c ^= mctl_ecc_col (b);
+for (a = rel >> 2; a; a >>= 1)                          /* address parity */
+    p ^= a & 1;
+return p ? (c ^ 0x49): c;
+}
+
+void mctl_ecc_upd (void)
+{
+int32 i;
+
+mctl_ecc_diag = 0;
+for (i = 0; i < MCTL_NUM; i++)
+    if (mctl_pres[i] && (mcsr_1[i] & MS1_ECCDIAG))
+        mctl_ecc_diag = 1;
+ka_cache_check ();                                      /* hooks on or off */
+}
+
+/* A longword read while some board is in ECC diagnostic mode */
+
+int32 mctl_ecc_read (uint32 pa)
+{
+int32 i, b, s;
+uint32 d = M[pa >> 2];
+
+for (i = 0; i < MCTL_NUM; i++) {
+    if (!mctl_pres[i] || (pa < mctl_start (i)) ||
+        (pa >= (mctl_start (i) + mctl_size (i))))
+        continue;
+    if (!(mcsr_1[i] & MS1_ECCDIAG) || (mcsr_1[i] & MS1_ECCDIS))
+        return (int32) d;                               /* checked normally */
+    s = (mcsr_1[i] & MS1_DIAGC) ^ mctl_ecc_check (d, pa - mctl_start (i));
+    if (s == 0)                                         /* no error */
+        return (int32) d;
+    for (b = 0; b < 32; b++)                            /* single data bit? */
+        if (s == mctl_ecc_col (b))
+            break;
+    if ((b < 32) || ((s & (s - 1)) == 0)) {             /* single (data or check */
+        if (b < 32)                                     /* bit): corrected */
+            d ^= (1u << b);
+        if (mcsr_2[i] & MS2_CRD)                        /* a second one */
+            mcsr_2[i] |= MS2_HIER;
+        mcsr_2[i] = (mcsr_2[i] & ~MS2_SYND) | MS2_CRD | (uint32) s;
+        if (!(mcsr_1[i] & MS1_CRDINH))                  /* CRD to the KA820 */
+            ka_crd ();
+        return (int32) d;
+        }
+    mcsr_2[i] = (mcsr_2[i] & ~MS2_SYND) | MS2_RDS | (uint32) s; /* double: */
+    bi_mchk (pa, 0x18);                                 /* read data substitute */
+    }
+return (int32) d;
+}
+
 /* Memory board register write */
 
 t_stat mctl_wrreg (int32 val, int32 pa, int32 lnt)
@@ -771,6 +868,7 @@ switch (ofs) {
     case MCSR1_OF:                                      /* CSR 1 */
         mcsr_1[i] = (mcsr_1[i] & ~MS1_RW) | ((uint32) val & MS1_RW);
         mcsr_1[i] = mcsr_1[i] & ~((uint32) val & MS1_W1C);
+        mctl_ecc_upd ();                                /* diagnostic mode? */
         break;
 
     case MCSR2_OF:                                      /* CSR 2 */

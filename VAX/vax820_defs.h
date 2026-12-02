@@ -71,6 +71,8 @@ void ka_send_ipintr (int32 src, uint32 mask);           /* IPINTR to KA820s */
 /* KA820 cache as software sees it (vax820_ka.c; hooks in vax_mmu.h) */
 
 extern int32 ka_cache_ctl;                              /* nonzero: hooks active */
+extern int32 mctl_ecc_diag;                             /* MS820 ECC diagnostic mode */
+int32 mctl_ecc_read (uint32 pa);                        /* read in that mode */
 void ka_cache_rd (uint32 pa, int32 lnt);                /* memory read */
 void ka_cache_wr (uint32 pa, int32 lnt);                /* memory write */
 void ka_cache_ifetch (uint32 pa);                       /* instruction fetch */
