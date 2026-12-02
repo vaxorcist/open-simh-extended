@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/KA820_VDS_design.md  v2, 2026-12-02 (v2: patch 36 v2: DTYPE and patches from the attached EEPROM, ATTACH -R, real EEPROM images from Ulli's floppies, the RCX50 as EBKAX tests 33/34 check it (known issues 178-182); v1: the KA820/MS820 work for the VAX Diagnostic Supervisor, patch 36) -->
-# VAX 8200: the KA820 and MS820 for the VAX Diagnostic Supervisor (patch 36 v2)
+<!-- open-simh-extended/docs/KA820_VDS_design.md  v3, 2026-12-02 (v3: the EEPROM update switch SET KAn EEPROM=WRITE|NOWRITE works (known issue 183); v2: patch 36 v2: DTYPE and patches from the attached EEPROM, ATTACH -R, real EEPROM images from Ulli's floppies, the RCX50 as EBKAX tests 33/34 check it (known issues 178-182); v1: the KA820/MS820 work for the VAX Diagnostic Supervisor, patch 36) -->
+# VAX 8200: the KA820 and MS820 for the VAX Diagnostic Supervisor (patch 36 v3)
 
 ## 1. Why
 
@@ -27,6 +27,8 @@ With these present, EBKAX ran on and showed what else of the KA820 and MS820 it 
 EEPROM defaults (TM appendix H): test constants FF, 55 (2009 8000/8002), AA (8154), 33, 01 (81FC/81FE); VAXBI device type 0105 (8168/816A); revision word (816C/816E: CPU revision <15:11> = 5, patch revision <10:1> = 21, <0> = 1); RCX50 self-test disabled (8176 = 10); logical console node 2 (8178); console UART 1200 baud (817C = 33); F chip and cache enabled (817E = 0). **Derived (EBKAX test 43):** the second chip's test constants 52, 56, 69, 67 at 2009 FFF8-FFFE. The boot dispatcher, boot code and patch areas are zero (SIMH boots without them).
 
 Commands: `ATTACH KAn file` (16384 bytes, byte n = location 2009 8000 + 2n; a new or empty file gets the defaults; `-R` keeps the file unchanged), `DETACH KAn` (defaults again), `SET KAn EEPROM=WRITE|NOWRITE` (write enable, the real key switch and jumper W4; default NOWRITE: writes ignored as on the module). A write goes to the file at once (the real EEPROM needs 10 ms per byte; not modelled). `SET KAn DEBUG=EEPROM` traces the accesses.
+
+**Since v3 (known issue 183):** the update switch is one modifier with a value, `SET KAn EEPROM=WRITE` or `EEPROM=NOWRITE`; in v1 and v2 both were "Invalid argument". DEC's EEPROM utility EBUCA asks for the control panel switch in the update position: `SET KA0 EEPROM=WRITE` at the sim> prompt (KA0 attached to a writable file to keep the update), then NOWRITE again.
 
 **Since v2 (known issues 178, 179):** `ATTACH -R` works. As the KA820's processor initialization does (TM initialization step 23, appendix D.1), every KA reset loads the BIIC DTYPE from the EEPROM (device type 2009 8168/816A, revision 2009 816C/816E). ATTACH and DETACH act as a power-up of that processor (DTYPE and the primary control store patches), because a changed EEPROM takes effect at power-up and an ini file attaches after SIMH's own power-up reset.
 

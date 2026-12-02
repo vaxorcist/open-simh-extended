@@ -1,4 +1,4 @@
-# open-simh-extended/tests/ka820_eeprom/README.txt  v1, 2026-12-02
+# open-simh-extended/tests/ka820_eeprom/README.txt  v2, 2026-12-02 (v2: switch.ini, known issue 183)
 # Known issues 178 (ATTACH -R KAn) and 179 (DTYPE from the EEPROM; ATTACH
 # and DETACH act as a power-up of that processor).  The test images are
 # EEPROM images saved by DEC's EEPROM utility EBUCA on Ulli's VAX 8200/8300
@@ -19,3 +19,9 @@
 #   T5 attach eep_b       R0 = 903B0105   (rev 18, patch 29); 423 patches
 # and eep_a.bin, eep_b.bin unchanged.  Before the fix: ATTACH -R refused,
 # R0 = 282B0105 in every step, no patches loaded without RESET -P.
+#
+# switch.ini (known issue 183): the EEPROM update switch.
+#   cp eep_a.bin eep_w.bin; chmod u+w eep_w.bin
+#   SDL_AUDIODRIVER=dummy <BIN>/vax8200 switch.ini < /dev/null
+#   cmp -l eep_a.bin eep_w.bin      expected: only byte 153 (octal 231 in
+#                                   cmp's 1-based count = offset 98 hex): 0 -> 132 (5A)
