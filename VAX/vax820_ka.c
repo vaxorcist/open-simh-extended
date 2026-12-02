@@ -44,7 +44,9 @@
                         DTYPE loaded from the EEPROM at reset, ATTACH and
                         DETACH of the EEPROM act as a power-up of that
                         processor, ATTACH -R allowed; PCntl CSR RX IRQ
-                        (bit 5) shown and cleared by bit 6
+                        (bit 5) shown and cleared by bit 6; SET KAn
+                        EEPROM=WRITE|NOWRITE works (one modifier with a
+                        value; the two named "EEPROM=..." never matched)
 */
 
 #include "vax_defs.h"
@@ -144,6 +146,8 @@ t_stat ka_rdreg (int32 *val, int32 pa, int32 mode);
 t_stat ka_wrreg (int32 val, int32 pa, int32 mode);
 t_stat ka_svc (UNIT *uptr);
 t_stat ka_attach (UNIT *uptr, CONST char *cptr);
+t_stat ka_set_eep (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+t_stat ka_show_eep (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat ka_detach (UNIT *uptr);
 t_stat ka_eep_help_attach (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat ka0_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
@@ -191,10 +195,8 @@ REG ka0_reg[] = {
 MTAB ka0_mod[] = {
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "NODE", "NODE=n",
       &ka_set_node, &ka_show_node, NULL, "VAXBI node of the primary KA820 (0-15, default 2)" },
-    { UNIT_EEPWE, UNIT_EEPWE, "EEPROM writes enabled", "EEPROM=WRITE",
-      NULL, NULL, NULL, "Enable writes to the KA820's EEPROM" },
-    { UNIT_EEPWE, 0, "EEPROM write protected", "EEPROM=NOWRITE",
-      NULL, NULL, NULL, "Ignore writes to the KA820's EEPROM (default)" },
+    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "EEPROM", "EEPROM={WRITE|NOWRITE}",
+      &ka_set_eep, &ka_show_eep, NULL, "EEPROM update switch: WRITE allows writes, NOWRITE ignores them (default)" },
     { 0 }
     };
 
@@ -209,10 +211,8 @@ t_stat ka_show_state (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 MTAB ka1_mod[] = {
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 1, "NODE", "NODE=n",
       &ka_set_node, &ka_show_node, NULL, "VAXBI node of the attached KA820 (0-15, default 1)" },
-    { UNIT_EEPWE, UNIT_EEPWE, "EEPROM writes enabled", "EEPROM=WRITE",
-      NULL, NULL, NULL, "Enable writes to the KA820's EEPROM" },
-    { UNIT_EEPWE, 0, "EEPROM write protected", "EEPROM=NOWRITE",
-      NULL, NULL, NULL, "Ignore writes to the KA820's EEPROM (default)" },
+    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "EEPROM", "EEPROM={WRITE|NOWRITE}",
+      &ka_set_eep, &ka_show_eep, NULL, "EEPROM update switch: WRITE allows writes, NOWRITE ignores them (default)" },
 #if defined (VAX_MP)
     { MTAB_XTD|MTAB_VDV, 0, "STATE", NULL,
       NULL, &ka_show_state, NULL, "Display the attached processor's state" },
@@ -988,6 +988,31 @@ if ((uptr->flags & UNIT_ATT) && !(uptr->flags & UNIT_RO) && uptr->fileref) {
 
 /* ATTACH KAn file: the EEPROM's contents; a new or empty file gets the
    defaults written */
+
+/* EEPROM update switch (key switch and jumper W4 on the real machine):
+   SET KAn EEPROM=WRITE | EEPROM=NOWRITE */
+
+t_stat ka_set_eep (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+char gbuf[CBUFSIZE];
+
+if ((cptr == NULL) || (*cptr == 0))
+    return sim_messagef (SCPE_ARG, "Missing value: EEPROM=WRITE or EEPROM=NOWRITE\n");
+get_glyph (cptr, gbuf, 0);
+if (MATCH_CMD (gbuf, "WRITE") == 0)
+    uptr->flags |= UNIT_EEPWE;
+else if (MATCH_CMD (gbuf, "NOWRITE") == 0)
+    uptr->flags &= ~UNIT_EEPWE;
+else
+    return sim_messagef (SCPE_ARG, "Unknown value %s: EEPROM=WRITE or EEPROM=NOWRITE\n", gbuf);
+return SCPE_OK;
+}
+
+t_stat ka_show_eep (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+fprintf (st, (uptr->flags & UNIT_EEPWE) ? "EEPROM writes enabled": "EEPROM write protected");
+return SCPE_OK;
+}
 
 t_stat ka_attach (UNIT *uptr, CONST char *cptr)
 {
