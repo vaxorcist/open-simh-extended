@@ -246,7 +246,8 @@ if ((ipl < IPL_RXCDINT) && rxcd_int)                    /* rxcd int */
     return IPL_RXCDINT;
 if ((ipl < IPL_IPRINT) && (ipir & cpu_msk))             /* ipr int */
     return IPL_IPRINT;
-if ((ipl < IPL_FLINT) && fl_int)                        /* console floppy int */
+if ((ipl < IPL_FLINT) && fl_int && (cur_cpu == 0) &&   /* console floppy int: */
+    (ka_pcsr[0] & KA_PCSR_RXIE))                        /* KA0 with RXIE */
     return IPL_FLINT;
 if ((ipl < IPL_TTINT) && (tti_int && (cur_cpu == 0)))   /* console int */
     return IPL_TTINT;
@@ -318,7 +319,7 @@ if (lvl == IPL_IPRINT) {                                /* inter-processor? */
         }
     }
 if (lvl == IPL_FLINT) {                                 /* console floppy? */
-    if (fl_int) {
+    if (fl_int && (cur_cpu == 0) && (ka_pcsr[0] & KA_PCSR_RXIE)) {
         fl_int = 0;                                     /* clear req */
         return SCB_FLINT;                               /* return vector */
         }

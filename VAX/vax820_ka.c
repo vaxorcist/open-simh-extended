@@ -40,7 +40,11 @@
                         writes, IPINTR mask and W1C IPINTRSRC; RXCD of the
                         own node; PCntl CSR writes (before: could only
                         clear bits), CRD interrupt; the cache as software
-                        sees it (CADR, forced wrong parity, CACHEX)
+                        sees it (CADR, forced wrong parity, CACHEX);
+                        DTYPE loaded from the EEPROM at reset, ATTACH and
+                        DETACH of the EEPROM act as a power-up of that
+                        processor, ATTACH -R allowed; PCntl CSR RX IRQ
+                        (bit 5) shown and cleared by bit 6
 */
 
 #include "vax_defs.h"
@@ -69,7 +73,7 @@
 #define PCSR_CONCLR     0x00000200                      /* clear console interrupt */
 #define PCSR_V_CONINT   8
 #define PCSR_CONINT     (1u << PCSR_V_CONINT)           /* console interrupt req */
-#define PCSR_RXIE       0x00000080                      /* RX50 interrupt enable */
+#define PCSR_RXIE       KA_PCSR_RXIE                    /* RX50 interrupt enable */
 #define PCSR_RXCLR      0x00000040                      /* clear RX50 interrupt */
 #define PCSR_RXINT      0x00000020                      /* RX50 interrupt request */
 #define PCSR_IPCLR      0x00000010                      /* clear IP interrupt */
@@ -127,6 +131,7 @@ uint32 ka_rxcd[KA_NUM];
 uint32 ka_pcsr[KA_NUM];
 
 extern int32 rxcd_int;
+extern int32 fl_int;                                    /* RCX50 RX IRQ (vax820_stddev.c) */
 extern int32 ipir;
 #if defined (VAX_MP)
 extern int32 cur_cpu;
@@ -146,6 +151,8 @@ void ka_eep_defaults (int32 cpu);
 void ka_send_ipintr (int32 src, uint32 mask);
 static void ka_cache_upd (void);
 uint32 ka_eep_rev (void);
+uint32 ka_eep_dtype (int32 cpu);
+static void ka_eep_powerup (int32 cpu);
 void wcs_powerup (int32 cpu);
 static t_bool wcs_init = FALSE;                         /* control store loaded */
 t_stat ka1_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
@@ -172,7 +179,7 @@ t_stat ka_show_node (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 
 DIB ka0_dib[] = { { TR_KA0_DEF, 0, &ka_rdreg, &ka_wrreg, 0 } };
 
-UNIT ka0_unit = { UDATA (&ka_svc, UNIT_ATTABLE, 0) };
+UNIT ka0_unit = { UDATA (&ka_svc, UNIT_ATTABLE+UNIT_ROABLE, 0) };
 
 extern int32 wcs_wcsa[KA_NUM];
 
@@ -193,7 +200,7 @@ MTAB ka0_mod[] = {
 
 DIB ka1_dib[] = { { TR_KA1_DEF, 0, &ka_rdreg, &ka_wrreg, 0 } };
 
-UNIT ka1_unit = { UDATA (&ka_svc, UNIT_ATTABLE, 0) };
+UNIT ka1_unit = { UDATA (&ka_svc, UNIT_ATTABLE+UNIT_ROABLE, 0) };
 
 #if defined (VAX_MP)
 t_stat ka_show_state (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
@@ -332,7 +339,13 @@ fprintf (st, "   ATTACH %s eeprom.bin      keep the EEPROM in a file\n", dptr->n
 fprintf (st, "   DETACH %s                 back to the defaults\n\n", dptr->name);
 fprintf (st, "The file has 16384 bytes, byte n is EEPROM location 2009 8000 + 2n.  A\n");
 fprintf (st, "new or empty file gets the defaults; a shorter file is filled with zero.\n");
-fprintf (st, "ATTACH -R leaves the file unchanged (writes reach the memory copy only).\n\n");
+fprintf (st, "ATTACH -R leaves the file unchanged (writes reach the memory copy only).\n");
+fprintf (st, "ATTACH and DETACH act as a power-up of that processor: as on a KA820,\n");
+fprintf (st, "the VAXBI device register (DTYPE) is loaded from the EEPROM's device type\n");
+fprintf (st, "and revision (2009 8168 - 2009 816E), and its primary control store\n");
+fprintf (st, "patches (2009 8A00) are loaded; a reset reloads DTYPE.  The file format is\n");
+fprintf (st, "that of the EEPROM image file EEPROM.IMA saved by DEC's EEPROM utility\n");
+fprintf (st, "EBUCA, so a saved image can be attached directly.\n\n");
 fprintf (st, "Writing the EEPROM needs the write enable (on a real VAX 8200 the lower\n");
 fprintf (st, "key switch and jumper W4):\n\n");
 fprintf (st, "   SET %s EEPROM=WRITE       writes allowed\n", dptr->name);
@@ -664,7 +677,7 @@ for (i = 0; i < KA_NUM; i++) {
     ka_biic[i].ber = 0;
     ka_biic[i].eicr = 0;
     ka_biic[i].idest = 0;
-    ka_biic[i].dtype = (ka_eep_rev () << 16) | DTYPE_KA820; /* TM appendix G: xxxx 0105 */
+    ka_biic[i].dtype = ka_eep_dtype (i);                /* from the EEPROM (TM D.1) */
     ka_biic[i].sa = 0;
     ka_biic[i].ea = 0;
     ka_biic[i].bcic = KA_BCIC_INIT;                     /* as the microcode loads it */
@@ -822,6 +835,8 @@ int32 pcsr_rd (int32 pa)
 int32 data;
 int32 ip_int = (ipir >> cur_cpu) & 0x1;
 data = ka_pcsr[cur_cpu] | (rxcd_int << PCSR_V_CONINT) | (ip_int << PCSR_V_IPINT);
+if ((cur_cpu == 0) && fl_int)                           /* RX IRQ: the console */
+    data |= PCSR_RXINT;                                 /* RCX50 is KA0's */
 return data;
 }
 
@@ -835,6 +850,8 @@ if (val & PCSR_CONCLR)
     rxcd_int = 0;
 if (val & PCSR_IPCLR)
     ipir &= ~(1u << cur_cpu);
+if ((val & PCSR_RXCLR) && (cur_cpu == 0))               /* clear RX IRQ */
+    fl_int = 0;
 if (val & PCSR_CRDCLR) {                                /* clear CRD interrupt */
     ka_pcsr[cur_cpu] &= ~PCSR_CRDINT;
     crd_err = 0;
@@ -868,6 +885,30 @@ uint32 ka_eep_rev (void)
 return (((VAX820_REV >> 19) & 0x1F) << 11) |           /* CPU revision <15:11> */
        (((VAX820_PATCH >> 9) & 0x3FF) << 1) |           /* patch revision <10:1> */
        1;                                               /* no secondary patches */
+}
+
+/* BIIC DTYPE as the processor initialization microcode loads it from the
+   EEPROM (TM initialization step 23, appendix D.1): device type <15:0>
+   from 2009 8168/816A, revision <31:16> from 2009 816C/816E (CPU revision,
+   patch revision, secondary patch bit) */
+
+uint32 ka_eep_dtype (int32 cpu)
+{
+uint8 *e = ka_eep[cpu];
+
+#define EEP(a)  ((uint32) e[((a) - KA_EEP_BASE) >> 1])
+return (EEP (0x2009816E) << 24) | (EEP (0x2009816C) << 16) |
+       (EEP (0x2009816A) << 8) | EEP (0x20098168);
+#undef EEP
+}
+
+/* A changed EEPROM (ATTACH, DETACH) takes effect as at power-up of that
+   processor: DTYPE and the primary control store patches */
+
+static void ka_eep_powerup (int32 cpu)
+{
+ka_biic[cpu].dtype = ka_eep_dtype (cpu);
+wcs_powerup (cpu);
 }
 
 void ka_eep_defaults (int32 cpu)
@@ -966,11 +1007,13 @@ if (n == 0) {                                           /* new or empty: */
             (fwrite (ka_eep[cpu], 1, KA_EEP_SIZE, uptr->fileref) != KA_EEP_SIZE)) {
             detach_unit (uptr);
             ka_eep_defaults (cpu);
+            ka_eep_powerup (cpu);
             return SCPE_IOERR;
             }
         fflush (uptr->fileref);
         }
     }
+ka_eep_powerup (cpu);                                   /* new EEPROM: as at power-up */
 return SCPE_OK;
 }
 
@@ -982,8 +1025,10 @@ int32 cpu = (uptr == &ka1_unit) ? 1: 0;
 t_stat r;
 
 r = detach_unit (uptr);
-if (r == SCPE_OK)
+if (r == SCPE_OK) {
     ka_eep_defaults (cpu);
+    ka_eep_powerup (cpu);                               /* as at power-up */
+    }
 return r;
 }
 
