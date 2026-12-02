@@ -23,6 +23,8 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   02-Dec-26    Ulli    VAX 8200: hooks for the KA820 cache and the MS820
+                        ECC diagnostic mode (VAX_820 only)
    29-Nov-13    RMS     Reworked unaligned flows
    24-Oct-12    MB      Added support for KA620 virtual addressing
    21-Jul-08    RMS     Removed inlining support
@@ -142,6 +144,13 @@ else {
     pa = va & PAMASK;
     off = 0;
     }
+#if defined (VAX_820)
+if (ka_cache_ctl && ADDR_IS_MEM (pa)) {                 /* KA820 cache disabled */
+    ka_cache_rd ((uint32) pa, lnt);                     /* or parity forced */
+    if (mctl_ecc_diag && ((pa & 3) == 0) && (lnt == L_LONG))
+        return mctl_ecc_read ((uint32) pa);             /* MS820 ECC diagnostic */
+    }
+#endif
 if ((pa & (lnt - 1)) == 0) {                            /* aligned? */
     if (lnt >= L_LONG)                                  /* long, quad? */
         return ReadL (pa);
@@ -208,6 +217,10 @@ else {
     pa = va & PAMASK;
     off = 0;
     }
+#if defined (VAX_820)
+if (ka_cache_ctl && ADDR_IS_MEM (pa))                   /* KA820 cache parity */
+    ka_cache_wr ((uint32) pa, lnt);                     /* forced or marked */
+#endif
 if ((pa & (lnt - 1)) == 0) {                            /* aligned? */
     if (lnt >= L_LONG)                                  /* long, quad? */
         WriteL (pa, val);

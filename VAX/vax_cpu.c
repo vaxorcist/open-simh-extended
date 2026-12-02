@@ -25,6 +25,8 @@
 
    cpu          VAX central processor
 
+   02-Dec-26    Ulli    VAX 8200: passive release through SCB vector 0
+                        (VEC_PASSREL), KA820 cache-off instruction fetch
    09-Nov-26    Ulli    Register STRSHIFT: string instructions count one
                         instruction time per 2^STRSHIFT bytes (5, as before)
    23-Apr-19    RMS     Added hook for unpredictable indexed immediate .aw
@@ -861,6 +863,11 @@ for ( ;; ) {
                 vec = SCB_IPLSOFT + (temp << 2);
                 SISR = SISR & ~(1u << temp);
                 }
+#if defined (VEC_PASSREL)
+            if (vec == VEC_PASSREL)                     /* passive release: */
+                cc = intexc (0, cc, temp, IE_INT);      /* SCB vector 0 (KA820) */
+            else
+#endif
             if (vec)                                    /* take intr */
                 cc = intexc (vec, cc, temp, IE_INT);
             GET_CUR;                                    /* set cur mode */
@@ -3379,6 +3386,10 @@ while ((bo + lnt) > ibcnt) {                            /* until enuf bytes */
         if (ppc < 0)
             Read ((PC + ibcnt) & ~03, L_LONG, RA);
         }
+#if defined (VAX_820)
+    if (ka_cache_ctl && ADDR_IS_MEM (ppc))              /* KA820 cache off: */
+        ka_cache_ifetch ((uint32) ppc);                 /* fetch from the bus */
+#endif
     if (ibcnt == 0)                                     /* fill low */
         ibufl = ReadLP (ppc);
     else ibufh = ReadLP (ppc);                          /* or high */

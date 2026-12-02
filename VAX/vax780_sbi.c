@@ -27,6 +27,8 @@
 
    sbi                  bus controller
 
+   02-Dec-2026  Ulli    Machine check logout: the VA of the failing reference
+                        (before: an address on the stack)
    29-Mar-2015  RMS     Added in-exception test to machine check
    16-Dec-2014  RMS     Removed TQ boot entry (VMB doesn't support tape boot)
    21-Mar-2011  RMS     Added autoreboot capability (Mark Pizzolato)
@@ -574,6 +576,7 @@ return;
 int32 machine_check (int32 p1, int32 opc, int32 cc, int32 delta)
 {
 int32 acc, err;
+int32 va = mchk_va;                                     /* before the pushes */
 
 if (in_ie)                                              /* in exc? panic */
     ABORT (STOP_INIE);
@@ -586,7 +589,7 @@ Write (SP, 40, L_LONG, WA);                             /* # bytes */
 Write (SP + 4, p1, L_LONG, WA);                         /* mcheck type */
 Write (SP + 8, err, L_LONG, WA);                        /* CPU error status */
 Write (SP + 12, 0, L_LONG, WA);                         /* uPC */
-Write (SP + 16, mchk_va, L_LONG, WA);                   /* VA */
+Write (SP + 16, va, L_LONG, WA);                        /* VA */
 Write (SP + 20, 0, L_LONG, WA);                         /* D register */
 Write (SP + 24, mapen, L_LONG, WA);                     /* TB status 1 */
 Write (SP + 28, 0, L_LONG, WA);                         /* TB status 2 */

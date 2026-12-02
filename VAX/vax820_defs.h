@@ -64,6 +64,26 @@
 #define CON_HLTPIN      0x0200                          /* external CPU halt */
 #define CON_HLTINS      0x0600                          /* HALT instruction */
 #define MCHK_BIERR      0x10                            /* BI bus error */
+void bi_mchk (uint32 pa, int32 event);                  /* VAXBI read error */
+int32 bi_merge_write (int32 old, int32 val, int32 pa, int32 lnt, uint32 w1c);
+void ka_send_ipintr (int32 src, uint32 mask);           /* IPINTR to KA820s */
+
+/* KA820 cache as software sees it (vax820_ka.c; hooks in vax_mmu.h) */
+
+extern int32 ka_cache_ctl;                              /* nonzero: hooks active */
+extern int32 mctl_ecc_diag;                             /* MS820 ECC diagnostic mode */
+int32 mctl_ecc_read (uint32 pa);                        /* read in that mode */
+void ka_cache_rd (uint32 pa, int32 lnt);                /* memory read */
+void ka_cache_wr (uint32 pa, int32 lnt);                /* memory write */
+void ka_cache_ifetch (uint32 pa);                       /* instruction fetch */
+int32 cadr_rd (void);                                   /* MFPR CADR */
+void cadr_wr (int32 val);                               /* MTPR CADR */
+void cachex_wr (int32 val);                             /* MTPR CACHEX */
+#define MCHK_CPAR       0x08                            /* cache data parity
+                                                           (EBKAX test 47) */
+void bi_mchk_cache (void);                              /* cache parity mcheck */
+extern uint32 bi_last_mar;                              /* last bus address */
+extern int32 bi_ident_node, bi_ident_level;             /* IDENT being answered */
 #define VER_FPLA        0x0C                            /* FPLA version */
 #define VER_WCSP        (VER_FPLA)                      /* WCS primary version */
 #define VER_WCSS        0x12                            /* WCS secondary version */
@@ -96,6 +116,9 @@
 #define TR_KA0_DEF      2                               /* primary KA820 */
 #define NEXUS_HLVL      (IPL_HMAX - IPL_HMIN + 1)
 #define SCB_NEXUS       0x100                           /* nexus intr base */
+#define VEC_PASSREL     0x40000000                      /* get_vector: passive
+                                                           release, SCB vector 0
+                                                           (KA820 TM 5.1) */
 
 /* Internal I/O interrupts - relative except for clock and console */
 
@@ -138,6 +161,20 @@
 #define MT_BINID        94                              /* BI node ident */
 #define MT_BISTOP       95                              /* BI stop */
 #define MT_MAX          95                              /* last valid IPR */
+
+/* Serial-line units 1-3 of the KA820 (vax820_ka.c) */
+
+extern int32 slu_int[KA_NUM];                           /* interrupt requests */
+int32 slu_rd (int32 rg);                                /* MFPR RXCSn/RXDBn/TXCSn */
+void slu_wr (int32 rg, int32 val);                      /* MTPR RXCSn/TXCSn/TXDBn */
+int32 slu_vector (void);                                /* vector of a request */
+
+/* Control store patches of the KA820 (vax820_ka.c) */
+
+void wcsa_wr (int32 val);                               /* MTPR WCSA */
+int32 wcsa_rd (void);                                   /* MFPR WCSA */
+int32 wcsd_rd (void);                                   /* MFPR WCSD */
+void wcs_load (int32 pa);                               /* MTPR WCSL */
 
 /* Machine specific reserved operand tests (all NOPs) */
 
@@ -251,7 +288,9 @@ extern uint32 kb_winbase;                               /* KLESI-B window, 0 = n
 /* Watch Chip */
 
 #define WATCHWIDTH      7                               /* WATCH addr width */
-#define WATCHSIZE       (1u << REGAWIDTH)               /* WATCH length */
+#define WATCHSIZE       (1u << WATCHWIDTH)              /* WATCH length: 200B 8000 -
+                                                           200B 807F (before:
+                                                           REGAWIDTH, 128 KB) */
 #define WATCHBASE       0x200B8000                      /* WATCH addr base */
 
 /* Other address spaces */
