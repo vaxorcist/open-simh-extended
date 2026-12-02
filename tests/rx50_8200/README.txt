@@ -1,4 +1,4 @@
-open-simh-extended/tests/rx50_8200/README.txt  v4 (v4: SET REALISM rename; v3: physical track 0 crash, known issues 54: t0, stab1-3; v2: VMS tests vms1/vms2)
+open-simh-extended/tests/rx50_8200/README.txt  v5 (v5: boot1.ini, BOOT CS0 into standalone BACKUP, known issues 180/182; v4: SET REALISM rename; v3: physical track 0 crash, known issues 54: t0, stab1-3; v2: VMS tests vms1/vms2)
 
 VAX 8200 console floppy (CS device, an RX50 drive with two slots) in the
 realism mode (2026-11-11).
@@ -22,6 +22,8 @@ stab1.ini   VMS V4.7 @SYS$UPDATE:STABACKIT CSA1: (Ulli's case): three new
 stab2.ini   microvax2: VMS reads the SYSTEM_1 diskette of stab1 as an RX50
             on an RQDX3 (DUB1): ANALYZE, DUMP/HEADER, DIFFERENCES
 stab3.ini   STABACKIT as stab1, realism mode
+boot1.ini   BOOT CS0 from the kit stab1.ini built (diskettes attached read
+            only, swapped at VMB's requests): standalone BACKUP V4.7
 t1.ini      vax8200, realism mode: runs the program with SET CS DEBUG=FNC
             (one line per command with its realistic time), then SHOW CSn
             DRIVE before and after 3 s at the prompt
@@ -84,3 +86,9 @@ Physical track 0 (2026-11-12, known issues 54)
   SDL_AUDIODRIVER=dummy BIN/vax8200 stab3.ini > stab3.out < /dev/null
       realism mode: complete, 47 verified copies, 5.5 min of VMS time, 20
       operations on track 0
+  BIN/vax8200 boot1.ini > boot1.out < /dev/null         (needs stab1_1-3.rx50)
+      (2026-12-02, patch 36 v2) "%BACKUP-I-IDENT, Stand-alone BACKUP V4.7",
+      "*** boot1 done"; the diskette files stay unchanged.  Before v2:
+      ATTACH -R CS0 refused (known issue 182).  vms1.ini, t0.ini and
+      stab1.ini give the same results with the v2 RCX50 (known issue 180:
+      interrupts for every function, ERROR bit, status registers)

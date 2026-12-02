@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/KA820_VDS_design.md  v1, 2026-12-02 (v1: the KA820/MS820 work for the VAX Diagnostic Supervisor, patch 36) -->
-# VAX 8200: the KA820 and MS820 for the VAX Diagnostic Supervisor (patch 36)
+<!-- open-simh-extended/docs/KA820_VDS_design.md  v2, 2026-12-02 (v2: patch 36 v2: DTYPE and patches from the attached EEPROM, ATTACH -R, real EEPROM images from Ulli's floppies, the RCX50 as EBKAX tests 33/34 check it (known issues 178-182); v1: the KA820/MS820 work for the VAX Diagnostic Supervisor, patch 36) -->
+# VAX 8200: the KA820 and MS820 for the VAX Diagnostic Supervisor (patch 36 v2)
 
 ## 1. Why
 
@@ -27,6 +27,10 @@ With these present, EBKAX ran on and showed what else of the KA820 and MS820 it 
 EEPROM defaults (TM appendix H): test constants FF, 55 (2009 8000/8002), AA (8154), 33, 01 (81FC/81FE); VAXBI device type 0105 (8168/816A); revision word (816C/816E: CPU revision <15:11> = 5, patch revision <10:1> = 21, <0> = 1); RCX50 self-test disabled (8176 = 10); logical console node 2 (8178); console UART 1200 baud (817C = 33); F chip and cache enabled (817E = 0). **Derived (EBKAX test 43):** the second chip's test constants 52, 56, 69, 67 at 2009 FFF8-FFFE. The boot dispatcher, boot code and patch areas are zero (SIMH boots without them).
 
 Commands: `ATTACH KAn file` (16384 bytes, byte n = location 2009 8000 + 2n; a new or empty file gets the defaults; `-R` keeps the file unchanged), `DETACH KAn` (defaults again), `SET KAn EEPROM=WRITE|NOWRITE` (write enable, the real key switch and jumper W4; default NOWRITE: writes ignored as on the module). A write goes to the file at once (the real EEPROM needs 10 ms per byte; not modelled). `SET KAn DEBUG=EEPROM` traces the accesses.
+
+**Since v2 (known issues 178, 179):** `ATTACH -R` works. As the KA820's processor initialization does (TM initialization step 23, appendix D.1), every KA reset loads the BIIC DTYPE from the EEPROM (device type 2009 8168/816A, revision 2009 816C/816E). ATTACH and DETACH act as a power-up of that processor (DTYPE and the primary control store patches), because a changed EEPROM takes effect at power-up and an ini file attaches after SIMH's own power-up reset.
+
+**Real EEPROM images (2026-12-02):** DEC's EEPROM utility EBUCA (on the VAX 8200/8300 utility floppies BL-FG80x) saves its buffer as `EEPROM.IMA` and starts from the templates `KAINIT.SYS` (one chip), `KAINIT2.SYS`, `KA825.SYS` (two chips). These files have exactly SIMH's layout. Ulli's floppies hold two saved images from real machines: BL-FG80D (KA820, serial GA62788971, DTYPE revision 202B = CPU rev 4, patch rev 21, 233 patches, RCX50 self-test enabled, default boot DU40) and BL-FG80I (KA825, serial GA70036286, 903B = CPU rev 18, patch rev 29, 423 patches, 9600 baud, default boot DU50, boot descriptors CS, DU, MU, ET). `tools/rx50/` extracts and decodes them; `tests/ka820_eeprom/dtype.ini` checks DTYPE and the patch load with both.
 
 ### 3.2 Machine check logout (`vax820_bi.c`, `vax780_sbi.c`)
 
@@ -79,11 +83,19 @@ No cache contents are kept. CADR <0> disables the cache (reads <0> and <3> = 1);
 
 `fl_rd` returns its byte in the lane of the address, as the bus delivers it (TM table 6-1); before, the registers at addresses with bit <1> set (RX5CS1, CS3, CS5) read as 0 with MOVB/MOVW. VMS V4.7's console floppy (tests/rx50_8200 vms1.ini) works as before.
 
+### 3.13 The RCX50 as EBKAX tests 33/34 check it (v2; `vax820_stddev.c`, PCntl CSR in `vax820_ka.c`, `vax820_bi.c`; known issues 180-182)
+
+With the real EEPROM of BL-FG80D (RCX50 self-test enabled, 2009 8176 = 08) EBKAX also runs its RCX50 checks, which SIMH's default EEPROM (10, disabled) lets it skip. Traced and disassembled in the running supervisor: test 33 expects 4 in the byte at 200B 0000 (not in the TM's register table), then Initialize and Maintenance Mode on each unit, each with DONE, no ERROR and exactly one interrupt, and after Maintenance Mode the data buffer 00..FF, FF..00 read back through RX5EB from buffer address 0; test 34 Initialize and extended function 4 (version in RX5CS2) the same way.
+
+Model now (TM 6.5 and appendix E, EBKAX where the TM is silent): register 0 reads 4; every function latches RX IRQ (PCntl CSR bit 5; the TM: the port controller sets it on each RX INTRA), which interrupts KA0 only with RXIE (bit 7) set and is cleared by writing bit 6 or by the interrupt; a busy controller reads as null bytes (TM 6.5.2.2); each function starts with no error, an error sets ERROR (bit 7); maintenance status RX5CS3 (unit available, ready, write protected; volume changed bits set by Initialize and ATTACH/DETACH, reported and cleared by Read Status) and RX5CS4 (configuration); data transfer status RX5CS3 = current sector; Maintenance Mode leaves the test pattern; extended functions 0, 1, 4 (register VERSION, value not documented); drive 1 absent (error 90). `ATTACH -R CSn` allowed (182). Not modelled (181): Read Address header bytes, extended functions 2, 3, 5, the RX INTRB interrupt on a drive status change, the deleted data mark.
+
 ## 4. Results
 
 EBKAX (all 58 tests, `tests/vds_8200`): 56 pass at host speed with `SET CLOCK NOCATCHUP`; test 45 passes at THROTTLE 400K; test 47 gets the right machine check (code, VA, VA', status) but EBKAX expects MAR and PC at failure = 6009 0668 for every subtest (case 174). EVSBA's full sizing attaches KA0, its serial lines TCA0-TCC0, the DWBUA and KDB50 with their devices.
 
 Regressions: VMS V4.7 on the 8200 (boot, console floppy), V5.5 SMP on the 8300 (normal and THROTTLE 400K), V4.7 on the MicroVAX II; built-in diagnostics of vax8200, vax780, vax730, microvax3900.
+
+v2 (2026-12-02): with the real EEPROM of BL-FG80D attached to KA0, EBKAX first had 7 errors (tests 33, 34 besides 45, 47); after 3.13 it has the same 3 errors (45, 47) as with SIMH's defaults, which also still give 3; EVSBA's sizing 0 errors with the real EEPROM. Regressions with the v2 build: vax8200 built-in diagnostics; VMS V4.7 console floppy (vms1.ini, output unchanged), STABACKIT (stab1.ini, kit complete, 47 verified copies) and BOOT CS0 into standalone BACKUP from that kit (boot1.ini, new), KLESI-B b1.ini, the 8300 V4.7 boot (mp3.ini), V5.5 SMP on the 8300 (smp55c.ini).
 
 ## 5. Open points
 
@@ -92,4 +104,5 @@ Regressions: VMS V4.7 on the 8200 (boot, console floppy), V5.5 SMP on the 8300 (
 - Case 175: SIMH's catch-up ticks distort diagnostic timing (use `SET CLOCK NOCATCHUP`); test 45 needs real speed.
 - Case 176: writes to nonexistent VAXBI addresses are ignored (a real KA820 gets NO ACK and a machine check).
 - The VMS V4.7 8300 START/CPU regression (tests/vax8300 mp3.ini) needs Ulli's VMS047_1.R81 (the uploaded VMS047.R81 has no MP_8SS.EXE).
+- Case 181: RCX50 functions not modelled (Read Address, extended functions 2, 3, 5, drive status change interrupt); the controller version value is not documented.
 - The EEPROM's 10 ms write time and the boot RAM contents after power-up (the TM copies the EEPROM's boot section; SIMH boots without it) are not modelled.

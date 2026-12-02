@@ -1,11 +1,16 @@
-# open-simh-extended/tests/vds_8200/evsba_size.py  v1 (2026-12-02)
+# open-simh-extended/tests/vds_8200/evsba_size.py  v2 (2026-12-02; v2: optional
+# settings .ini as third argument, as vds_run.py)
 #
 # The VAX Diagnostic Supervisor's autosizer EVSBA on the VAX 8200: boots
 # the supervisor from a copy of Ulli's SYSMAINT-APR-86.RK07, runs EVSBA's
 # manual section with SIZE (full sizing, no QUICK flag), ATTACH, EXIT, then
 # SHOW DEVICE, and prints the console dialogue.
 #
-# Usage:  python3 -I evsba_size.py <vax8200 binary> <RK07 image copy>
+# Usage:  python3 -I evsba_size.py <vax8200 binary> <RK07 image copy> [pre.ini]
+#
+#   pre.ini   optional SIMH commands run before the ATTACH/BOOT, one per
+#             line (lines starting with ';' are skipped), e.g. eeprom.ini
+#             to attach a saved KA820 EEPROM image
 #
 # Expected (2026-12-02, patch 36): no machine check; SHOW DEVICE lists
 # _KA0 KA820 "K-bytes of Main Memory=4096. BI Node Number (HEX)=00000002",
@@ -26,6 +31,12 @@ c.logfile_read = sys.stdout
 c.expect("sim> ")
 c.sendline("set clock nocatchup")            # guest time as on the real CPU
 c.expect("sim> ")
+if len(sys.argv) > 3:                        # optional SIMH settings
+    for l in open(sys.argv[3]):
+        l = l.strip()
+        if l and not l.startswith(";"):
+            c.sendline(l)
+            c.expect("sim> ")
 c.sendline("ATT HK0 " + image)
 c.expect("sim> ")
 c.sendline("BOOT HK0 /R5:10")
