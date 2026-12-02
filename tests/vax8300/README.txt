@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax8300/README.txt  v4 (v4: smp55.ini, smp55_rep.sh (known issues 81); v3: SET REALISM rename; v2: reboot1.ini)
+open-simh-extended/tests/vax8300/README.txt  v5 (v5: smp55c.ini (patch 36); v4: smp55.ini, smp55_rep.sh (known issues 81); v3: SET REALISM rename; v2: reboot1.ini)
 
 Tests of the second KA820 (patch 7, VAX 8300: SET KA1 ENABLE).
 
@@ -43,3 +43,8 @@ THROTTLE 400K (about 10 minutes each):
 
 Each line should end in "*** h1 done"; before patch 15 about half ended in
 "FATAL BUG CHECK ... SPLRELERR" or "Exception in interrupt or exception".
+
+smp55c.ini (2026-12-02, patch 36: IPINTR mask, PCntl CSR, RXCD): VMS V5.5
+SMP on the 8300 at normal speed, boot, login, SHOW CPU, SHOW TIME.  Expected:
+"%SMP-I-CPUBOOTED, CPU #01 has joined the PRIMARY CPU", "Active CPUs: 01 02",
+"*** c1 done".  Disk v55.r82 as for smp55.ini.

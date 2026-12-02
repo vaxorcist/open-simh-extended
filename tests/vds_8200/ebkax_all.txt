@@ -1,0 +1,11 @@
+# open-simh-extended/tests/vds_8200/ebkax_all.txt  v1 (2026-12-02)
+# EBKAX, the VAX 8200/8300-specific CPU cluster exerciser, all 58 tests on
+# KA0 (VAXBI node 2).  Run with nocatchup.ini (and throttle.ini for test 45):
+#   python3 -I vds_run.py <vax8200> <RK07 copy> ebkax_all.txt nocatchup.ini > ebkax.out
+# Expected (patch 36): "End of run, 3 errors detected": test 45 (Statistical
+# Cache Error, needs real speed) and test 47 (Cache Parity Error: MAR and PC
+# at failure, known issue 174).
+ATTACH KA820 HUB KA0 0 2
+SEL ALL
+LOAD EBKAX
+START

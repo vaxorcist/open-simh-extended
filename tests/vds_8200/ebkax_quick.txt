@@ -1,0 +1,14 @@
+# open-simh-extended/tests/vds_8200/ebkax_quick.txt  v1 (2026-12-02)
+# Ulli's report of 2026-12-01: EVSBA SIZE with the QUICK flag, then EBKAX
+# on KA0.  Before patch 36 both ended in "Machine check exception through
+# SCB vector: 04" (known issue 159).  Expected now: EVSBA "0 errors
+# detected" and EBKAX running all its tests (the result as ebkax_all.txt).
+LOAD EVSBA.EXE
+SET FLAGS QUICK
+START /SECTION:MANUAL
+SIZE
+EXIT
+ATTACH KA820 HUB KA0 0 2
+SEL ALL
+LOAD EBKAX
+START

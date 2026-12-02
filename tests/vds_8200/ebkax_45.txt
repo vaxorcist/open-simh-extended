@@ -1,0 +1,7 @@
+# open-simh-extended/tests/vds_8200/ebkax_45.txt  v1 (2026-12-02)
+# EBKAX test 45 (cache disabled must run measurably slower) at the speed of
+# a real KA820: run with throttle.ini.  Expected: "0 errors detected".
+ATTACH KA820 HUB KA0 0 2
+SEL ALL
+LOAD EBKAX
+START/TEST=45:45
