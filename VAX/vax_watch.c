@@ -536,6 +536,14 @@ fprintf (st, "When running in standard mode the current year reported by the wat
 fprintf (st, "determined by the date/time of the host system.  When running in VMS mode the\n");
 fprintf (st, "year is fixed at 1982, which is one of the conditions VMS expects in order to\n");
 fprintf (st, "verify that the time reported is valid.  The default mode is VMS.\n\n");
+#if defined (VAX_820)
+fprintf (st, "VAX 8200: the chip behaves as on the KA820 (its PCI bus): the registers\n");
+fprintf (st, "are on the even addresses 200B 8000 - 200B 807E with their data rotated\n");
+fprintf (st, "one bit to the left (software reads year 82 as A4), the 50 bytes of RAM\n");
+fprintf (st, "keep what is written, and the clock registers keep the time the program\n");
+fprintf (st, "writes and count on from it once a second (simulated time; SET in CSR B\n");
+fprintf (st, "holds the count).  At power-up the chip starts from the host's time.\n\n");
+#endif
 return SCPE_OK;
 }
 

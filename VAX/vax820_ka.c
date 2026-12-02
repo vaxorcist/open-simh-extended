@@ -45,6 +45,7 @@
 */
 
 #include "vax_defs.h"
+#include "sim_tmxr.h"
 
 #define PCSR_RSTH       0x80000000                      /* restart halt */
 #define PCSR_LCON       0x40000000                      /* logical console */
@@ -1001,13 +1002,17 @@ return r;
    onto the loopback bus instead of its line; every unit whose receive LP
    bit is set takes its input from that bus instead of its line.
 
-   The lines themselves are not connected in SIMH: a character sent
-   without loopback is lost, nothing arrives from outside.
+   The lines: ATTACH SLU port connects them to telnet (or, with SET SLU
+   LINE=n,CONNECT=..., serial) ports through TMXR, lines 0-2 are SLU1-3 of
+   KA0, lines 3-5 SLU1-3 of KA1.  Without a connection a character sent
+   is lost and nothing arrives.  A received character that finds DON
+   still set overruns (ERR); a break sets BRK.
 
-   SLU units 0-2 are lines 1-3 of KA0, units 3-5 lines 1-3 of KA1.  A
-   character takes its line time at the unit's baud rate (10 bits: start,
-   8 data, stop) in simulated time; the diagnostics count the characters
-   sent in a given time (EBKAX test 41). */
+   SLU unit 0 is the multiplexer (ATTACH, input polling); units 1-3 time
+   the characters of KA0's SLU1-3, units 4-6 those of KA1.  A character
+   takes its line time at the unit's baud rate (10 bits: start, 8 data,
+   stop) in simulated time; the diagnostics count the characters sent in a
+   given time (EBKAX test 41). */
 
 #define SLU_LINES       3                               /* units 1-3 */
 #define SLU_RXCS_LP     0x1000                          /* receive loopback */
@@ -1042,17 +1047,26 @@ int32 slu_int[KA_NUM] = { 0 };                          /* requests: bit 2n
                                                            bit 2n+1 its tx */
 
 t_stat slu_svc (UNIT *uptr);
+t_stat slu_poll_svc (UNIT *uptr);
 t_stat slu_reset (DEVICE *dptr);
+t_stat slu_attach (UNIT *uptr, CONST char *cptr);
+t_stat slu_detach (UNIT *uptr);
+t_stat slu_help_attach (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 t_stat slu_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *slu_description (DEVICE *dptr);
 
-UNIT slu_unit[KA_NUM * SLU_LINES] = {
-    { UDATA (&slu_svc, 0, 0) },
-    { UDATA (&slu_svc, 0, 0) },
-    { UDATA (&slu_svc, 0, 0) },
-    { UDATA (&slu_svc, 0, 0) },
-    { UDATA (&slu_svc, 0, 0) },
-    { UDATA (&slu_svc, 0, 0) }
+extern int32 tmxr_poll;                                 /* poll interval (vax820_stddev.c) */
+TMLN slu_ldsc[KA_NUM * SLU_LINES] = { { 0 } };          /* line descriptors */
+TMXR slu_desc = { KA_NUM * SLU_LINES, 0, 0, slu_ldsc };  /* multiplexer */
+
+UNIT slu_unit[1 + KA_NUM * SLU_LINES] = {
+    { UDATA (&slu_poll_svc, UNIT_ATTABLE | TT_MODE_8B, 0) }, /* multiplexer */
+    { UDATA (&slu_svc, TT_MODE_8B, 0) },                /* KA0 SLU1-3: */
+    { UDATA (&slu_svc, TT_MODE_8B, 0) },                /* SET SLUn 7B/8B/7P */
+    { UDATA (&slu_svc, TT_MODE_8B, 0) },                /* is their line's */
+    { UDATA (&slu_svc, TT_MODE_8B, 0) },                /* character mode */
+    { UDATA (&slu_svc, TT_MODE_8B, 0) },                /* (KA1 SLU1-3) */
+    { UDATA (&slu_svc, TT_MODE_8B, 0) }
     };
 
 REG slu_reg[] = {
@@ -1062,13 +1076,38 @@ REG slu_reg[] = {
     { NULL }
     };
 
+MTAB slu_mod[] = {
+    { TT_MODE, TT_MODE_7B, "7b", "7B", NULL, NULL, NULL, "7 bit mode" },
+    { TT_MODE, TT_MODE_8B, "8b", "8B", NULL, NULL, NULL, "8 bit mode" },
+    { TT_MODE, TT_MODE_7P, "7p", "7P", NULL, NULL, NULL, "7 bit mode - non printing suppressed" },
+    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 1, NULL, "DISCONNECT",
+        &tmxr_dscln, NULL, &slu_desc, "Disconnect a specific line" },
+    { UNIT_ATT, UNIT_ATT, "summary", NULL,
+        NULL, &tmxr_show_summ, (void *) &slu_desc, "Display a summary of line states" },
+    { MTAB_XTD|MTAB_VDV|MTAB_NMO, 1, "CONNECTIONS", NULL,
+        NULL, &tmxr_show_cstat, (void *) &slu_desc, "Display current connections" },
+    { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "STATISTICS", NULL,
+        NULL, &tmxr_show_cstat, (void *) &slu_desc, "Display multiplexer statistics" },
+    { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "LINES", NULL,
+        NULL, &tmxr_show_lines, (void *) &slu_desc, "Display number of lines" },
+    { 0 }
+    };
+
+DEBTAB slu_deb[] = {
+    { "XMT",  TMXR_DBG_XMT,  "Transmitted Data" },
+    { "RCV",  TMXR_DBG_RCV,  "Received Data" },
+    { "CONN", TMXR_DBG_CON,  "Connection Activities" },
+    { "TRC",  TMXR_DBG_TRC,  "trace routine calls" },
+    { NULL, 0 }
+    };
+
 DEVICE slu_dev = {
-    "SLU", slu_unit, slu_reg, NULL,
-    KA_NUM * SLU_LINES, 10, 31, 1, 16, 8,
-    NULL, NULL, &slu_reset,
-    NULL, NULL, NULL,
-    NULL, 0, 0, NULL,
-    NULL, NULL, &slu_help, NULL, NULL, &slu_description
+    "SLU", slu_unit, slu_reg, slu_mod,
+    1 + KA_NUM * SLU_LINES, 10, 31, 1, 16, 8,
+    &tmxr_ex, &tmxr_dep, &slu_reset,
+    NULL, &slu_attach, &slu_detach,
+    NULL, DEV_MUX | DEV_DEBUG, 0, slu_deb,
+    NULL, NULL, &slu_help, &slu_help_attach, (void *) &slu_desc, &slu_description
     };
 
 /* Interrupt requests are edges, as with the DL11-like UARTs: a request
@@ -1111,7 +1150,7 @@ void slu_wr (int32 rg, int32 val)
 {
 int32 n = (rg - MT_RXCS1) >> 2;
 SLU_LINE *l = &slu_ln[cur_cpu][n];
-UNIT *uptr = &slu_unit[cur_cpu * SLU_LINES + n];
+UNIT *uptr = &slu_unit[1 + cur_cpu * SLU_LINES + n];
 
 switch ((rg - MT_RXCS1) & 3) {
 
@@ -1148,13 +1187,22 @@ switch ((rg - MT_RXCS1) & 3) {
 
 t_stat slu_svc (UNIT *uptr)
 {
-int32 u = (int32) (uptr - slu_unit);
+int32 u = (int32) (uptr - slu_unit) - 1;                /* line 0-5 */
 int32 cpu = u / SLU_LINES;
 int32 n = u % SLU_LINES;
 SLU_LINE *l = &slu_ln[cpu][n];
+TMLN *lp = &slu_ldsc[u];
 int32 i;
 
-if (l->txlp) {                                          /* on the loopback bus: */
+if (!l->txlp) {                                         /* to the line: */
+    if (lp->conn) {                                     /* (if connected) */
+        int32 c = sim_tt_outcvt (l->txbuf, TT_GET_MODE (uptr->flags));
+        if (c >= 0)
+            tmxr_putc_ln (lp, c);
+        tmxr_poll_tx (&slu_desc);
+        }
+    }
+else {                                                  /* on the loopback bus: */
     for (i = 0; i < SLU_LINES; i++) {                   /* every receiver */
         SLU_LINE *r = &slu_ln[cpu][i];                  /* listening to it */
         if (r->rxcs & SLU_RXCS_LP) {
@@ -1198,11 +1246,82 @@ for (c = 0; c < KA_NUM; c++) {
         memset (&slu_ln[c][n], 0, sizeof (SLU_LINE));
         slu_ln[c][n].txrdy = 1;
         slu_ln[c][n].baud = SLU_BAUD_1200;
-        sim_cancel (&slu_unit[c * SLU_LINES + n]);
+        sim_cancel (&slu_unit[1 + c * SLU_LINES + n]);
         }
     slu_int[c] = 0;
     }
+if (slu_unit[0].flags & UNIT_ATT)                       /* lines attached: poll */
+    sim_clock_coschedule (&slu_unit[0], tmxr_poll);
+else sim_cancel (&slu_unit[0]);
 return SCPE_OK;
+}
+
+/* Multiplexer: new connections, input for receivers not in loopback */
+
+t_stat slu_poll_svc (UNIT *uptr)
+{
+int32 u, c, cpu, n;
+
+if (!(uptr->flags & UNIT_ATT))
+    return SCPE_OK;
+u = tmxr_poll_conn (&slu_desc);                         /* new connection: */
+if (u >= 0)                                             /* a UART always */
+    slu_ldsc[u].rcve = 1;                               /* receives */
+tmxr_poll_rx (&slu_desc);
+for (u = 0; u < KA_NUM * SLU_LINES; u++) {
+    SLU_LINE *l;
+    cpu = u / SLU_LINES;
+    n = u % SLU_LINES;
+    l = &slu_ln[cpu][n];
+    if ((l->rxcs & SLU_RXCS_LP) || !slu_ldsc[u].conn)   /* looped or no line */
+        continue;
+    c = tmxr_getc_ln (&slu_ldsc[u]);
+    if (!(c & TMXR_VALID))
+        continue;
+    l->rxdb = (c & SCPE_BREAK) ? SLU_RXDB_BRK:
+        sim_tt_inpcvt (c & 0xFF, TT_GET_MODE (slu_unit[1 + u].flags));
+    if (l->rxcs & CSR_DONE)                             /* not read yet: */
+        l->rxdb |= SLU_RXDB_ERR;                        /* overrun */
+    else if (l->rxcs & CSR_IE)                          /* DON sets with IE */
+        slu_int[cpu] |= SLU_RXREQ (n);
+    l->rxcs |= CSR_DONE;
+    }
+tmxr_poll_tx (&slu_desc);
+sim_clock_coschedule (uptr, tmxr_poll);
+return SCPE_OK;
+}
+
+t_stat slu_attach (UNIT *uptr, CONST char *cptr)
+{
+t_stat r;
+
+if (uptr != &slu_unit[0])                               /* the multiplexer only */
+    return SCPE_NOATT;
+r = tmxr_attach (&slu_desc, uptr, cptr);
+if (r != SCPE_OK)
+    return r;
+sim_clock_coschedule (uptr, tmxr_poll);
+return SCPE_OK;
+}
+
+t_stat slu_detach (UNIT *uptr)
+{
+t_stat r = tmxr_detach (&slu_desc, uptr);
+
+sim_cancel (uptr);
+return r;
+}
+
+t_stat slu_help_attach (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "The SLU lines (0-2: SLU1-3 of KA0, 3-5: SLU1-3 of KA1) connect to telnet\n");
+fprintf (st, "or serial ports like the DZ's:\n\n");
+fprintf (st, "   ATTACH SLU 2300                  telnet port for all lines\n");
+fprintf (st, "   ATTACH SLU LINE=1,2301           KA0's SLU2 on port 2301\n");
+fprintf (st, "   ATTACH SLU LINE=0,CONNECT=ser0   KA0's SLU1 on a serial port\n\n");
+fprintf (st, "SET SLU1 7B (8B, 7P) sets the character mode of KA0's SLU1 (SLU4-6: KA1's\n");
+fprintf (st, "SLU1-3); the default is 8B.\n\n");
+return tmxr_attach_help (st, dptr, uptr, flag, cptr);
 }
 
 t_stat slu_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
@@ -1211,16 +1330,20 @@ fprintf (st, "KA820 serial-line units 1-3 (SLU)\n\n");
 fprintf (st, "Each KA820 has four serial-line units (UARTs) in its M chip: unit 0 is\n");
 fprintf (st, "the console (TTI, TTO), units 1-3 are modelled here, accessed through\n");
 fprintf (st, "the processor registers RXCS1-TXDB3 (IPR 50-5B).  They interrupt at IPL\n");
-fprintf (st, "14, vectors C8/CC, D0/D4 and D8/DC.  SLU units 0-2 are the lines 1-3 of\n");
-fprintf (st, "KA0, units 3-5 those of KA1.\n\n");
+fprintf (st, "14, vectors C8/CC, D0/D4 and D8/DC.\n\n");
 fprintf (st, "The loopback function works as on the real module: a line whose\n");
 fprintf (st, "transmit CSR has LP set sends onto the loopback bus, every line whose\n");
-fprintf (st, "receive CSR has LP set receives from it (the diagnostics use this).\n");
-fprintf (st, "The lines are not connected to anything: a character sent without\n");
-fprintf (st, "loopback is lost, and no character arrives from outside.\n\n");
+fprintf (st, "receive CSR has LP set receives from it (the diagnostics use this).\n\n");
+fprintf (st, "The lines connect to telnet or serial ports (HELP SLU ATTACH): lines 0-2\n");
+fprintf (st, "are SLU1-3 of KA0, lines 3-5 SLU1-3 of KA1.  Unit 0 is the multiplexer,\n");
+fprintf (st, "units 1-3 and 4-6 time the characters of KA0's and KA1's lines.  Without\n");
+fprintf (st, "a connection a character sent is lost and nothing arrives.  A character\n");
+fprintf (st, "that arrives before the previous one was read sets ERR (overrun).\n\n");
 fprintf (st, "A character takes its time on the line at the baud rate the program set\n");
 fprintf (st, "(TXCS <11:9>, 150 to 19200 baud; 1200 after power-up), in simulated\n");
 fprintf (st, "time.\n\n");
+fprint_set_help (st, dptr);
+fprint_show_help (st, dptr);
 fprint_reg_help (st, dptr);
 return SCPE_OK;
 }
