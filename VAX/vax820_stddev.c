@@ -1140,7 +1140,9 @@ switch (rg) {
         break;
         }
 sim_debug (FL_DB_REG, &fl_dev, "fl_rd(%s) data=0x%02X\n", fl_regnames[rg], val);
-return val;
+return val << ((pa & 2) ? 16: 0);                       /* byte lane of the address
+                                                           (KA820 TM table 6-1; the
+                                                           caller picks the byte) */
 }
 
 void fl_wr (int32 pa, int32 val, int32 lnt)

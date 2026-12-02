@@ -288,7 +288,9 @@ extern uint32 kb_winbase;                               /* KLESI-B window, 0 = n
 /* Watch Chip */
 
 #define WATCHWIDTH      7                               /* WATCH addr width */
-#define WATCHSIZE       (1u << REGAWIDTH)               /* WATCH length */
+#define WATCHSIZE       (1u << WATCHWIDTH)              /* WATCH length: 200B 8000 -
+                                                           200B 807F (before:
+                                                           REGAWIDTH, 128 KB) */
 #define WATCHBASE       0x200B8000                      /* WATCH addr base */
 
 /* Other address spaces */
