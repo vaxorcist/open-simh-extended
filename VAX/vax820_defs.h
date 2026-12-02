@@ -127,6 +127,7 @@ extern int32 bi_ident_node, bi_ident_level;             /* IDENT being answered 
 #define IPL_RXCDINT     0x14                            /* RXCD IPL */
 #define IPL_TTINT       0x14                            /* console IPL */
 #define IPL_FLINT       0x14                            /* console floppy IPL */
+#define KA_PCSR_RXIE    0x00000080                      /* PCntl CSR: RCX50 interrupt enable */
 
 #define SCB_RXCD        0x58
 #define SCB_IPRINT      0x80

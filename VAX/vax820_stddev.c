@@ -31,7 +31,15 @@
    tmr          interval timer
 
    02-Dec-26    Ulli    RCX50 registers read in the byte lane of their
-                        address (before: odd registers read as 0)
+                        address (before: odd registers read as 0); as
+                        EBKAX tests 33/34 check the RCX50: register 0
+                        reads 4, every function ends with an interrupt
+                        (RXIE in the PCntl CSR), busy reads give a null
+                        byte, ERROR bit and fresh error code per function,
+                        RX5CS3/RX5CS4 maintenance and transfer status,
+                        Maintenance Mode buffer pattern, extended
+                        functions 0, 1, 4, drive 1 absent; ATTACH -R
+                        allowed (HELP CS ATTACH promised it)
    01-Dec-26    Ulli    HELP TODR ATTACH, HELP CS ATTACH (attach help routines) (HELP/SHOW audit)
    12-Nov-26    Ulli    Console floppy: physical track 0 (logical track 79,
                         blocks 790-799) gave a negative disk address and
@@ -116,6 +124,8 @@ static BITFIELD tmr_iccs_bits [] = {
 
 /* Floppy definitions */
 
+#define FL_ID           0                               /* identification (200B 0000) */
+#define FL_ID_VAL       4                               /* its value (EBKAX test 33) */
 #define FL_CS0          2
 #define FL_CS1          3
 #define FL_CS2          4
@@ -163,6 +173,11 @@ const char *fl_fncnames[] = {
 #define FLCS2_TRK       0x7F                            /* track number */
 
 #define FLCS3_SECT      0x0F                            /* sector number */
+#define FLCS3_AVL       0x01                            /* maint.: unit available */
+#define FLCS3_DS        0x02                            /* maint.: unit double sided */
+#define FLCS3_RDY       0x04                            /* maint.: unit ready */
+#define FLCS3_WP        0x08                            /* maint.: unit write protected */
+#define FLCS3_V_VCHG    4                               /* maint.: volume changed <7:4> */
 
 #define FLCS4_D0AV      0x01                            /* disk 0 available */
 #define FLCS4_D0DS      0x02                            /* disk 0 double sided */
@@ -233,6 +248,8 @@ int32 fl_cwait = 50;                                    /* command time */
 int32 fl_xwait = 20;                                    /* tr set time */
 uint8 fl_buf[FL_NUMBY] = { 0 };                         /* sector buffer */
 int32 fl_bptr = 0;                                      /* buffer pointer */
+int32 fl_vchg = 0;                                      /* volume changed, units 0-3 */
+int32 fl_ver = 1;                                       /* controller version (ext. 4) */
 static int32 fl_intl[FL_INTL][FL_NUMSC] = {
     { 0, 5, 1, 6, 2, 7, 3, 8, 4, 9 },
     { 4, 9, 0, 5, 1, 6, 2, 7, 3, 8 },
@@ -444,9 +461,9 @@ DEVICE tmr_dev = {
 
 UNIT fl_unit[] = {
     { UDATA (&fl_svc,
-      UNIT_FIX+UNIT_ATTABLE+UNIT_BUFABLE+UNIT_MUSTBUF, FL_SIZE) },
+      UNIT_FIX+UNIT_ATTABLE+UNIT_ROABLE+UNIT_BUFABLE+UNIT_MUSTBUF, FL_SIZE) },
     { UDATA (&fl_svc,
-      UNIT_FIX+UNIT_ATTABLE+UNIT_BUFABLE+UNIT_MUSTBUF, FL_SIZE) }
+      UNIT_FIX+UNIT_ATTABLE+UNIT_ROABLE+UNIT_BUFABLE+UNIT_MUSTBUF, FL_SIZE) }
     };
 
 REG fl_reg[] = {
@@ -460,6 +477,9 @@ REG fl_reg[] = {
     { DRDATAD (XTIME,      fl_xwait, 24, "transfer time delay, per byte"), PV_LEFT },
     { FLDATAD (STOP_IOE, fl_stopioe,  0, "stop on I/O error") },
     { BRDATAD (DBUF,         fl_buf, 16, 8, FL_NUMBY, "data buffer") },
+    { HRDATAD (VCHG,        fl_vchg,  4, "volume changed bits (units 3-0)") },
+    { HRDATAD (VERSION,      fl_ver,  8, "controller version reported by extended function 4 (real value not known)") },
+    { FLDATAD (INT,          fl_int,  0, "RX IRQ: function done, PCntl CSR bit 5") },
     { DRDATAD (STEP,     fl_flp_regs.step_us,     24, "realism mode: step time per track (us)"), PV_LEFT },
     { DRDATAD (SETTLE,   fl_flp_regs.settle_us,   24, "realism mode: head settle time (us)"), PV_LEFT },
     { DRDATAD (HDLOAD,   fl_flp_regs.hdload_us,   24, "realism mode: head load time (us)"), PV_LEFT },
@@ -501,7 +521,7 @@ DEVICE fl_dev = {
     };
 
 const char *fl_regnames[] = {
-    "",             /* 0 spare */
+    "ID",           /* 0 identification */
     "",             /* 1 spare */
     "CS0",          /* 2 */
     "CS1",          /* 3 */
@@ -1101,7 +1121,15 @@ int32 fl_rd (int32 pa)
 int32 rg = (pa >> 1) & 0xF;
 int32 val = 0;
 
+if (sim_is_active (&fl_unit[0]) || sim_is_active (&fl_unit[1])) {
+    sim_debug (FL_DB_REG, &fl_dev, "fl_rd(%s) busy: null byte\n", fl_regnames[rg]);
+    return 0;                                           /* busy: a null byte (TM 6.5.2.2) */
+    }
 switch (rg) {
+
+    case FL_ID:                                         /* identification */
+        val = FL_ID_VAL;
+        break;
 
     case FL_CS0:
         val = fl_cs0;
@@ -1189,24 +1217,48 @@ switch (rg) {
         }
 }
 
-void fl_maint_status (void)
+/* Unit number of RX5CS0 (TM table 6-9): drive select <2>, disk select <1>;
+   the VAX 8200 has drive 0 only, its two diskettes are CS0 and CS1 */
+
+static int32 fl_unitno (void)
 {
-fl_cs0 = fl_cs0 & (FLCS0_FNC | FLCS0_DS | FLCS0_DKS | FLCS0_SS);
-fl_cs0 = fl_cs0 | FLCS0_DONE;
-fl_cs1 = fl_ecode;
-fl_cs2 = fl_track;
-fl_cs3 = 0;                                             /* FIXME */
-fl_cs4 = 0;                                             /* FIXME */
+return ((fl_cs0 & FLCS0_DS) ? 2: 0) | ((fl_cs0 & FLCS0_DKS) ? 1: 0);
 }
 
-void fl_xfer_status (void)
+static int32 fl_unit_status (int32 u)                   /* RX5CS3 <3:0> */
+{
+UNIT *uptr;
+
+if (u > 1)                                              /* no drive 1 */
+    return 0;
+uptr = &fl_unit[u];
+if (!(uptr->flags & UNIT_ATT))
+    return 0;
+return FLCS3_AVL | FLCS3_RDY | ((uptr->flags & UNIT_WPRT) ? FLCS3_WP: 0);
+}
+
+static void fl_done (void)                              /* RX5CS0 status */
 {
 fl_cs0 = fl_cs0 & (FLCS0_FNC | FLCS0_DS | FLCS0_DKS | FLCS0_SS);
-fl_cs0 = fl_cs0 | FLCS0_DONE;
+fl_cs0 = fl_cs0 | FLCS0_DONE | (fl_ecode ? FLCS0_ERR: 0);
 fl_cs1 = fl_ecode;
+}
+
+void fl_maint_status (void)                             /* TM 6.5.5.2, 6.5.6.2 */
+{
+fl_done ();
 fl_cs2 = fl_track;
-fl_cs3 = 0;                                             /* FIXME */
-fl_cs4 = 0;                                             /* FIXME */
+fl_cs3 = (fl_vchg << FLCS3_V_VCHG) | fl_unit_status (fl_unitno ());
+fl_cs4 = ((fl_unit_status (0) & FLCS3_AVL) ? FLCS4_D0AV: 0) |
+         ((fl_unit_status (1) & FLCS3_AVL) ? FLCS4_D1AV: 0);
+}
+
+void fl_xfer_status (void)                              /* TM 6.5.5.1, 6.5.6.1 */
+{
+fl_done ();
+fl_cs2 = fl_track;
+fl_cs3 = fl_sector & FLCS3_SECT;
+fl_cs4 = 0;                                             /* no seek errors */
 }
 
 /* Unit service; the action to be taken depends on the transfer state:
@@ -1286,10 +1338,39 @@ int32 i;
 int32 unit = (int32)(uptr - &fl_unit[0]);
 
 sim_debug (FL_DB_FNC, &fl_dev, "fl_svc(%d) - %s\n", unit, fl_fncnames[fnc]);
+fl_ecode = 0;                                           /* each function anew */
+if (fnc == FL_FNCEX) {                                  /* extended function: */
+    switch (fl_cs5) {                                   /* TM table 6-11 */
+    case 0:                                             /* read with retries */
+        fnc = FL_FNCRS;
+        break;
+    case 1:                                             /* write, deleted data mark */
+        fnc = FL_FNCWS;                                 /* (the mark is not kept) */
+        break;
+    case 4:                                             /* report the version */
+        fl_xfer_status ();
+        fl_cs2 = fl_ver;
+        fnc = -1;
+        break;
+    default:                                            /* 2, 3, 5: format parameters, */
+        fl_xfer_status ();                              /* read and compare: not */
+        fnc = -1;                                       /* modelled, no error */
+        break;
+        }
+    }
 switch (fnc) {
 
-    case FL_FNCST:                                      /* read status */
-    case FL_FNCMM:                                      /* maintenance mode */
+    case FL_FNCST:                                      /* read status: reports */
+        fl_maint_status ();                             /* and clears the volume */
+        fl_vchg = 0;                                    /* changed bits */
+        break;
+
+    case FL_FNCMM:                                      /* maintenance mode: the */
+        for (i = 0; i < FL_NUMBY / 2; i++) {            /* controller tests its buffer */
+            fl_buf[i] = (uint8) i;                      /* and leaves 00..FF, FF..00 */
+            fl_buf[FL_NUMBY - 1 - i] = (uint8) i;       /* (EBKAX test 33 reads it */
+            }                                           /* back) */
+        fl_bptr = 0;
         fl_maint_status ();
         break;
 
@@ -1297,6 +1378,9 @@ switch (fnc) {
     case FL_FNCIN:                                      /* initialise */
         fl_track = 0;
         fl_sector = 0;
+        if (fnc == FL_FNCIN)                            /* diskettes found: */
+            fl_vchg |= (fl_unit_status (0) ? 1: 0) |    /* volume changed */
+                       (fl_unit_status (1) ? 2: 0);
         fl_maint_status ();
         break;
 
@@ -1308,16 +1392,11 @@ switch (fnc) {
             for (i = 0; i < FL_NUMBY; i++)              /* copy sector to buf */
                 fl_buf[i] = fbuf[da + i];
             }
-        sim_debug (FL_DB_INT, &fl_dev, "fl_int");
-        fl_int = 1;
         fl_xfer_status ();
         break;
 
-    case FL_FNCEX:                                      /* extended function */
-        break;
-
-    case FL_FNCRA:                                      /* read address */
-        fl_xfer_status ();                              /* FIXME: maybe? */
+    case FL_FNCRA:                                      /* read address: not */
+        fl_xfer_status ();                              /* modelled (no header bytes) */
         break;
 
     case FL_FNCWS:                                      /* write sector */
@@ -1331,20 +1410,24 @@ switch (fnc) {
             if (da > uptr->hwmark)                      /* update hwmark */
                 uptr->hwmark = da;
             }
-        sim_debug (FL_DB_INT, &fl_dev, "fl_int");
-        fl_int = 1;
-        fl_xfer_status ();                              /* FIXME: maybe? */
+        fl_xfer_status ();
+        break;
+
+    default:                                            /* extended, done above */
         break;
         }
-
-return SCPE_OK;
+sim_debug (FL_DB_INT, &fl_dev, "fl_int\n");
+fl_int = 1;                                             /* RX INTRA: every function */
+return SCPE_OK;                                         /* (KA820 TM 6.5.10) */
 }
 
 /* Test for data transfer okay */
 
 t_bool fl_test_xfr (UNIT *uptr, t_bool wr)
 {
-if ((uptr->flags & UNIT_BUF) == 0)                      /* not buffered? */
+if (fl_cs0 & FLCS0_DS)                                  /* drive 1: none */
+    fl_ecode = 0x90;                                    /* unavailable unit */
+else if ((uptr->flags & UNIT_BUF) == 0)                 /* not buffered? */
     fl_ecode = 0x50;                                    /* selected unit not ready */
 else if (fl_track >= FL_NUMTR)                          /* bad track? */
     fl_ecode = 0x20;                                    /* tried to access a track > 79 */
@@ -1369,6 +1452,8 @@ sim_floppy_init (&fl_flp[0], &fl_unit[0], &sim_flp_rx50, &fl_flp_regs, SND_GRP_D
 sim_floppy_init (&fl_flp[1], &fl_unit[1], &sim_flp_rx50, &fl_flp_regs, SND_GRP_DISK, 1.0);
 sim_floppy_share (&fl_flp[1], &fl_flp[0]);              /* one motor, one carriage */
 fl_ecode = 0;                                           /* clear error */
+fl_int = 0;                                             /* no RX IRQ */
+fl_vchg = 0;
 fl_sector = 0;                                          /* clear addr */
 fl_track = 0;
 fl_bptr = 0;
@@ -1383,15 +1468,19 @@ t_stat fl_attach (UNIT *uptr, CONST char *cptr)
 {
 t_stat r = attach_unit (uptr, cptr);
 
-if (r == SCPE_OK)
+if (r == SCPE_OK) {
     sim_floppy_insert (&fl_flp[uptr - fl_unit]);
+    fl_vchg |= 1 << (uptr - fl_unit);                   /* volume changed */
+    }
 return r;
 }
 
 t_stat fl_detach (UNIT *uptr)
 {
-if (uptr->flags & UNIT_ATT)
+if (uptr->flags & UNIT_ATT) {
     sim_floppy_remove (&fl_flp[uptr - fl_unit]);
+    fl_vchg |= 1 << (uptr - fl_unit);                   /* volume changed */
+    }
 return detach_unit (uptr);
 }
 
@@ -1407,6 +1496,17 @@ fprintf (st, "Console Floppy (CS)\n\n");
 fprintf (st, "The VAX 8200 console floppy is an RX50 drive with two diskette slots, CS0\n");
 fprintf (st, "and CS1 (VMS: CSA1 and CSA2): 80 tracks of 10 sectors of 512 bytes per\n");
 fprintf (st, "diskette.  The CPU reaches it through the floppy controller registers.\n\n");
+fprintf (st, "The RCX50 controller (KA820 Technical Manual, 6.5): every function ends\n");
+fprintf (st, "with an interrupt request (PCntl CSR bit 5, RX IRQ), which interrupts KA0\n");
+fprintf (st, "when RXIE (bit 7) is set; writing bit 6 clears it.  While a function runs,\n");
+fprintf (st, "every register reads as a null byte.  After a maintenance function\n");
+fprintf (st, "RX5CS3 shows the unit status and the volume changed bits (set by\n");
+fprintf (st, "Initialize, ATTACH and DETACH, cleared by Read Status) and RX5CS4 the\n");
+fprintf (st, "configuration; Maintenance Mode leaves a test pattern in the buffer.\n");
+fprintf (st, "Extended functions 0 (read with retries), 1 (write) and 4 (version: the\n");
+fprintf (st, "VERSION register; the real value is not known) are modelled; 2, 3 and 5\n");
+fprintf (st, "end without an error.  Not modelled: Read Address (no header bytes),\n");
+fprintf (st, "interrupts on a drive status change, a second drive.\n\n");
 fprint_set_help (st, dptr);
 fprint_show_help (st, dptr);
 fprint_reg_help (st, dptr);
