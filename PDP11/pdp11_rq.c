@@ -26,6 +26,11 @@
 
    rq           MSCP disk controller
 
+   05-Dec-26    Ulli    Mapped transfers (KDB50): physical address 0 is a
+                        valid map result; a write whose first word could
+                        not be fetched ends with a host buffer access
+                        error instead of never completing (VMS crash dump
+                        hung in SHUTDOWN, known issue 184)
    01-Dec-26    Ulli    Help text of SET RQn RA8U (HELP/SHOW audit)
    17-Nov-26    Ulli    Realism mode: SET SOUND ENABLED checks the rules on
                         a snapshot first (dry run), so that a refusal by
@@ -1497,7 +1502,7 @@ t_bool rq_getdesc (MSC *cp, struct uq_ring *ring, uint32 *desc);
 t_bool rq_putdesc (MSC *cp, struct uq_ring *ring, uint32 desc);
 uint16 rq_rw_valid (MSC *cp, uint16 pkt, UNIT *uptr, uint16 cmd);
 t_bool rq_rw_end (MSC *cp, UNIT *uptr, uint16 flg, uint16 sts);
-uint32 rq_map_ba (MSC *cp, uint32 ba, uint32 ma);
+t_bool rq_map_ba (MSC *cp, uint32 ba, uint32 ma, uint32 *pba);
 int32 rq_readb (MSC *cp, uint32 ba, int32 bc, uint32 ma, uint8 *buf);
 int32 rq_readw (MSC *cp, uint32 ba, int32 bc, uint32 ma, uint16 *buf);
 int32 rq_writew (MSC *cp, uint32 ba, int32 bc, uint32 ma, uint16 *buf);
@@ -2800,9 +2805,13 @@ uptr->io_complete = 1;
 sim_activate_notbefore (uptr, uptr->iostarttime+rq_xtime);
 }
 
-/* Map buffer address */
+/* Map buffer address: TRUE and the physical address in *pba if the map
+   entry is valid.  Physical address 0 is a valid result (page frame 0,
+   offset 0; e.g. the first page of a VMS crash dump on a KDB50), so it
+   is not used as the failure value (it was: a mapped transfer starting
+   at physical address 0 never completed, see known issue 184). */
 
-uint32 rq_map_ba (MSC *cp, uint32 ba, uint32 ma)
+t_bool rq_map_ba (MSC *cp, uint32 ba, uint32 ma, uint32 *pba)
 {
 #if defined (VM_VAX)                                    /* VAX version */
 int32 idx;
@@ -2812,15 +2821,17 @@ idx = (VA_GETVPN(ba) << 2);                            /* map register index */
 #if defined (RQ_KDB)
 if (RQ_IS_KDB (cp)) {                                  /* KDB50: map base is the */
     if (!kdb_read_pte (ma + idx, &rg))                 /* physical address of PTEs */
-        return 0;
+        return FALSE;
     }
 else
 #endif
 rg = ReadL (ma + idx);                                 /* map register */
-if (rg & PTE_V)                                        /* valid? */
-    return ((rg & RQ_M_PFN) << VA_N_OFF) | (ba & VA_M_OFF);
+if (rg & PTE_V) {                                      /* valid? */
+    *pba = ((rg & RQ_M_PFN) << VA_N_OFF) | (ba & VA_M_OFF);
+    return TRUE;
+    }
 #endif
-return 0;
+return FALSE;
 }
 
 /* Read byte buffer from memory */
@@ -2833,7 +2844,7 @@ uint32 pba;
 
 if (ba & RQ_MAPXFER) {                                  /* mapped xfer? */
     while (tbc < bc) {
-        if (!(pba = rq_map_ba (cp, ba, ma)))                /* get physical ba */
+        if (!rq_map_ba (cp, ba, ma, &pba))                  /* get physical ba */
             return (bc - tbc);
         lbc = 0x200 - (ba & VA_M_OFF);                  /* bc for this tx */
         if (lbc > (bc - tbc)) lbc = (bc - tbc);
@@ -2859,7 +2870,7 @@ uint32 pba;
 
 if (ba & RQ_MAPXFER) {                                  /* mapped xfer? */
     while (tbc < bc) {
-        if (!(pba = rq_map_ba (cp, ba, ma)))                /* get physical ba */
+        if (!rq_map_ba (cp, ba, ma, &pba))                  /* get physical ba */
             return (bc - tbc);
         lbc = 0x200 - (ba & VA_M_OFF);                  /* bc for this tx */
         if (lbc > (bc - tbc)) lbc = (bc - tbc);
@@ -2885,7 +2896,7 @@ uint32 pba;
 
 if (ba & RQ_MAPXFER) {                                  /* mapped xfer? */
     while (tbc < bc) {
-        if (!(pba = rq_map_ba (cp, ba, ma)))                /* get physical ba */
+        if (!rq_map_ba (cp, ba, ma, &pba))                  /* get physical ba */
             return (bc - tbc);
         lbc = 0x200 - (ba & VA_M_OFF);                  /* bc for this tx */
         if (lbc > (bc - tbc)) lbc = (bc - tbc);
@@ -2963,7 +2974,12 @@ if (!uptr->io_complete) { /* Top End (I/O Initiation) Processing */
             sim_disk_data_trace(uptr, (uint8 *)uptr->rqxb, bl, wwc << 1, "sim_disk_wrsect-WR", DBG_DAT & rq_devmap[cp->cnum]->dctrl, DBG_REQ);
             err = sim_disk_wrsect_a (uptr, bl, (uint8 *)uptr->rqxb, NULL, (wwc << 1) / RQ_NUMBY, rq_io_complete);
             }
-        }
+        else {                                          /* nothing fetched (nxm */
+            if (rq_hbe (cp, uptr))                      /* at the first word): */
+                rq_rw_end (cp, uptr, EF_LOG, ST_HST | SB_HST_NXM);/* end with */
+            return SCPE_OK;                             /* nxm, as the bottom */
+            }                                           /* end does (else the */
+        }                                               /* command hung, 184) */
 
     else {  /* OP_RD & OP_CMP */
         err = sim_disk_rdsect_a (uptr, bl, (uint8 *)uptr->rqxb, NULL, (tbc + RQ_NUMBY - 1) / RQ_NUMBY, rq_io_complete);
