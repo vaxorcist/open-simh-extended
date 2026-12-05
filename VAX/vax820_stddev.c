@@ -40,6 +40,10 @@
                         Maintenance Mode buffer pattern, extended
                         functions 0, 1, 4, drive 1 absent; ATTACH -R
                         allowed (HELP CS ATTACH promised it)
+   05-Dec-26    Ulli    The watch chip is battery-backed: a reset no longer
+                        marks it invalid, the TODR file keeps the chip's
+                        time (VMS asked for the date at every boot, known
+                        issue 185)
    01-Dec-26    Ulli    HELP TODR ATTACH, HELP CS ATTACH (attach help routines) (HELP/SHOW audit)
    12-Nov-26    Ulli    Console floppy: physical track 0 (logical track 79,
                         blocks 790-799) gave a negative disk address and
@@ -227,7 +231,10 @@ struct todr_battery_info {
     uint32 toy_gmtbase;                                 /* GMT base of set value */
     uint32 toy_gmtbasemsec;                             /* The milliseconds of the set value */
     uint32 toy_endian_plus2;                            /* 2 -> Big Endian, 3 -> Little Endian, invalid otherwise */
-    };
+    uint32 wtc_valid;                                   /* 1: wtc_offset holds the watch chip's time */
+    uint32 wtc_offset;                                  /* watch chip time - host local time, seconds (signed) */
+    };                                                  /* (the last two since known issue 185; an older
+                                                           12-byte file reads them as 0) */
 typedef struct todr_battery_info TOY;
 
 int32 fl_cs0 = 0;
@@ -869,11 +876,12 @@ if (clk_unit.filebuf == NULL) {                         /* make sure the TODR is
     if (clk_unit.filebuf == NULL)
         return SCPE_MEM;
     }
-todr_resync ();
-if (clk_unit.flags & UNIT_ATT)              /* battery backup hooked up? */
-    wtc_set_valid ();
-else
-    wtc_set_invalid ();
+todr_resync ();                                         /* (the watch chip is battery-
+                                                           backed: a reset leaves it
+                                                           alone; it was marked invalid
+                                                           without a TODR file and VMS
+                                                           asked for the date at every
+                                                           boot, known issue 185) */
 sim_activate_after (&clk_unit, 10000);
 tmr_poll = sim_rtcn_init_unit (&clk_unit, CLK_DELAY, TMR_CLK);  /* init timer */
 return SCPE_OK;
@@ -937,6 +945,14 @@ fprintf (st, "  file (e.g. sim> ATTACH %s TOY_CLOCK).  This selects the OS agnos
 fprintf (st, "  mode of the TODR described in HELP %s: with a new file the clock starts\n", dptr->name);
 fprintf (st, "  counting from 0, and it keeps its time across simulator runs.  A file\n");
 fprintf (st, "  that does not exist is created (with -E it must exist).\n");
+fprintf (st, "\n");
+fprintf (st, "  The file also keeps the time of the KA820's watch chip, which VMS uses\n");
+fprintf (st, "  on the VAX 8200/8300: the time the program last set is kept and runs\n");
+fprintf (st, "  on with the host's clock between simulator runs (VMS V4.7 sets the chip\n");
+fprintf (st, "  with SET TIME and at SHUTDOWN, not at the boot's date prompt).  A new\n");
+fprintf (st, "  file starts the chip from the host's time with its real year, so VMS\n");
+fprintf (st, "  asks for the date and time once.  Without a file the chip starts from\n");
+fprintf (st, "  the host's time in VMS mode (HELP WTC) and VMS does not ask.\n");
 return SCPE_OK;
 }
 
@@ -982,12 +998,43 @@ else {
         if (toy->toy_endian_plus2 != sim_end + 2) {     /* wrong endian? */
             toy->toy_gmtbase = sim_byteswap32 (toy->toy_gmtbase);
             toy->toy_gmtbasemsec = sim_byteswap32 (toy->toy_gmtbasemsec);
+            toy->wtc_valid = sim_byteswap32 (toy->wtc_valid);
+            toy->wtc_offset = sim_byteswap32 (toy->wtc_offset);
             }
         }
     toy->toy_endian_plus2 = sim_end + 2;
     todr_resync ();
+    wtc_reload ();                                      /* chip time from the file */
     }
 return r;
+}
+
+/* The watch chip's time in the battery file (vax_watch.c, known issue 185):
+   TRUE and the offset (chip time - host local time, seconds) when a file
+   is attached and holds it */
+
+t_bool clk_wtc_offset (int32 *off)
+{
+TOY *toy = (TOY *)clk_unit.filebuf;
+
+if (!(clk_unit.flags & UNIT_ATT) || (toy == NULL) || (toy->wtc_valid != 1))
+    return FALSE;
+*off = (int32) toy->wtc_offset;
+return TRUE;
+}
+
+void clk_wtc_save (int32 off)
+{
+TOY *toy = (TOY *)clk_unit.filebuf;
+
+if (!(clk_unit.flags & UNIT_ATT) || (toy == NULL))      /* no file: */
+    return;                                             /* nothing to keep */
+toy->wtc_valid = 1;
+toy->wtc_offset = (uint32) off;
+rewind (clk_unit.fileref);
+fwrite (toy, sizeof (*toy), 1, clk_unit.fileref);
+fflush (clk_unit.fileref);
+sim_debug (TMR_DB_TODR, &clk_dev, "watch chip time saved: offset %d s\n", off);
 }
 
 /* CLK detach */

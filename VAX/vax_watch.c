@@ -31,6 +31,11 @@
                         the clock registers as on the chip (they keep
                         written values and count on); the other VAXen
                         unchanged
+   05-Dec-2026  Ulli    KA820: the chip is battery-backed (known issue 185):
+                        valid from power-up, VMS mode loads year 82 (VMS
+                        asked for the date at every boot: it read the
+                        host's year), and with ATTACH TODR the chip's time
+                        is kept in the TODR file across simulator runs
    08-Nov-2012  MB      First version
 
    This file covers the watch chip (MC146818) which is used by several VAX
@@ -166,12 +171,36 @@ static const char *wtc_regs[] =
 
 
 
+/* VMS mode: VMS takes the chip's date as a date of 1982 (no leap year),
+   so in a leap year the host's date past February is moved on by a day,
+   and 29 February becomes 1 March */
+
+static void wtc_vms_date (struct tm *ctm)
+{
+static int mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+
+if ((ctm->tm_year % 4) == 0) {                          /* Leap Year? */
+    if (ctm->tm_mon > 1) {                              /* Past February? */
+        ++ctm->tm_mday;                                 /* Adjust for Leap Day */
+        if (ctm->tm_mday > mdays[ctm->tm_mon]) {        /* wrap to last day of prior month */
+            ++ctm->tm_mon;
+            ctm->tm_mday = 1;
+            }
+        }
+    else
+        if ((ctm->tm_mon == 1) &&                       /* February 29th? */
+            (ctm->tm_mday == 29)) {
+            ctm->tm_mon = 2;                            /* Is March 1 in 1982 */
+            ctm->tm_mday = 1;
+            }
+    }
+}
+
 int32 wtc_rd (int32 rg)
 {
 int32 val = 0;
 time_t curr;
 struct timespec now;
-static int mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
 struct tm *ctm = NULL;
 
 if (rg < 10) {                                          /* time reg? */
@@ -182,22 +211,8 @@ if (rg < 10) {                                          /* time reg? */
     ctm = localtime (&curr);                            /* decompose */
     if (ctm == NULL)                                    /* error? */
         return 0;
-    if ((wtc_mode == WTC_MODE_VMS) &&
-        ((ctm->tm_year % 4) == 0)) {                    /* Leap Year? */
-        if (ctm->tm_mon > 1) {                          /* Past February? */
-            ++ctm->tm_mday;                             /* Adjust for Leap Day */
-            if (ctm->tm_mday > mdays[ctm->tm_mon]) {    /* wrap to last day of prior month */
-                ++ctm->tm_mon;
-                ctm->tm_mday = 1;
-                }
-            }
-        else
-            if ((ctm->tm_mon == 1) &&                   /* February 29th? */
-                (ctm->tm_mday == 29)) {
-                ctm->tm_mon = 2;                        /* Is March 1 in 1982 */
-                ctm->tm_mday = 1;
-                }
-        }
+    if (wtc_mode == WTC_MODE_VMS)
+        wtc_vms_date (ctm);                             /* the 1982 calendar */
     }
 
 val = wtc_ram[rg];                                      /* start with RAM data */
@@ -363,19 +378,123 @@ if (!(wtc_csrb & WTC_CSRB_SET))                         /* SET holds the update 
 return SCPE_OK;
 }
 
-/* Load the time registers at the first access after power-up */
+#if defined (VAX_820)
+/* The battery file (ATTACH TODR, vax820_stddev.c) keeps the chip's time as
+   the difference in seconds between the chip's time and the host's local
+   time when the program last set it (known issue 185) */
+
+extern t_bool clk_wtc_offset (int32 *off);              /* offset saved? */
+extern void clk_wtc_save (int32 off);                   /* save offset */
+#endif
+
+/* Calendar arithmetic on the chip's fields (proleptic Gregorian, days
+   since 1 January 1970; no time zone: chip and host times are both local
+   time).  A two-digit year below 70 is 20xx, else 19xx; VMS's 82 is 1982. */
+
+static int32 wtc_days (int32 y, int32 m, int32 d)       /* y, m 1-12, d 1-31 */
+{
+int32 era, yoe, doy, doe;
+
+y = y - ((m <= 2) ? 1: 0);
+era = ((y >= 0) ? y: (y - 399)) / 400;
+yoe = y - era * 400;
+doy = (153 * (m + ((m > 2) ? -3: 9)) + 2) / 5 + d - 1;
+doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+return era * 146097 + doe - 719468;
+}
+
+static void wtc_civil (int32 z, int32 *py, int32 *pm, int32 *pd)
+{
+int32 era, doe, yoe, doy, mp, y;
+
+z = z + 719468;
+era = ((z >= 0) ? z: (z - 146096)) / 146097;
+doe = z - era * 146097;
+yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+y = yoe + era * 400;
+doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+mp = (5 * doy + 2) / 153;
+*pd = doy - (153 * mp + 2) / 5 + 1;
+*pm = mp + ((mp < 10) ? 3: -9);
+*py = y + ((*pm <= 2) ? 1: 0);
+}
+
+static t_int64 wtc_host_secs (void)                     /* host local time */
+{
+struct timespec now;
+struct tm *ctm;
+time_t curr;
+
+sim_rtcn_get_time (&now, TMR_CLK);
+curr = now.tv_sec;
+ctm = localtime (&curr);
+if (ctm == NULL)
+    return 0;
+return ((t_int64) wtc_days (ctm->tm_year + 1900, ctm->tm_mon + 1, ctm->tm_mday) * 86400) +
+    (ctm->tm_hour * 3600) + (ctm->tm_min * 60) + ctm->tm_sec;
+}
+
+static int32 wtc_hour24 (void)                          /* chip's hour, 0-23 */
+{
+int32 h;
+
+if (wtc_csrb & WTC_CSRB_2412)
+    return wtc_tobin (wtc_tr[4]);
+h = wtc_tobin (wtc_tr[4] & 0x7F) % 12;                  /* 12 hour mode */
+return h + ((wtc_tr[4] & 0x80) ? 12: 0);
+}
+
+/* Load the time registers at the first access after power-up: from the
+   battery file when it holds the chip's time, else from the host's time,
+   in VMS mode with year 82 and VMS's 1982 calendar (the VMS mode of the
+   other VAXen; with the host's year VMS took the time as invalid and asked
+   for it at every boot, known issue 185) */
 
 static void wtc_update (void)
 {
 struct timespec now;
 struct tm *ctm;
 time_t curr;
+#if defined (VAX_820)
+int32 off;
+#endif
 
 if (!wtc_tinit) {                                       /* power-up: */
+#if defined (VAX_820)
+    if (clk_wtc_offset (&off)) {                        /* time in the file: */
+        t_int64 t = wtc_host_secs () + off;             /* the chip's time now */
+        int32 days = (int32) (t / 86400);
+        int32 secs = (int32) (t % 86400);
+        int32 y, m, d, h;
+
+        if (secs < 0) {
+            secs = secs + 86400;
+            days = days - 1;
+            }
+        wtc_civil (days, &y, &m, &d);
+        h = secs / 3600;
+        wtc_tr[0] = (uint8) wtc_frombin (secs % 60);
+        wtc_tr[2] = (uint8) wtc_frombin ((secs / 60) % 60);
+        wtc_tr[4] = (uint8) wtc_frombin (h);
+        if (!(wtc_csrb & WTC_CSRB_2412))                /* 12 hour mode */
+            wtc_tr[4] = (uint8) (wtc_frombin ((h % 12) ? (h % 12): 12) | ((h >= 12) ? 0x80: 0));
+        wtc_tr[6] = (uint8) wtc_frombin (((days % 7 + 11) % 7) + 1);/* 1970-01-01: Thursday (5) */
+        wtc_tr[7] = (uint8) wtc_frombin (d);
+        wtc_tr[8] = (uint8) wtc_frombin (m);
+        wtc_tr[9] = (uint8) wtc_frombin (y % 100);
+        wtc_tinit = TRUE;
+        sim_activate_after (&wtc_unit, 1000000);        /* start counting */
+        return;
+        }
+#endif
     sim_rtcn_get_time (&now, TMR_CLK);
     curr = now.tv_sec;
     ctm = localtime (&curr);                            /* the host's time */
     if (ctm != NULL) {
+        if (wtc_mode == WTC_MODE_VMS) {                 /* VMS mode: */
+            wtc_vms_date (ctm);                         /* VMS's calendar */
+            ctm->tm_year = 82;                          /* and year */
+            }
         wtc_tr[0] = (uint8) wtc_frombin (ctm->tm_sec);
         wtc_tr[2] = (uint8) wtc_frombin (ctm->tm_min);
         wtc_tr[4] = (uint8) wtc_frombin (ctm->tm_hour);
@@ -472,6 +591,26 @@ if ((rg < 10) && (rg != 1) && (rg != 3) && (rg != 5)) { /* clock register: */
 else if (rg == 11)                                      /* CSR B: SET or mode */
     wtc_update ();                                      /* change from now on */
 wtc_wr (rg, val & 0xFF);                                /* (also RAM, CSRs) */
+#if defined (VAX_820)
+if ((rg == 11) && !(wtc_csrb & WTC_CSRB_SET)) {         /* time set or kept: */
+    int32 y = wtc_tobin (wtc_tr[9]);                    /* save it in the */
+    t_int64 t = ((t_int64) wtc_days (y + ((y < 70) ? 2000: 1900),/* battery */
+                                     wtc_tobin (wtc_tr[8]), /* file (known */
+                                     wtc_tobin (wtc_tr[7])) * 86400) +/* issue 185) */
+                (wtc_hour24 () * 3600) + (wtc_tobin (wtc_tr[2]) * 60) + wtc_tobin (wtc_tr[0]);
+
+    clk_wtc_save ((int32) (t - wtc_host_secs ()));
+    }
+#endif
+}
+
+/* KA820: a new battery file was attached: the chip takes its time from it
+   at the next access (vax820_stddev.c) */
+
+void wtc_reload (void)
+{
+wtc_tinit = FALSE;
+sim_cancel (&wtc_unit);
 }
 
 t_stat wtc_reset (DEVICE *dptr)
@@ -484,6 +623,9 @@ if (sim_switches & SWMASK ('P')) {                      /* powerup? */
     wtc_csrc = 0;
     wtc_csrd = 0;
     wtc_mode = WTC_MODE_VMS;
+#if defined (VAX_820)
+    wtc_set_valid ();                                   /* KA820: battery- */
+#endif                                                  /* backed (185) */
     }
 return SCPE_OK;
 }
@@ -542,7 +684,12 @@ fprintf (st, "are on the even addresses 200B 8000 - 200B 807E with their data ro
 fprintf (st, "one bit to the left (software reads year 82 as A4), the 50 bytes of RAM\n");
 fprintf (st, "keep what is written, and the clock registers keep the time the program\n");
 fprintf (st, "writes and count on from it once a second (simulated time; SET in CSR B\n");
-fprintf (st, "holds the count).  At power-up the chip starts from the host's time.\n\n");
+fprintf (st, "holds the count).  The chip is battery-backed: its time is valid from\n");
+fprintf (st, "power-up.  Without a TODR file it starts from the host's time (VMS mode:\n");
+fprintf (st, "year 82, so VMS takes the time without asking for it).  With a TODR\n");
+fprintf (st, "file (sim> ATTACH TODR file) the chip keeps the time the program last set\n");
+fprintf (st, "in that file and runs on from it across simulator runs; a new file starts\n");
+fprintf (st, "from the host's time with its real year (STD mode), so VMS asks once.\n\n");
 #endif
 return SCPE_OK;
 }
