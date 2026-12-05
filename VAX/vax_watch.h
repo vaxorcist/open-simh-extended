@@ -43,5 +43,6 @@ extern int32 wtc_rd (int32 rg);
 extern int32 wtc_rd_pa (int32 pa);
 extern void wtc_wr (int32 rg, int32 val);
 extern void wtc_wr_pa (int32 pa, int32 val, int32 lnt);
+extern void wtc_reload (void);                   /* KA820: chip time from a new TODR file (185) */
 
 #endif
