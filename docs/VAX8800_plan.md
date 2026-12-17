@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/VAX8800_plan.md  v4, 2026-12-17 (v4: known issue 206 (the number 186 was taken by the CI-Mulligan cases in the project copy); notes branch known issues brought up to the project's v116; v3: section 11 readiness check (material, tools, push access) and Ulli's answers on the V4.7 disk, patches and absence; v2: Ulli's decisions D-1..D-9 recorded in section 9; v1: first plan for a VAX 8800 family simulator, from the four DEC manuals, DTJ Vol. 1 No. 4 and Ulli's eight console/diagnostic RX50 images) -->
+<!-- open-simh-extended/docs/VAX8800_plan.md  v5, 2026-12-17 (v5: phase 1 written up in docs/VAX8800_console_design.md v1 (section 6 here updated), Ulli's multiprocessing key tape for phase 6; v4: known issue 206 (the number 186 was taken by the CI-Mulligan cases in the project copy); notes branch known issues brought up to the project's v116; v3: section 11 readiness check (material, tools, push access) and Ulli's answers on the V4.7 disk, patches and absence; v2: Ulli's decisions D-1..D-9 recorded in section 9; v1: first plan for a VAX 8800 family simulator, from the four DEC manuals, DTJ Vol. 1 No. 4 and Ulli's eight console/diagnostic RX50 images) -->
 # VAX 8800 simulator: implementation plan (v1)
 
 Plan for a new simulator of the VAX 8800 family ("Nautilus": 8500, 8550, 8700, 8800; later the "Polaris" 8820/8830/8840) in `vaxorcist/open-simh-extended`. Nothing is implemented yet. Every decision marked **D-n** is Ulli's (section 9).
@@ -99,7 +99,7 @@ VMS will not run without the console services (terminal at least; TODR, LBS, sec
 1. Extract BL-FH41K's task images and disassemble the RXDB/TXDB handling of CONTROL/LBS/CONSOLE1/2 (PDP-11 tasks, task header + overlays; macro11-style disassembly in a scratch tool, not in the fork).
 2. Cross-check with the VMS side on Ulli's disks: SYSLOA8NN.EXE (V4.7, V5.5) and the CS driver for CSA1:/CSA2: (expected to use the same IDs).
 3. Write the protocol down in `docs/VAX8800_console_design.md` in our own words (ID values, packet formats, responses, timing), then implement it in `vax8800_stddev.c`.
-Until step 3 is done, the plan does not know the ID values: nothing is guessed.
+**Done (v1, 2026-12-17): `docs/VAX8800_console_design.md`** — IDs, communication channel codes, the console block storage protocol (from DEC's console VMB), TOY, configuration word, console messages, halt/boot/secondary start. Open there: the meaning of F07 and the codes of UNJAM/toggle primary/disable secondary, the LBN length of the PRO's LBS, the TODR value format and VMS's CS path (traced in the VMS run of phase 5).
 
 ## 7. Booting in SIMH (D-2, D-3)
 
@@ -115,7 +115,7 @@ Proposal: SIMH's `BOOT` does what `ddBOO.COM` does: `BOOT CPU` with R0-R5 from `
 | 3 | MCL/PMCL CSRs, NMI errors (non-existent addresses → NMIFSR/NMIEAR/machine check as VMS expects) | VMB probing; reads of 3E00 00xx as in BCIBOO |
 | 4 | BI refactoring + NBI (1 NBI, 1 BI), KDB50 on the BI, interrupts through the NBI vector registers | `BOOT` from KDB50 with VMS V4.7 and V5.5 (Ulli's images): boot to login, **SHUTDOWN** |
 | 5 | Console services: TODR, LBS (CSA1/CSA2 images), reboot/restart, power fail/restart flags | `BOOT CSA1` standalone kit, VMS `SET TIME` kept, `SHUTDOWN/REBOOT` |
-| 6 | Second CPU (8800): INOP, primary/secondary, SECBOO path for `START/CPU` | V4.7 asymmetric MP (`START/CPU`), V5.5 SMP; tests at host speed and THROTTLE 400K, repeated runs |
+| 6 | Second CPU (8800): INOP, primary/secondary, SECBOO path for `START/CPU`; V4.7 needs MP_8NN.EXE from Ulli's key tape BB-HP74A-BE (VMSINSTAL kit VMSMPN044, unmasks MP_8NN.MSKEXE) | V4.7 asymmetric MP (`START/CPU`), V5.5 SMP; tests at host speed and THROTTLE 400K, repeated runs |
 | 7 | Second NBI and BIs, DWBUA, DEBNA, DMB32, KLESI-B on the 8800; HELP for every new command | regressions of the BI devices (existing tests adapted), DECnet pair 8800 ↔ MicroVAX II |
 | 8 | Optional: 8820/8830/8840 (PBIA, PMCL/MAR64, 4 CPUs, SID), CIBCA from CI-Mulligan (BOOT CI via HSC70), console command emulation, sound | per option |
 
