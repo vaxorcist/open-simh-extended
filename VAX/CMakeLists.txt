@@ -623,6 +623,39 @@ add_simulator(vax8200
     PKG_FAMILY vax_family
     TEST vax-diag)
 
+add_simulator(vax8800
+    SOURCES
+        vax_cpu.c
+        vax_cpu1.c
+        vax_fpa.c
+        vax_cis.c
+        vax_octa.c
+        vax_cmode.c
+        vax_mmu.c
+        vax_sys.c
+        vax_syscm.c
+        vax8800_stddev.c
+        vax8800_sysdev.c
+        vax8800_mem.c
+        vax8800_syslist.c
+        vax8800_nbi.c
+        vax_bi.c
+        vax_bi_dma.c
+        ${PDP11D}/pdp11_io_lib.c
+        ${PDP11D}/pdp11_rq.c
+    INCLUDES
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${PDP11D}
+    DEFINES
+        VM_VAX
+        VAX_8800
+    FEATURE_FULL64
+    USES_AIO
+    BUILDROMS
+    LABEL VAX
+    PKG_FAMILY vax_family
+    TEST vax-diag)
+
 add_simulator(vax8600
     SOURCES
         vax_cpu.c
