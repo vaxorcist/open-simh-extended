@@ -1,0 +1,167 @@
+<!-- open-simh-extended/docs/VAX8800_plan.md  v3, 2026-12-17 (v3: section 11 readiness check (material, tools, push access) and Ulli's answers on the V4.7 disk, patches and absence; v2: Ulli's decisions D-1..D-9 recorded in section 9; v1: first plan for a VAX 8800 family simulator, from the four DEC manuals, DTJ Vol. 1 No. 4 and Ulli's eight console/diagnostic RX50 images) -->
+# VAX 8800 simulator: implementation plan (v1)
+
+Plan for a new simulator of the VAX 8800 family ("Nautilus": 8500, 8550, 8700, 8800; later the "Polaris" 8820/8830/8840) in `vaxorcist/open-simh-extended`. Nothing is implemented yet. Every decision marked **D-n** is Ulli's (section 9).
+
+## 1. Material used, and how far it was read
+
+| Material | What it gives | Read |
+|---|---|---|
+| EK-KA881-TD-PRE, VAX 8800 System Technical Description Vol. 1 (Jul 86, 540 pp.) | system overview, system control, address space, interrupts, SCB, machine check stack, NMI bus, VAXBI, VBus, console subsystem (TRIC, CSM), power, clock | text layer (OCR, poor in places): Section 1 ch. 2-4, Section 2 ch. 1, Section 3 ch. 1-2 in parts. **Not read:** Sections 4 (power), 5 (clock), Section 2 ch. 2-3, most of Section 3 ch. 3 |
+| EK-KA882-TD-PRE, Vol. 2 (456 pp.) | IBox, EBox, CBox | only the IPR tables (EBox 1.4, IBox 1.4) and the interrupt ID table (IBox 3.7). Microarchitecture not needed for an ISP-level model |
+| EK-KA883-TD-PRE, Vol. 3 (513 pp.) | MBox (MCL, MAR4 arrays), NBI (NBIA/NBIB) | only located: MCL CSR descriptions around pp. 170-200, NBIA CSR0/CSR1 tables pp. 317-323. **Must be read completely in phases 3 and 4** |
+| EK-8840H-UG-001, VAX 8820/8830/8840 Hardware User's Guide (Mar 88, 84 pp.) | Polaris configuration, console (MicroVAX II), console command files, PBIA/NBIB register addresses | completely (text layer) |
+| Digital Technical Journal Vol. 1 No. 4 (Feb 87) | family overview, I/O system (NBI), VMS multiprocessing on the 8800 | the VMS multiprocessing article completely; overview and I/O articles searched |
+| Ulli's RX50 images (8): BL-FH05J, FH39K, FH40D, FH41K, FH42J, FH43H, FH67K, FI48H | 8800 console software (P/OS PRO-380 console) | directories listed; console command files read (DEFBOO, BCIBOO, CSABOO, SECBOO); strings of LBS.TSK and CONSOLE1.TSK searched (section 6) |
+
+The OCR text of the TDs is mangled in many tables. Every value taken into code must be checked on the page image (Ulli's rule). The values in sections 2-5 below are as read from the text layer; the ones marked (img) still need that check.
+
+DEC copyright: the manuals, DTJ and floppy contents are used for facts only, in our own words; no file from them goes into the fork or the project.
+
+## 2. The machines
+
+| Model | CPUs | I/O adapters | Memory | Console |
+|---|---|---|---|---|
+| VAX 8500 | 1 | NBI, up to 2 BIs | up to 80 MB | PRO-380 (P/OS) |
+| VAX 8550 | 1 | NBI | up to 80 MB | PRO-380 |
+| VAX 8700 | 1 (left), upgradable to 8800 | 2 NBIs, up to 4 BIs | up to 128 MB (DTJ) / 512 MB address space | PRO-380 |
+| VAX 8800 | 2 (left, right) | 2 NBIs, up to 4 BIs | as 8700 | PRO-380 |
+| VAX 8820/8830/8840 | 2/3/4 | up to 3 PBIAs, up to 6 BIs | PMCL with 1-8 MAR64 (64 MB), 512 MB | MicroVAX II (POLARIS console program) |
+
+All share: 45 ns cycle, 64 KB write-through cache per CPU, NMI bus, VAXBI I/O only (no Unibus/Massbus except through a DWBUA on the BI).
+
+## 3. Facts the simulator must reproduce (software-visible)
+
+### 3.1 Address space (Vol. 1 I-3-9, II-1-19..1-22)
+- 0000 0000-1FFF FFFF memory (512 MB).
+- 2000 0000-21FF FFFF NBI 0 / VAXBI 0; 2200 0000-23FF FFFF NBI 0 / VAXBI 1; 2400 0000-25FF FFFF NBI 1 / VAXBI 0; 2600 0000-27FF FFFF NBI 1 / VAXBI 1 (8820-8840: a third PBIA at 28xx/2Axx per the HW UG table 3-8, X = 8, A).
+- BI node space per BI: base + 2000 * node (the usual VAXBI layout).
+- NBI nexus registers (in VAXBI 0's private space of each NBI): 2x08 0000 CSR0, 0004 CSR1, 0008 (8820: VAXBI 0 stop register), 0010/0014/0018/001C BR4-BR7 vector registers.
+- 2800 0000-3DFF FFFF reserved (352 MB); 3E00 0000 memory controller CSR0-CSR6 (3E00 0000-0018).
+- Address bit 29 selects I/O; bits 28:26 the adapter; bit 25 the BI.
+
+### 3.2 IPRs (Vol. 2 VII-1-12, VI-1-13; Vol. 1 I-4-19..22; console III-2-17)
+- Architectural IPRs as usual, plus PME (3D).
+- SID (3E, R/O): <31:24> CPU type 6, <23> 1 = left CPU / 0 = right CPU, <22:16> hardware revision, <15:0> system serial number (same for both CPUs). (8820-8840 SID still to be checked: D-1.)
+- MCSTS (26): <0> abort, <1> machine check entered, <2> VMS handler entered.
+- NICTRL (80, W/O): <7> NBI 0 interrupt enable, <6> NBI 1, <5> memory (and NMI fault) enable; cleared by CPU init. (Section 2 1.8 says bit <00>: text and figure disagree, (img).)
+- INOP (81, W/O): <0> interrupt the other processor (IPL 14, SCB 80).
+- NMIFSR (82, R/O), NMISILO (83, R/O, 256-entry LIFO of bus cycles), NMIEAR (84, R/O), COR (85, R/W, cache on), REVR1 (86), REVR2 (87).
+- Console: RXCS, RXDB, TXCS, TXDB (standard numbers 20-23) with ID fields in RXDB/TXDB <11:8> (ID3, ID2, ID1, ID0) (img); per CPU.
+- Interval clock per CPU (on the console interface, TRIC): ICCS, NICR, ICR (standard 18-1A), IPL 16, SCB C0.
+- No TODR register in hardware: the console keeps the TODR (section 3.6).
+
+### 3.3 Interrupts and SCB (Vol. 1 I-3-20..3-24, Vol. 2 VI-3-156)
+IPLs: power fail 1E, machine check 1D, NMI fault 1C, NBI BR7 17, interval timer 16, NBI BR6 16, NBI BR5 and memory 15, NBI BR4 14, console receive/transmit 14, other processor 14. Only the primary CPU takes NMI interrupts (by NICTRL). SCB page 0: 80 interrupt other processor, C0 interval timer, F8/FC console, 120 NBI 0 (adapter-local), 130 NBI 1, 148 memory, 5C NMI fault. Device vectors come from the NBI's BR4-BR7 vector registers; VAXBI nodes that give a vector with <13:9> = 0 get the NBI's vector offset ORed in (one SCB page per BI), offsetable devices (DWBUA) use their own page.
+
+### 3.4 Machine check (Vol. 1 I-4-17)
+Stack: byte count 20 (hex), MCSTS, micro-PC, VA/VIBA, IBER, CBER, EBER, NMIFSR, NMIEAR, then PC and PSL. Bit layouts of CBER/IBER/EBER/NMIFSR on I-4-18..4-20 (img).
+
+### 3.5 Memory controller (MCL / PMCL)
+CSR0-CSR6 at 3E00 0000; known so far: reading CSR4 clears memory interrupts, reading CSR5 clears the NMI fault, CSR0 holds the interlock timeout and RDS error bits (the boot command files write 020F00F0 and F0000000). Full layout: Vol. 3 Section 9 ch. 2 (to be read, phase 3). VMS sizes memory from the console's memory configuration (DTJ: the console knows the configuration), not by probing; the exact interface is in the console/VMS code (section 6).
+
+### 3.6 Console (PRO-380 with P/OS on the 8800 family; Vol. 1 Section 3, floppies)
+- The console talks to each CPU through its TRIC registers; VMS uses RXDB/TXDB in program mode with ID codes for the console terminal and for console services.
+- Services known to exist: console terminal (OPA0), the Logical Block Server LBS (VMS/VMB read/write the console's "virtual floppies" CSA1: and CSA2:, boot device code 40 hex in R0 for CSABOO), TODR kept by the console (saved with the date it was written), reboot/restart requests (AUTO_BOOT/AUTO_RESTART, RESTART_FLAGS, "NMI reset received -- rebooting system"), secondary start: VMS `$ START/CPU` makes the console run `SECBOO.COM` (halt code 6 in AP, PC from SDF 0CB, the RPB wait loop at RPB+100).
+- The ID codes and message formats are **not** in the TDs. Sources: the console task images on BL-FH41K (CONTROL.TSK, LBS.TSK, CONSOLE1.TSK, CONSOLE2.TSK, RTDRV.TSK: PDP-11 code; LBS.TSK has "Invalid TXDB ID received from CSM", "Non-CSM RXDB data received") and the VMS side (SYS$LOADABLE_IMAGES SYSLOA8NN.EXE and the console/CS driver on Ulli's VMS V4.7/V5.5 disks). Disassembly needs Ulli's go-ahead (D-4).
+
+### 3.7 Booting (floppy BL-FH43H, HW UG 2.2.3.3)
+The console's BOOT runs `ddBOO.COM`: halt both CPUs, INITIALIZE, UNJAM, clear the memory CSRs, R0 = device type (20 CI/BCI, 21 BDA/KDB50, 40 console block storage), R1 = <3:0> BI node, <5:4> (8820: <6:4>) BI number, R2 = CI port(s) of the HSC, R3 = unit, R5 = boot flags, FIND/MEM (64 KB of good memory, cold start bit), `LOAD/MAINMEMORY/START=@ VMB.EXE` at the found address + 200, START. The console's VMB.EXE (BL-FI48H, with CIBCA.BIN/CIBCB.BIN/CI780.BIN microcode files) supports the 8800 family; SIMH's built-in VMB (from the 780 world) may not (D-3).
+
+## 4. What SIMH already has (fork, integration branch)
+
+- VAX CPU core with an MP context switch (`VAX_MP`, `CPU_CTX cpu_ctx[KA_NUM]`, `cpu_mp_switch`) from the VAX 8300 work (patch 7), used by `vax820_ka.c`.
+- VAXBI: `vax_bi.h`, `vax820_bi.c` (BIIC, node space, IPINTR, VMB boot through BI), `vax_bi_dma.c`, `vax820_mem.c` (MS820), `vax820_uba.c` (DWBUA), `vax820_klesib.c` (KLESI-B), `vax_debna.c` (DEBNA), `vax_dmb.c` (DMB32), KDB50 in `pdp11_rq.c`. These are written for the KA820 (BI CPU node); on the 8800 the BI master is the NBIB, not a CPU node.
+- CI: CIBCA-A/B and HSC70 exist only in the friend's repository (pocketprobe/open-simh, CI-Mulligan), not in the fork (D-7).
+- Console models: the 8600 (`vax860_stddev.c`, TXDB ID protocol with the console floppy) is the closest pattern for a console that serves the CPU through RXDB/TXDB IDs.
+
+## 5. Architecture of the new simulator
+
+New simulator `vax8800` (name: D-5), built like `vax8200`:
+
+| File | Content |
+|---|---|
+| `VAX/vax8800_defs.h` | address map, IPR numbers, IPLs, SCB offsets, model table (8500/8550/8700/8800[/88x0]) |
+| `VAX/vax8800_sysdev.c` | IPRs (SID, MCSTS, NICTRL, INOP, NMIFSR, NMISILO, NMIEAR, COR, REVR1/2), machine check frame, interrupt evaluation per CPU (primary only for NMI interrupts), CPU device options (MODEL, CPUS, SERIAL, PRIMARY) |
+| `VAX/vax8800_nmi.c` | NMI bus: dispatch of physical I/O addresses to NBI/memory controller, NMI errors (no response → timeout status in NMIFSR, NMIEAR, interrupt), NMI fault |
+| `VAX/vax8800_mem.c` | MCL (8800) / PMCL (88x0) CSR0-CSR6, ECC/CRD reporting, array configuration (`SET MEM ARRAYS=n`, sizes from the model) |
+| `VAX/vax8800_nbi.c` | NBIA nexus registers (CSR0/1, BR4-7 vector registers) and NBIB as a VAXBI node (BIIC registers, DMA window into memory, INTR/IDENT → NMI interrupt, IPINTR) for up to 2 NBIs x 2 BIs (88x0: 3 x 2) |
+| `VAX/vax8800_stddev.c` | per-CPU TRIC: console terminal RXDB/TXDB, interval clock, the console service protocol (LBS for CSA1/CSA2 as attached image files, TODR, reboot/restart, secondary start), boot (section 7) |
+| `VAX/vax8800_syslist.c` | device list, `BOOT` |
+
+Refactoring needed for DRY: the BI node code of `vax820_bi.c` (BIIC model, node space, device table) must serve both the KA820 world and the NBIB. Plan: move the BI bus model into `vax_bi.c` with a "BI master" interface (KA820 node or NBIB), keep `vax820_bi.c` for the KA820 specifics, and make every BI device (`vax820_mem` excluded: no MS820 on the 8800) compile in both simulators. Several BIs: the BI devices get a BI number besides the node (`SET KDB50 BI=1 NODE=4`), `SHOW BI` lists all BIs.
+
+Two (four) CPUs: the existing `CPU_CTX` switch, round-robin per instruction slice as on the 8300; one primary (NICTRL enabled) by `SET CPU PRIMARY=LEFT|RIGHT`; INOP sets the other CPU's IPL 14 request; both CPUs share memory, no cache model (COR only stored), interlocked instructions as on the 8300.
+
+## 6. Console protocol work (the critical path)
+
+VMS will not run without the console services (terminal at least; TODR, LBS, secondary start for SMP). Steps:
+1. Extract BL-FH41K's task images and disassemble the RXDB/TXDB handling of CONTROL/LBS/CONSOLE1/2 (PDP-11 tasks, task header + overlays; macro11-style disassembly in a scratch tool, not in the fork).
+2. Cross-check with the VMS side on Ulli's disks: SYSLOA8NN.EXE (V4.7, V5.5) and the CS driver for CSA1:/CSA2: (expected to use the same IDs).
+3. Write the protocol down in `docs/VAX8800_console_design.md` in our own words (ID values, packet formats, responses, timing), then implement it in `vax8800_stddev.c`.
+Until step 3 is done, the plan does not know the ID values: nothing is guessed.
+
+## 7. Booting in SIMH (D-2, D-3)
+
+Proposal: SIMH's `BOOT` does what `ddBOO.COM` does: `BOOT CPU` with R0-R5 from `DEPOSIT` or switches (`BOOT KDB0`, `BOOT CS1`, later `BOOT CI0`), FIND/MEM equivalent (first 64 KB, cold start bit), load VMB at that address + 200 and start it on the primary. VMB either SIMH's built-in one (if it handles CPU type 6) or a `VMB.EXE` file the user attaches (`ATTACH VMB file`, e.g. the console's copy from BL-FI48H; DEC software, never in the fork). Optionally a console command emulation (`@SYSINIT`, prompts PS-CIO-n>) as a later phase.
+
+## 8. Phases and tests
+
+| Phase | Work | Test |
+|---|---|---|
+| 0 | Decisions D-1..D-9; read Vol. 3 (MBox, NBI) completely; image check of all values of section 3 | design doc v2 |
+| 1 | Console protocol from the floppies and VMS (section 6) | `docs/VAX8800_console_design.md` |
+| 2 | Skeleton simulator, single CPU 8700: IPRs, SID, TRIC terminal and interval clock, memory, machine check, makefile/CMake entries | SIMH's VAX instruction diagnostics as for the other VAXen; `EXAMINE/DEPOSIT`, HALT/CONTINUE |
+| 3 | MCL/PMCL CSRs, NMI errors (non-existent addresses → NMIFSR/NMIEAR/machine check as VMS expects) | VMB probing; reads of 3E00 00xx as in BCIBOO |
+| 4 | BI refactoring + NBI (1 NBI, 1 BI), KDB50 on the BI, interrupts through the NBI vector registers | `BOOT` from KDB50 with VMS V4.7 and V5.5 (Ulli's images): boot to login, **SHUTDOWN** |
+| 5 | Console services: TODR, LBS (CSA1/CSA2 images), reboot/restart, power fail/restart flags | `BOOT CSA1` standalone kit, VMS `SET TIME` kept, `SHUTDOWN/REBOOT` |
+| 6 | Second CPU (8800): INOP, primary/secondary, SECBOO path for `START/CPU` | V4.7 asymmetric MP (`START/CPU`), V5.5 SMP; tests at host speed and THROTTLE 400K, repeated runs |
+| 7 | Second NBI and BIs, DWBUA, DEBNA, DMB32, KLESI-B on the 8800; HELP for every new command | regressions of the BI devices (existing tests adapted), DECnet pair 8800 ↔ MicroVAX II |
+| 8 | Optional: 8820/8830/8840 (PBIA, PMCL/MAR64, 4 CPUs, SID), CIBCA from CI-Mulligan (BOOT CI via HSC70), console command emulation, sound | per option |
+
+Every phase: known issues into `docs/SIMH_known_issues.md`, HELP checked, `git show --stat`/remote checks, patch file `opensimh_<n>_vax8800_v<k>.patch`.
+
+## 9. Decisions for Ulli
+
+**Ulli's answers (2026-12-17):** D-1 the 8800 family first, 8820-8840 later. D-2 SIMH-native `BOOT` with R0-R5. D-3 both: an attached `VMB.EXE` if present, else the built-in VMB (only if it handles CPU type 6). D-4 yes: disassemble the console tasks of BL-FH41K and VMS's SYSLOA8NN.EXE / console storage driver (facts only). D-5 `vax8800`. D-6 shared `vax_bi.c`, with full 8200 regressions. D-7 CI later, from CI-Mulligan. D-8 Ulli provides VMS047_1.R81 (V4.7) and VMS055.R82 (V5.5, confidential: copies in the workspace only). D-9 no cache model.
+
+The questions as asked:
+
+- **D-1** Model scope: the 1986 8800 family (8500/8550/8700/8800) first, 8820-8840 later; or 8820-8840 from the start.
+- **D-2** Console: SIMH-native `BOOT` with R0-R5 (proposal), or also an emulation of the console command language (`PS-CIO-0>`, `@SYSINIT`, `BOOT BCI`).
+- **D-3** VMB: SIMH's built-in VMB, or the console's VMB.EXE attached from a file (DEC software, stays with Ulli).
+- **D-4** Go-ahead to disassemble the console tasks of BL-FH41K and VMS's SYSLOA8NN.EXE/CS driver from Ulli's V4.7/V5.5 disks for the console protocol (facts only, nothing from them in the fork).
+- **D-5** Simulator name: `vax8800` (proposal) or another.
+- **D-6** BI refactoring: shared `vax_bi.c` for the 8200 and the 8800 (proposal, with full 8200 regressions), or a separate copy for the 8800.
+- **D-7** CI: bring CIBCA/HSC70 from CI-Mulligan into the 8800 (later phase), or leave CI out.
+- **D-8** Test material: which VMS versions are meant for the 8800 (V4.7 and V5.5 images; are Ulli's disks with SYSLOA8NN available again), and is there an RD53 image of an 8820-8840 MicroVAX II console disk.
+- **D-9** Cache: no cache model (COR stored, as now on the KA820 apart from what EBKAX needed), or a cache model for the diagnostics on BL-FH05J (microdiagnostics run on microcode and cannot run in SIMH at all).
+
+## 10. Found on the way
+
+- `tools/rx50/f11dir.py` (ours): lists unused file headers with garbage (e.g. `61M61M61M.61M;58853` on BL-FH41K, `QVFQVFQVF.QVF;28086` many times on BL-FI48H), because it does not check the header (checksum, file number); on BL-FH67K it stops with `struct.error` (identification area offset 510 read from a garbage header). To go into `docs/SIMH_known_issues.md` as a new case (Origin: ours).
+- The boot command files exist in two versions on BL-FH43H (`;1` old, `;35` 1987); the 8800 directories `[8500]`, `[8550]`, `[8700]`, `[8800]` hold per-model files (not yet compared).
+
+## 11. Readiness check (2026-12-17, evening)
+
+Ulli asked whether everything is at hand to go on while he is away. Checked in the workspace:
+
+| Need | State |
+|---|---|
+| Manuals, DTJ, 8 console floppies | uploaded; floppies list and extract with `tools/rx50/f11dir.py` v3 (known issue 186) |
+| VMS V4.7 disk | `VMS047_1.R81`: a SIMH VHD (RA82 size, 622932480 bytes), not the RA81 of the 8200 handover; roots SYS0 (MODPARAMS SCSNODE "VAX1", SCSSYSTEMID 1025) and SYS3: the CI cluster disk. Has SYSLOA8NN.EXE;3, MP_8NN.MSKEXE/.STB (V4.7 multiprocessing for the 8800), VMB.EXE;2, CONINTERR.EXE. No CSDRIVER |
+| VMS V5.5 disk | `VMS055.R82` (confidential: workspace copies only): SYSLOA8NN.EXE, SYSLOA8SS.EXE, CSDRIVER.EXE, VMB.EXE, TERTIARY_VMB.EXE; MODPARAMS VAXCLUSTER=0 |
+| Reading the VHD disks | `tools/vhd2raw.py` (new), then `f11dir.py` |
+| VAX disassembly (SYSLOA8NN, CSDRIVER, VMB) | SIMH itself: `LOAD file 0` and `EXAMINE -m` in a VAX simulator (tried); binutils of this workspace have no VAX/PDP-11 target |
+| PDP-11 disassembly (console tasks) | SIMH's PDP-11 simulator with DEPOSIT scripts generated from the task image, `EXAMINE -m` |
+| Build | gcc, make, libSDL2, libpcap, libpcre2 installed; vax8200 and pdp11 build, the 8200 diagnostics pass |
+| Push to `vaxorcist/open-simh-extended` | push access added to the session (add_repo), dry runs fine |
+
+Ulli's answers (AskUserQuestion, 2026-12-17):
+- **V4.7 disk:** boot root SYS0 and change SYSGEN parameters on the copy (conversational boot R5=1, e.g. VAXCLUSTER=0); his file stays untouched.
+- **Patches:** two: 39 shared `vax_bi.c` refactoring (8200 regressions), 40 `vax8800`; topic branches `bi-shared` and `vax8800` on `ka820-toy`.
+- **While he is away:** a decision of his is taken with the recommended option and marked here as "decided by Claude, for review"; irreversible things wait.
+- **Tools:** `f11dir.py` v3 and `tools/vhd2raw.py` into the fork.
+
+Work only goes on while a turn runs: when a reply ends, the work stops until Ulli writes again. Long work is therefore saved (commit, push) step by step.
+
