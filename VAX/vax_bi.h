@@ -180,4 +180,35 @@ typedef struct {
     uint32 rxcd;
 } BIIC;
 
+/* Shared VAXBI code (vax_bi.c): the node dispatch and the configuration
+   helpers, for the VAX 8200 (KA820 node) and the VAX 8800 family (NBIB).
+   Each model defines bi_host: its BI memory boards (the units of one
+   device, NULL if none) and its notes for SHOW BI NODES. */
+
+typedef struct {
+    DEVICE      *mem_dev;                               /* memory boards' device */
+    int32       mem_boards;                             /* its number of units */
+    t_bool      (*mem_board_node)(int32 board, int32 *node);
+    void        (*mem_board_text)(int32 board, char *buf, size_t lnt);
+    void        (*node_text)(int32 node, int32 dtype, char *buf, size_t lnt);
+    } BI_HOST;
+
+extern const BI_HOST bi_host;
+extern int32 bi_ident_node, bi_ident_level;             /* IDENT being answered */
+
+t_stat bi_nexus_rd (int32 nexus, int32 *val, int32 pa, int32 lnt);
+t_stat bi_nexus_wr (int32 nexus, int32 val, int32 pa, int32 lnt);
+t_bool bi_nexus_has_ack (int32 nexus);
+int32 bi_nexus_ack (int32 nexus, int32 level);
+void init_nexus_tab (void);
+t_stat build_nexus_tab (DEVICE *dptr, DIB *dibp);
+DEVICE *bi_node_owner (int32 node, DEVICE *skip, int32 skip_unit, int32 *unit);
+t_stat bi_get_node (CONST char *cptr, DEVICE *dptr, int32 unit, int32 *node);
+t_stat bi_count_rules (const char *prefix);
+t_stat bi_realism_rules (DEVICE *chg, int32 chg_node, const char *prefix);
+t_stat bi_set_node_rules (DEVICE *dptr, int32 node);
+t_stat bi_rlz_enable_check (t_bool apply);
+t_stat bi_show_nodes (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+int32 bi_merge_write (int32 old, int32 val, int32 pa, int32 lnt, uint32 w1c);
+
 #endif

@@ -86,11 +86,6 @@ uint32 bi_last_mar = 0;                                 /* MAR of the last bus r
 extern uint32 ka_pcsr[KA_NUM];
 char cpu_boot_cmd[CBUFSIZE]  = { 0 };                   /* boot command */
 
-static t_stat (*nexusR[NEXUS_NUM])(int32 *dat, int32 ad, int32 md);
-static t_stat (*nexusW[NEXUS_NUM])(int32 dat, int32 ad, int32 md);
-static int32 (*nexusA[NEXUS_NUM])(void);                /* BI node supplies its vector */
-int32 bi_ident_node = 0;                                /* the IDENT being answered: */
-int32 bi_ident_level = 0;                               /* node, level 4-7 */
 
 static struct boot_dev boot_tab[] = {
     { "HK", BOOT_HK, 0 },
@@ -108,11 +103,17 @@ extern int32 tmr_int, tti_int, tto_int, fl_int;
 extern int32 cur_cpu;
 
 t_stat bi_reset (DEVICE *dptr);
-t_stat bi_show_nodes (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
-static t_stat bi_count_rules (const char *prefix);
-static t_stat bi_rlz_enable_check (t_bool apply);
 extern DEVICE mctl_dev;
 extern void mctl_board_text (int32 i, char *buf, size_t lnt);
+static void bi820_node_text (int32 node, int32 dtype, char *buf, size_t lnt);
+
+/* The VAX 8200's part of the shared VAXBI code (vax_bi.c): the MS820
+   memory boards are the units of MCTL; SHOW BI NODES notes which KA820 is
+   the primary and where the DWBUA's Unibus window is */
+
+const BI_HOST bi_host = {
+    &mctl_dev, MCTL_NUM, &mctl_board_node, &mctl_board_text, &bi820_node_text
+    };
 t_stat vax820_boot (int32 flag, CONST char *ptr);
 t_stat vax820_boot_parse (int32 flag, CONST char *ptr);
 t_stat cpu_boot (int32 unitno, DEVICE *dptr);
@@ -296,11 +297,9 @@ if ((lvl <= IPL_HMAX) && (lvl >= IPL_HMIN)) {           /* nexus? */
     for (i = 0; nexus_req[l] && (i < NEXUS_NUM); i++) {
         if ((nexus_req[l] >> i) & 1) {
             nexus_req[l] = nexus_req[l] & ~(1u << i);
-            if (nexusA[i]) {                            /* BI node (DMB32): */
-                bi_ident_node = i;                      /* its own vector (0 = */
-                bi_ident_level = l + 4;                 /* passive release) */
-                return nexusA[i] ();
-                }
+            if (bi_nexus_has_ack (i))                   /* BI node (DMB32): */
+                return bi_nexus_ack (i, l + 4);         /* its own vector (0 = */
+                                                        /* passive release) */
             vec = SCB_NEXUS + (l << 6) + (i << 2);
             return vec;                                 /* return vector */
             }
@@ -553,8 +552,7 @@ bi_last_mar = 0x40000000 | (pa & 0x3FFFFFFC);           /* MAR: a longword read 
 
 if (ADDR_IS_REG (pa)) {                                 /* reg space? */
     nexus = NEXUS_GETNEX (pa);                          /* get nexus */
-    if (nexusR[nexus] &&                                /* valid? */
-        (nexusR[nexus] (&val, pa, lnt) == SCPE_OK)) {
+    if (bi_nexus_rd (nexus, &val, pa, lnt) == SCPE_OK) { /* valid? */
         SET_IRQL;
         return val;
         }
@@ -610,8 +608,7 @@ struct reglink *p;
 
 if (ADDR_IS_REG (pa)) {                                 /* reg space? */
     nexus = NEXUS_GETNEX (pa);                          /* get nexus */
-    if (nexusW[nexus] &&                                /* valid? */
-        (nexusW[nexus] (val, pa, lnt) == SCPE_OK)) {
+    if (bi_nexus_wr (nexus, val, pa, lnt) == SCPE_OK) { /* valid? */
         SET_IRQL;
         return;
         }
@@ -803,60 +800,14 @@ sim_sound_register_enable_check (&bi_rlz_enable_check); /* realism: BI rules */
 return SCPE_OK;
 }
 
-/* Show nexus */
+/* SHOW BI NODES: the KA820's role, the DWBUA's Unibus window */
 
-t_stat show_nexus (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+static void bi820_node_text (int32 node, int32 dtype, char *buf, size_t lnt)
 {
-fprintf (st, "nexus=%d", val);
-return SCPE_OK;
-}
-
-/* Init nexus tables */
-
-void init_nexus_tab (void)
-{
-uint32 i;
-
-for (i = 0; i < NEXUS_NUM; i++) {
-    nexusR[i] = NULL;
-    nexusW[i] = NULL;
-    nexusA[i] = NULL;
-    }
-return;
-}
-
-/* Build nexus tables
-
-   Inputs:
-        dptr    =       pointer to device
-        dibp    =       pointer to DIB
-   Outputs:
-        status
-*/
-
-t_stat build_nexus_tab (DEVICE *dptr, DIB *dibp)
-{
-uint32 idx;
-
-if ((dptr == NULL) || (dibp == NULL))
-    return SCPE_IERR;
-idx = dibp->ba;
-if (idx >= NEXUS_NUM)
-    return SCPE_IERR;
-if ((nexusR[idx] && dibp->rd &&                         /* conflict? */
-    (nexusR[idx] != dibp->rd)) ||
-    (nexusW[idx] && dibp->wr &&
-    (nexusW[idx] != dibp->wr))) {
-    sim_printf ("Nexus %s conflict at %d\n", sim_dname (dptr), dibp->ba);
-    return SCPE_STOP;
-    }
-if (dibp->rd)                                           /* set rd dispatch */
-    nexusR[idx] = dibp->rd;
-if (dibp->wr)                                           /* set wr dispatch */
-    nexusW[idx] = dibp->wr;
-if (dibp->ack[0])                                       /* device vector */
-    nexusA[idx] = dibp->ack[0];
-return SCPE_OK;
+if (dtype == DTYPE_KA820)
+    snprintf (buf, lnt, "%s", (ka_cpu_of_node (node) == 0) ? "primary" : "attached");
+if (dtype == DTYPE_DWBUA)
+    snprintf (buf, lnt, "Unibus window %08X", uba_winbase);
 }
 
 /* Build dib_tab from device list */
@@ -884,294 +835,6 @@ for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {     /* loop thru dev */
         }                                               /* end if enabled */
     }                                                   /* end for */
 return mctl_build_nexus ();                             /* the memory boards */
-}
-
-/* VAXBI configuration
-
-   Every BI device keeps its node in its DIB's base address (SET dev
-   NODE=n); the memory boards are the units of the MCTL device, with their
-   own nodes (vax820_mem.c).  The helpers below are shared by all of them.
-
-   bi_node_owner        the enabled device (or present memory board, unit
-                        returned) on a node; skip/skip_unit: the one being
-                        changed */
-
-DEVICE *bi_node_owner (int32 node, DEVICE *skip, int32 skip_unit, int32 *unit)
-{
-int32 i, n, bn;
-DEVICE *dptr;
-DIB *dibp;
-
-if (unit)
-    *unit = -1;
-for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {
-    if (dptr == &mctl_dev) {                            /* memory boards */
-        for (n = 0; n < MCTL_NUM; n++) {
-            if ((dptr == skip) && (n == skip_unit))
-                continue;
-            if (mctl_board_node (n, &bn) && (bn == node)) {
-                if (unit)
-                    *unit = n;
-                return dptr;
-                }
-            }
-        continue;
-        }
-    dibp = (DIB *) dptr->ctxt;
-    if ((dptr == skip) || !(dptr->flags & DEV_NEXUS) ||
-        (dptr->flags & DEV_DIS) || (dibp == NULL))
-        continue;
-    if ((int32) (dibp->ba & 0xF) == node)
-        return dptr;
-    }
-return NULL;
-}
-
-/* bi_get_node: SET dev NODE=n (decimal 0-15, or a hex digit A-F as in
-   DEC's documents); refused when an enabled device or a present memory
-   board has the node */
-
-t_stat bi_get_node (CONST char *cptr, DEVICE *dptr, int32 unit, int32 *node)
-{
-char who[16];
-int32 n, ou;
-DEVICE *owner;
-t_stat r;
-
-if (unit >= 0)
-    snprintf (who, sizeof (who), "%s%d", dptr->name, unit);
-else
-    snprintf (who, sizeof (who), "%s", dptr->name);
-if ((cptr == NULL) || (*cptr == 0))
-    return sim_messagef (SCPE_ARG, "%s: NODE=n expected (VAXBI node 0-15)\n", who);
-if ((cptr[1] == 0) && isxdigit ((unsigned char) cptr[0]) && isalpha ((unsigned char) cptr[0]))
-    n = 10 + (toupper ((unsigned char) cptr[0]) - 'A');
-else {
-    n = (int32) get_uint (cptr, 10, NEXUS_NUM - 1, &r);
-    if (r != SCPE_OK)
-        return sim_messagef (SCPE_ARG, "%s: the VAXBI node is 0 to 15 (or A to F)\n", who);
-    }
-owner = bi_node_owner (n, dptr, unit, &ou);
-if (owner != NULL) {
-    if (ou >= 0)
-        return sim_messagef (SCPE_ARG, "%s: VAXBI node %d is in use by %s%d\n",
-                             who, n, owner->name, ou);
-    return sim_messagef (SCPE_ARG, "%s: VAXBI node %d is in use by %s\n", who, n, owner->name);
-    }
-*node = n;
-return SCPE_OK;
-}
-
-/* A node's BI device type (DTYPE <15:0>), read from the device itself;
-   -1 if it has no register access */
-
-static int32 bi_dtype (DEVICE *dptr, int32 node)
-{
-DIB *dibp = (DIB *) dptr->ctxt;
-int32 val = 0;
-
-if (dptr == &mctl_dev)
-    return DTYPE_MS820;
-if ((dibp == NULL) || (dibp->rd == NULL))
-    return -1;
-if (dibp->rd (&val, REGBASE + (node << REG_V_NEXUS) + (BI_DTYPE << 2), L_LONG) != SCPE_OK)
-    return -1;
-return val & 0xFFFF;
-}
-
-#define BI_IS_KLESIB(t) ((t) == 0x0103)                 /* KLESI-B */
-#define BI_IS_DEBNA(t)  (((t) & 0x3FFF) == 0x010F)      /* DEBNT 010F, DEBNA 410F */
-#define BI_IS_STOR(t)   (((t) == 0x010E) || ((t) == 0x0108) || ((t) == 0x010B))
-                                                        /* KDB50, CIBCA, CIBCI */
-typedef struct {
-    int32       n_klesi, n_debna, n_stor;
-    int32       klesi_max, debna_min;                   /* nodes */
-    DEVICE      *klesi_dev, *debna_dev;
-    } BI_CENSUS;
-
-/* The enabled BI devices by kind; chg (if not NULL) counts at chg_node */
-
-static void bi_census (DEVICE *chg, int32 chg_node, BI_CENSUS *c)
-{
-int32 i, t, node;
-DEVICE *dptr;
-DIB *dibp;
-
-memset (c, 0, sizeof (*c));
-c->klesi_max = -1;
-c->debna_min = NEXUS_NUM;
-for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {
-    dibp = (DIB *) dptr->ctxt;
-    if ((dptr == &mctl_dev) || !(dptr->flags & DEV_NEXUS) ||
-        ((dptr->flags & DEV_DIS) && (dptr != chg)) ||   /* (the one being */
-        (dibp == NULL))                                 /* changed counts) */
-        continue;
-    t = bi_dtype (dptr, (int32) (dibp->ba & 0xF));
-    node = (dptr == chg) ? chg_node : (int32) (dibp->ba & 0xF);
-    if (BI_IS_KLESIB (t)) {
-        c->n_klesi++;
-        if (node > c->klesi_max) {
-            c->klesi_max = node;
-            c->klesi_dev = dptr;
-            }
-        }
-    if (BI_IS_DEBNA (t)) {
-        c->n_debna++;
-        if (node < c->debna_min) {
-            c->debna_min = node;
-            c->debna_dev = dptr;
-            }
-        }
-    if (BI_IS_STOR (t))
-        c->n_stor++;
-    }
-}
-
-/* Limits of the 24-slot VAXBI configuration (DEC field service rules):
-   at most 3 KLESI-B, 2 DEBNT/DEBNA, 4 storage options; 16 nodes */
-
-static t_stat bi_count_rules (const char *prefix)
-{
-BI_CENSUS c;
-
-bi_census (NULL, 0, &c);
-if (c.n_klesi > 3)
-    return sim_messagef (SCPE_ARG, "%sat most 3 KLESI-B on the VAXBI (%d enabled)\n", prefix, c.n_klesi);
-if (c.n_debna > 2)
-    return sim_messagef (SCPE_ARG, "%sat most 2 DEBNT/DEBNA on the VAXBI (%d enabled)\n", prefix, c.n_debna);
-if (c.n_stor > 4)
-    return sim_messagef (SCPE_ARG, "%sat most 4 storage options (KDB50, CIBCA, CIBCI) on the VAXBI (%d enabled)\n",
-                         prefix, c.n_stor);
-return SCPE_OK;
-}
-
-/* Realism mode: every DEBNT/DEBNA on a higher node than any KLESI-B */
-
-t_stat bi_realism_rules (DEVICE *chg, int32 chg_node, const char *prefix)
-{
-BI_CENSUS c;
-
-bi_census (chg, chg_node, &c);
-if ((c.n_klesi > 0) && (c.n_debna > 0) && (c.debna_min <= c.klesi_max))
-    return sim_messagef (SCPE_ARG, "%sthe DEBNA %s (node %d) needs a higher VAXBI node than the "
-                         "KLESI-B %s (node %d) (realism mode)\n", prefix, c.debna_dev->name,
-                         c.debna_min, c.klesi_dev->name, c.klesi_max);
-return SCPE_OK;
-}
-
-/* SET dev NODE=n of a BI device: the realism rule with the new node */
-
-t_stat bi_set_node_rules (DEVICE *dptr, int32 node)
-{
-char prefix[32];
-
-if (!sim_sound_enabled ())
-    return SCPE_OK;
-snprintf (prefix, sizeof (prefix), "%s: ", dptr->name);
-return bi_realism_rules (dptr, node, prefix);
-}
-
-/* SET REALISM ENABLED: refused while the realism rule is broken (no
-   changes, so the dry run and the real run are the same) */
-
-static t_stat bi_rlz_enable_check (t_bool apply)
-{
-return bi_realism_rules (NULL, 0, "SET REALISM ENABLED: ");
-}
-
-/* SHOW BI: the VAXBI nodes */
-
-static const char *bi_type_name (int32 t, DEVICE *dptr)
-{
-switch (t) {
-    case 0x0001: return "MS820 memory";
-    case 0x0102: return "DWBUA Unibus adapter";
-    case 0x0103: return "KLESI-B tape adapter";
-    case 0x0105: return "KA820 processor";
-    case 0x0108: return "CIBCA CI adapter";
-    case 0x0109: return "DMB32 communications interface";
-    case 0x010B: return "CIBCI CI adapter";
-    case 0x010E: return "KDB50 disk controller";
-    case 0x010F: return "DEBNT Ethernet adapter";
-    case 0x410F: return "DEBNA Ethernet adapter";
-    default:
-        break;
-    }
-return (dptr->description != NULL) ? dptr->description (dptr) : "";
-}
-
-t_stat bi_show_nodes (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
-{
-int32 node, i, n, cnt, used = 0, t, bn;
-DEVICE *dptr, *owner;
-DIB *dibp;
-char buf[96], extra[96];
-t_stat r;
-
-fprintf (st, "VAXBI nodes:\n");
-for (node = 0; node < NEXUS_NUM; node++) {
-    owner = bi_node_owner (node, NULL, -1, &n);
-    if (owner == NULL) {
-        fprintf (st, "  %2d (%X)  -\n", node, node);
-        continue;
-        }
-    used++;
-    t = bi_dtype (owner, node);
-    extra[0] = 0;
-    if (owner == &mctl_dev) {
-        mctl_board_text (n, extra, sizeof (extra));
-        snprintf (buf, sizeof (buf), "MCTL%d", n);
-        }
-    else {
-        snprintf (buf, sizeof (buf), "%s", owner->name);
-        if (t == 0x0105)
-            snprintf (extra, sizeof (extra), "%s", (ka_cpu_of_node (node) == 0) ? "primary" : "attached");
-        if (t == 0x0102)
-            snprintf (extra, sizeof (extra), "Unibus window %08X", uba_winbase);
-        }
-    cnt = 0;                                            /* conflicts */
-    for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {
-        dibp = (DIB *) dptr->ctxt;
-        if (dptr == &mctl_dev) {
-            for (bn = 0; bn < MCTL_NUM; bn++) {
-                int32 nn;
-                if (mctl_board_node (bn, &nn) && (nn == node))
-                    cnt++;
-                }
-            continue;
-            }
-        if ((dptr->flags & DEV_NEXUS) && !(dptr->flags & DEV_DIS) &&
-            (dibp != NULL) && ((int32) (dibp->ba & 0xF) == node))
-            cnt++;
-        }
-    fprintf (st, "  %2d (%X)  %-7s ", node, node, buf);
-    if (t >= 0)
-        fprintf (st, "%04X  ", t);
-    else
-        fprintf (st, "      ");
-    fprintf (st, "%s%s%s%s\n", bi_type_name (t, owner), extra[0] ? ", " : "", extra,
-             (cnt > 1) ? "  ** CONFLICT: more than one device on this node **" : "");
-    }
-fprintf (st, "  %d of %d nodes in use\n", used, NEXUS_NUM);
-buf[0] = 0;                                             /* disabled BI devices */
-for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {
-    dibp = (DIB *) dptr->ctxt;
-    if ((dptr == &mctl_dev) || !(dptr->flags & DEV_NEXUS) ||
-        !(dptr->flags & DEV_DIS) || (dibp == NULL))
-        continue;
-    snprintf (extra, sizeof (extra), "%s%s (node %d)", buf[0] ? ", " : "",
-              dptr->name, (int32) (dibp->ba & 0xF));
-    if ((strlen (buf) + strlen (extra)) < sizeof (buf))
-        strcat (buf, extra);
-    }
-if (buf[0])
-    fprintf (st, "  disabled: %s\n", buf);
-r = bi_count_rules ("  rule broken: ");
-if ((r == SCPE_OK) && sim_sound_enabled ())
-    r = bi_realism_rules (NULL, 0, "  realism rule broken: ");
-if (r == SCPE_OK)
-    fprintf (st, "  configuration rules: met%s", sim_sound_enabled () ? " (realism mode)" : "");
-return SCPE_OK;
 }
 
 t_stat cpu_set_model (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
@@ -1219,27 +882,6 @@ fprintf (st, "   RQDn       to boot from rqdn\n");
 fprintf (st, "   TQn        to boot from tqn\n");
 fprintf (st, "   CS         to boot from console RL\n\n");
 return SCPE_OK;
-}
-
-/* Byte and word writes to a BIIC register (VAXBI nodespace): the longword
-   to store, from the register's old contents, the written data (right
-   justified) and its length; the register's write-1-to-clear bits outside
-   the written bytes are not touched (written as 0) */
-
-int32 bi_merge_write (int32 old, int32 val, int32 pa, int32 lnt, uint32 w1c)
-{
-uint32 mask;
-
-if (lnt == L_BYTE) {
-    mask = 0xFFu << ((pa & 3) << 3);
-    val = (val & 0xFF) << ((pa & 3) << 3);
-    }
-else if (lnt == L_WORD) {
-    mask = (pa & 2) ? 0xFFFF0000u: 0x0000FFFFu;
-    val = (val & 0xFFFF) << ((pa & 2) ? 16: 0);
-    }
-else return val;
-return (int32) ((((uint32) old & ~w1c) & ~mask) | ((uint32) val & mask));
 }
 
 /* A cache data parity error on a read (KA820 cache with wrong parity
