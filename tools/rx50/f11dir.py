@@ -1,4 +1,4 @@
-# open-simh-extended/tools/rx50/f11dir.py  v3, 2026-12-17 (v3: any image size (system disks too, raw; SIMH VHD files first through tools/vhd2raw.py), headers checked by checksum and file number (no garbage entries, no stop on BL-FH67K: known issue 186), header VBN from the home block (cluster size > 1), extension headers followed, optional name filter; v2: dead line removed)
+# open-simh-extended/tools/rx50/f11dir.py  v4, 2026-12-17 (v4: known issue number corrected to 206; v3: any image size (system disks too, raw; SIMH VHD files first through tools/vhd2raw.py), headers checked by checksum and file number (no garbage entries, no stop on BL-FH67K: known issue 206), header VBN from the home block (cluster size > 1), extension headers followed, optional name filter; v2: dead line removed)
 # Lists every file of a Files-11 ODS-1 or ODS-2 volume image (logical block
 # order, 512-byte blocks: RX50 floppies, raw disk images) by walking the index
 # file headers, and optionally extracts them.  The image is only read.

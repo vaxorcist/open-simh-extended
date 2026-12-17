@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/VAX8800_plan.md  v3, 2026-12-17 (v3: section 11 readiness check (material, tools, push access) and Ulli's answers on the V4.7 disk, patches and absence; v2: Ulli's decisions D-1..D-9 recorded in section 9; v1: first plan for a VAX 8800 family simulator, from the four DEC manuals, DTJ Vol. 1 No. 4 and Ulli's eight console/diagnostic RX50 images) -->
+<!-- open-simh-extended/docs/VAX8800_plan.md  v4, 2026-12-17 (v4: known issue 206 (the number 186 was taken by the CI-Mulligan cases in the project copy); notes branch known issues brought up to the project's v116; v3: section 11 readiness check (material, tools, push access) and Ulli's answers on the V4.7 disk, patches and absence; v2: Ulli's decisions D-1..D-9 recorded in section 9; v1: first plan for a VAX 8800 family simulator, from the four DEC manuals, DTJ Vol. 1 No. 4 and Ulli's eight console/diagnostic RX50 images) -->
 # VAX 8800 simulator: implementation plan (v1)
 
 Plan for a new simulator of the VAX 8800 family ("Nautilus": 8500, 8550, 8700, 8800; later the "Polaris" 8820/8830/8840) in `vaxorcist/open-simh-extended`. Nothing is implemented yet. Every decision marked **D-n** is Ulli's (section 9).
@@ -139,7 +139,7 @@ The questions as asked:
 
 ## 10. Found on the way
 
-- `tools/rx50/f11dir.py` (ours): lists unused file headers with garbage (e.g. `61M61M61M.61M;58853` on BL-FH41K, `QVFQVFQVF.QVF;28086` many times on BL-FI48H), because it does not check the header (checksum, file number); on BL-FH67K it stops with `struct.error` (identification area offset 510 read from a garbage header). To go into `docs/SIMH_known_issues.md` as a new case (Origin: ours).
+- `tools/rx50/f11dir.py` (ours, known issue 206, fixed in v3): lists unused file headers with garbage (e.g. `61M61M61M.61M;58853` on BL-FH41K, `QVFQVFQVF.QVF;28086` many times on BL-FI48H), because it does not check the header (checksum, file number); on BL-FH67K it stops with `struct.error` (identification area offset 510 read from a garbage header). Entered as case 206 (the project's copy of the known issues was at v116 with cases 186-205 from the CI-Mulligan work, the notes branch at v105; the notes branch now carries v117).
 - The boot command files exist in two versions on BL-FH43H (`;1` old, `;35` 1987); the 8800 directories `[8500]`, `[8550]`, `[8700]`, `[8800]` hold per-model files (not yet compared).
 
 ## 11. Readiness check (2026-12-17, evening)
@@ -148,7 +148,7 @@ Ulli asked whether everything is at hand to go on while he is away. Checked in t
 
 | Need | State |
 |---|---|
-| Manuals, DTJ, 8 console floppies | uploaded; floppies list and extract with `tools/rx50/f11dir.py` v3 (known issue 186) |
+| Manuals, DTJ, 8 console floppies | uploaded; floppies list and extract with `tools/rx50/f11dir.py` v4 (known issue 206) |
 | VMS V4.7 disk | `VMS047_1.R81`: a SIMH VHD (RA82 size, 622932480 bytes), not the RA81 of the 8200 handover; roots SYS0 (MODPARAMS SCSNODE "VAX1", SCSSYSTEMID 1025) and SYS3: the CI cluster disk. Has SYSLOA8NN.EXE;3, MP_8NN.MSKEXE/.STB (V4.7 multiprocessing for the 8800), VMB.EXE;2, CONINTERR.EXE. No CSDRIVER |
 | VMS V5.5 disk | `VMS055.R82` (confidential: workspace copies only): SYSLOA8NN.EXE, SYSLOA8SS.EXE, CSDRIVER.EXE, VMB.EXE, TERTIARY_VMB.EXE; MODPARAMS VAXCLUSTER=0 |
 | Reading the VHD disks | `tools/vhd2raw.py` (new), then `f11dir.py` |
