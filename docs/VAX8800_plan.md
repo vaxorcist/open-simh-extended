@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/VAX8800_plan.md  v5, 2026-12-17 (v5: phase 1 written up in docs/VAX8800_console_design.md v1 (section 6 here updated), Ulli's multiprocessing key tape for phase 6; v4: known issue 206 (the number 186 was taken by the CI-Mulligan cases in the project copy); notes branch known issues brought up to the project's v116; v3: section 11 readiness check (material, tools, push access) and Ulli's answers on the V4.7 disk, patches and absence; v2: Ulli's decisions D-1..D-9 recorded in section 9; v1: first plan for a VAX 8800 family simulator, from the four DEC manuals, DTJ Vol. 1 No. 4 and Ulli's eight console/diagnostic RX50 images) -->
+<!-- open-simh-extended/docs/VAX8800_plan.md  v6, 2026-12-17 (v6: phase 0 results, section 12: values of section 3 checked on the page images, NBIA registers, MCSTS/REVR1 conflicts, memory controller CSRs; v5: phase 1 written up in docs/VAX8800_console_design.md v1 (section 6 here updated), Ulli's multiprocessing key tape for phase 6; v4: known issue 206 (the number 186 was taken by the CI-Mulligan cases in the project copy); notes branch known issues brought up to the project's v116; v3: section 11 readiness check (material, tools, push access) and Ulli's answers on the V4.7 disk, patches and absence; v2: Ulli's decisions D-1..D-9 recorded in section 9; v1: first plan for a VAX 8800 family simulator, from the four DEC manuals, DTJ Vol. 1 No. 4 and Ulli's eight console/diagnostic RX50 images) -->
 # VAX 8800 simulator: implementation plan (v1)
 
 Plan for a new simulator of the VAX 8800 family ("Nautilus": 8500, 8550, 8700, 8800; later the "Polaris" 8820/8830/8840) in `vaxorcist/open-simh-extended`. Nothing is implemented yet. Every decision marked **D-n** is Ulli's (section 9).
@@ -43,8 +43,8 @@ All share: 45 ns cycle, 64 KB write-through cache per CPU, NMI bus, VAXBI I/O on
 ### 3.2 IPRs (Vol. 2 VII-1-12, VI-1-13; Vol. 1 I-4-19..22; console III-2-17)
 - Architectural IPRs as usual, plus PME (3D).
 - SID (3E, R/O): <31:24> CPU type 6, <23> 1 = left CPU / 0 = right CPU, <22:16> hardware revision, <15:0> system serial number (same for both CPUs). (8820-8840 SID still to be checked: D-1.)
-- MCSTS (26): <0> abort, <1> machine check entered, <2> VMS handler entered.
-- NICTRL (80, W/O): <7> NBI 0 interrupt enable, <6> NBI 1, <5> memory (and NMI fault) enable; cleared by CPU init. (Section 2 1.8 says bit <00>: text and figure disagree, (img).)
+- MCSTS (26, R/W per Vol. 2): <0> abort, <1> machine check microcode entered, <2> Vol. 2: VMS handler entered (VMS clears it) / Vol. 1: machine check entered from an interrupt (conflict, section 12).
+- NICTRL (80, W/O): <7> NMI device 0 (NBI 0) interrupt enable, <6> device 1 (NBI 1), <5> memory interrupt and NMI fault enable (checked on the images of I 3-20 and I 4-19; NetBSD the same).
 - INOP (81, W/O): <0> interrupt the other processor (IPL 14, SCB 80).
 - NMIFSR (82, R/O), NMISILO (83, R/O, 256-entry LIFO of bus cycles), NMIEAR (84, R/O), COR (85, R/W, cache on), REVR1 (86), REVR2 (87).
 - Console: RXCS, RXDB, TXCS, TXDB (standard numbers 20-23) with ID fields in RXDB/TXDB <11:8> (ID3, ID2, ID1, ID0) (img); per CPU.
@@ -164,4 +164,27 @@ Ulli's answers (AskUserQuestion, 2026-12-17):
 - **Tools:** `f11dir.py` v3 and `tools/vhd2raw.py` into the fork.
 
 Work only goes on while a turn runs: when a reply ends, the work stops until Ulli writes again. Long work is therefore saved (commit, push) step by step.
+
+## 12. Phase 0 results (2026-12-17)
+
+Checked on the page images (Vol. 1 I 3-20..3-22, I 4-16..4-22, II 1-22; Vol. 2 VI 1-13, VII 1-12..1-15; Vol. 3 X 1-15..1-23):
+
+| Item | Result |
+|---|---|
+| IPR numbers | as section 3.2; EBox: MCSTS 26 R/W, SID 3E, REVR1 86, REVR2 87; IBox: IPL 12, PME 3D, NICTRL 80, INOP 81; NMIFSR 82, NMISILO 83, NMIEAR 84, COR 85 |
+| SID | <31:24> 6, <23> 1 = left / 0 = right CPU, <22:16> hardware revision, <15:0> system serial number (the same on both CPUs) |
+| NICTRL | bits 7, 6, 5 (section 3.2); the earlier "bit <00>" came from garbled OCR |
+| MCSTS | <0> abort (instruction aborted), <1> machine check microcode entered, <2>: **conflict** — Vol. 2 (EBox chapter) "Enter VMS: the VMS handler was entered but did not complete; VMS resets it", Vol. 1 (figure 4-14) "machine check entered from interrupt". The simulator follows Vol. 2 (the EBox chapter describes the microcode's use) and keeps the bit writable (decided by Claude, for review); VMS's handler will show which reading it uses |
+| Machine check frame | count 20 (hex), MCSTS, micro-PC, VA/VIBA, IBER, CBER, EBER, NMIFSR, NMIEAR, PC, PSL |
+| NMIFSR | <28> NMI fault, <27:26> buffer ID (01 write timeout, 10 read timeout, 11 PIBA timeout), <25> address/data parity, <24> control parity, <20> read sequence error, <19> transmit, <18:16> timeout code (010 interlock timeout, 011 no return read data, 100 no access - no response, 101 no access to bus, 110 no access - interlocked, 111 no access busy) |
+| NMIEAR | <29:0> NMI address |
+| COR | <0> cache on |
+| REVR1/REVR2 | REVR1 4-bit fields (decimal revisions) SHR, SLC1, SLC0, ADP, CCS, DEC and WCS/SEQ: the order of the last two **differs** between Vol. 1 (SEQ <7:4>, WCS <3:0>) and Vol. 2 (WCS <7:4>, SEQ <3:0>); REVR2 UCODE TOP REV <31:24>, USER UCODE REV <23:16>, CONSOLE TOP REV <15:8>, BACKPLN <7:4>, CLK <3:0>. VMS only stores them (V5.5 keeps REVR2 in `CPU$L_8NN_REVR2`) |
+| IPLs, SCB page 0 | as section 3.3 (Table 3-4, 3-5); "CBox error" (machine check) 1D |
+| NBIA registers | 2x08 0000 CSR0, 0004 CSR1, 0008/000C reserved, 0010-001C BR4VR-BR7VR (read only), x = 0 NBIA 0, 4 NBIA 1. CSR0: <31> data parity fault, <30> control parity fault, <29> read data sequence fault, <28> write data sequence fault, <27> transmitter during fault (all RO), <26:24> timeout interrupt (R/W1C, writing any bit clears all; 011 read data, 100 no response, 101 bus access, 110 interlock busy, 111 busy timeout), <21> NBI interrupt enable, <19> FLIP 29/22, <18> force DMA busy, <17> force NBIA parity error, <16> BIIC loopback, <15> NBIA data parity error (R/W1C), <14:9> NBI vector offset (bit 9 must be 0), <7:0> adapter code 10 (hex). CSR1: <15:12> NBIA module revision, <10> force NBIB parity error, <9> NBIA wraparound, <7> BI1 power up, <6> BI0 power up (R/W1C, interrupt), <5> NBIA function parity error, <4>/<3> NBIB BI1/BI0 parity error, <2> BI1 present, <1> BI0 present, <0> adapter init (W, self-clearing) |
+| Vectors (X 1-15, 1-16) | NBI local interrupts (BR4): vector 120 (NBI 0) or 130 (NBI 1) in SCB page 0. Device vectors: a device that supplies bits <13:9> ≠ 0 (an adapter with its own offset, e.g. the DWBUA) is used as it is; otherwise the NBIA puts its vector offset (CSR0 <14:10>) into <14:10> and the VAXBI number into <9>, so each BI gets its own SCB page. A VAXBI IPINTR to the NBIB becomes a BR4 INTR of the NBIB's own BIIC |
+| NBIB | a BIIC (Vol. 3 table 1-4: the standard BIIC registers) in slot 1 of its VAXBI; DMA through it into memory within its starting/ending address registers; a quadword read becomes an octaword NMI read |
+| Memory controller | CSR0-CSR6 at 3E00 0000-0018 (II 1-22). The TD describes them only inside the logic chapters (Vol. 3 IX 2.3.12, 2.4.7, 2.8.4): CSR0 holds the lock timeout and fault bits, CSR2 the error status (FDBE, SBE, DBE, HERR in <31:28>, cleared by writing them as 1s), diagnostic bits <23:18>, check bit select <15>, substitute check bits <14:8>, syndrome <6:0>; CSR3 four interrupt enables and two internal error bits (cleared by writing <25>/<26>); reading CSR4 clears a locked-up memory interrupt; reading CSR5 clears the NMI fault. **No complete bit table in these manuals**: the simulator returns "no error" values and logs every access (`SET MEM DEBUG`); the VMS boot of phase 3/4 shows which bits VMS reads and writes, which then get their meaning from the logic chapters |
+
+Not read completely (and not needed for an ISP-level model): Vol. 2 IBox/EBox/CBox logic, Vol. 3 MBox logic apart from the CSR parts, NBI chapters 2-3 (VAXBI and data bus timing), Vol. 1 power and clock sections.
 
