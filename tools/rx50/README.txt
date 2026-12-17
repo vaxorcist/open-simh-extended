@@ -1,4 +1,4 @@
-# open-simh-extended/tools/rx50/README.txt  v2, 2026-12-17 (v2: f11dir.py v3/v4: any image size, checked headers, name filter; the VAX 8800 console floppies; tools/vhd2raw.py)
+# open-simh-extended/tools/rx50/README.txt  v3, 2026-12-17 (v3: f11dir.py v4 named; v2: f11dir.py v3: any image size, checked headers, name filter; the VAX 8800 console floppies; tools/vhd2raw.py)
 # Tools for the VAX 8200/8300 and VAX 8800 console and diagnostic RX50 floppy
 # images (800 blocks of 512 bytes, logical block order; SIMH's CS0/CS1
 # images), and for Files-11 system disks.
