@@ -1,0 +1,763 @@
+/* vax8800_sysdev.c: VAX 8800 family system: CPU registers, NMI, boot
+
+   Copyright (c) 2026, Ulli (open-simh-extended); written by Claude
+   This module incorporates code from SimH, Copyright (c) 2004-2008,
+   Robert M Supnik, and from the VAX 8200/8600 simulators, Copyright (c)
+   2011-2019, Matt Burke (vax820_bi.c, vax860_abus.c)
+
+   Permission is hereby granted, free of charge, to any person obtaining a
+   copy of this software and associated documentation files (the "Software"),
+   to deal in the Software without restriction, including without limitation
+   the rights to use, copy, modify, merge, publish, distribute, sublicense,
+   and/or sell copies of the Software, and to permit persons to whom the
+   Software is furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+   THE AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+   Except as contained in this notice, the name(s) of the author(s) shall not be
+   used in advertising or otherwise to promote the sale, use or other dealings
+   in this Software without prior written authorization from the author(s).
+
+   nmi          NMI bus (the CPU's view of the system: IPRs, NMI errors)
+
+   17-Dec-2026  Ulli    First version (docs/VAX8800_plan.md phases 2 and 3)
+
+   The VAX 8800 family's CPUs (KA88) reach memory and the I/O adapters over
+   the NMI.  This module supplies what the generic VAX code needs from a
+   model:
+
+   - the model-specific IPRs: MCSTS, SID, NICTRL, INOP, NMIFSR, NMISILO,
+     NMIEAR, COR, REVR1, REVR2 (Vol. 2 VII-1-12, Vol. 1 I-4-19..22) and
+     IPR 88 (clears the NMI fault status; see vax8800_defs.h), the
+     console registers and the interval timer (vax8800_stddev.c);
+   - interrupt evaluation: NMI fault (IPL 1C), interval timer (16), memory
+     (15), console (14);
+   - the physical I/O space: the memory controller (vax8800_mem.c) and, from
+     phase 4, the NBIs; an address no NMI device answers gives an NMI
+     timeout: a read a machine check, a write an NMI fault interrupt;
+   - the machine check frame (Vol. 1 I-4-17): byte count 20 (hex), MCSTS,
+     micro-PC, VA/VIBA, IBER, CBER, EBER, NMIFSR, NMIEAR, PC, PSL;
+   - the BOOT command: R0-R5 as the console's ddBOO.COM sets them, VMB at
+     200 (an own VMB.EXE with SET CPU VMB=file, else SIMH's built-in one).
+*/
+
+#include "vax_defs.h"
+
+#ifndef BOOT_CODE_FILENAME
+#define BOOT_CODE_FILENAME "vmb.exe"
+#endif
+#include "vax_vmb_exe.h"        /* Defines BOOT_CODE_FILENAME and BOOT_CODE_ARRAY, etc */
+
+/* Machine check codes put into the frame's micro-PC longword: this
+   simulator's own values (the KA88 microcode addresses are not
+   documented) */
+
+#define MCHK_UPC_NMIRD  0x0100                          /* NMI read timeout */
+
+struct boot_dev {
+    const char          *name;
+    int32               code;
+    int32               unit_add;                       /* added to unit number */
+    };
+
+static struct boot_dev boot_tab[] = {
+    { "CS", BOOT_CS, 1 },                               /* CSA1-3: unit 1-3 */
+    { NULL }
+    };
+
+int32 sys_model = MOD_8700;                             /* system model */
+int32 sys_serial = SID_DEF_SN;                          /* SID<15:0> */
+int32 sys_rev = SID_DEF_REV;                            /* SID<22:16> */
+int32 mcsts = 0;                                        /* MCSTS */
+int32 nicr_ctl = 0;                                     /* NICTRL */
+int32 nmi_fault_int = 0;                                /* NMI fault request */
+uint32 nmifsr = 0;                                      /* NMI fault summary */
+uint32 nmiear = 0;                                      /* NMI error address */
+int32 cor = 0;                                          /* cache on */
+int32 revr1 = 0;                                        /* revision registers */
+int32 revr2 = 0;
+static int32 mchk_upc = 0;                              /* this mchk's code */
+char cpu_boot_cmd[CBUFSIZE]  = { 0 };                   /* boot command */
+static char vmb_file[CBUFSIZE] = { 0 };                 /* SET CPU VMB= */
+
+#define NMIDEB_ERR      0x01                            /* debug: NMI errors */
+#define NMIDEB_IPR      0x02                            /* debug: model IPRs */
+
+DEBTAB nmi_deb[] = {
+    { "ERR",   NMIDEB_ERR,  "NMI timeouts (no response) and machine checks" },
+    { "IPR",   NMIDEB_IPR,  "accesses to the model-specific IPRs" },
+    { NULL, 0 }
+    };
+
+extern int32 tmr_int, tti_int, tto_int;
+extern int32 iccs_rd (void);
+extern int32 icr_rd (void);
+extern int32 rxcs_rd (void);
+extern int32 rxdb_rd (void);
+extern int32 txcs_rd (void);
+extern void iccs_wr (int32 dat);
+extern void nicr_wr (int32 dat);
+extern void rxcs_wr (int32 dat);
+extern void txcs_wr (int32 dat);
+extern void txdb_wr (int32 dat);
+extern int32 mctl_int;
+extern t_stat mctl_reset_csrs (void);
+
+t_stat nmi_reset (DEVICE *dptr);
+const char *nmi_description (DEVICE *dptr);
+t_stat nmi_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+t_stat vax8800_boot (int32 flag, CONST char *ptr);
+t_stat vax8800_boot_parse (int32 flag, CONST char *ptr);
+t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+
+/* NMI data structures
+
+   nmi_dev      NMI device descriptor
+   nmi_unit     NMI unit
+   nmi_reg      NMI register list
+*/
+
+UNIT nmi_unit = { UDATA (NULL, 0, 0) };
+
+REG nmi_reg[] = {
+    { HRDATAD (MCSTS,       mcsts,  3, "machine check status") },
+    { HRDATAD (NICTRL,   nicr_ctl,  8, "NMI interrupt control") },
+    { HRDATAD (NMIFSR,     nmifsr, 32, "NMI fault summary") },
+    { HRDATAD (NMIEAR,     nmiear, 30, "NMI error address") },
+    { FLDATAD (NMIFLT, nmi_fault_int, 0, "NMI fault interrupt request") },
+    { FLDATAD (COR,           cor,  0, "cache on (stored only, no cache model)") },
+    { HRDATAD (REVR1,       revr1, 32, "revision register 1") },
+    { HRDATAD (REVR2,       revr2, 32, "revision register 2") },
+    { NULL }
+    };
+
+DEVICE nmi_dev = {
+    "NMI", &nmi_unit, nmi_reg, NULL,
+    1, 16, 30, 1, 16, 8,
+    NULL, NULL, &nmi_reset,
+    NULL, NULL, NULL,
+    NULL, DEV_DEBUG, 0, nmi_deb, NULL, NULL, &nmi_help, NULL, NULL,
+    &nmi_description
+    };
+
+/* Special boot command, overrides regular boot */
+
+CTAB vax8800_cmd[] = {
+    { "BOOT", &vax8800_boot, RU_BOOT,
+      "bo{ot} <device>{/R5:flg} boot device\n"
+      "                         type HELP CPU to see bootable devices\n", NULL, &run_cmd_message },
+    { NULL }
+    };
+
+/* The VAX 8800 has these interrupt sources (Vol. 1 table 3-4)
+
+   IPL 1C       NMI fault (SCB 5C), enabled by NICTRL<5>
+   IPL 17-14    NBI BR7-BR4 (phase 4)
+   IPL 16       interval timer (SCB C0)
+   IPL 15       memory (SCB 148), enabled by NICTRL<5>
+   IPL 14       console receive/transmit (SCB F8/FC), other processor (80)
+*/
+
+int32 eval_int (void)
+{
+int32 ipl = PSL_GETIPL (PSL);
+int32 i, t;
+
+static const int32 sw_int_mask[IPL_SMAX] = {
+    0xFFFE, 0xFFFC, 0xFFF8, 0xFFF0,                     /* 0 - 3 */
+    0xFFE0, 0xFFC0, 0xFF80, 0xFF00,                     /* 4 - 7 */
+    0xFE00, 0xFC00, 0xF800, 0xF000,                     /* 8 - B */
+    0xE000, 0xC000, 0x8000                              /* C - E */
+    };
+
+if (hlt_pin)                                            /* hlt pin int */
+    return IPL_HLTPIN;
+if ((ipl < IPL_NMIFLT) && nmi_fault_int && (nicr_ctl & NICTRL_MEM))
+    return IPL_NMIFLT;                                  /* NMI fault */
+if ((ipl < IPL_CLKINT) && tmr_int)                      /* clock int */
+    return IPL_CLKINT;
+if ((ipl < IPL_MCTLINT) && mctl_int && (nicr_ctl & NICTRL_MEM))
+    return IPL_MCTLINT;                                 /* memory */
+if ((ipl < IPL_TTINT) && (tti_int || tto_int))          /* console int */
+    return IPL_TTINT;
+if (ipl >= IPL_SMAX)                                    /* ipl >= sw max? */
+    return 0;
+if ((t = SISR & sw_int_mask[ipl]) == 0)
+    return 0;                                           /* eligible req */
+for (i = IPL_SMAX; i > ipl; i--) {                      /* check swre int */
+    if ((t >> i) & 1)                                   /* req != 0? int */
+        return i;
+    }
+return 0;
+}
+
+/* Return vector for highest priority hardware interrupt at IPL lvl */
+
+int32 get_vector (int32 lvl)
+{
+if (lvl == IPL_NMIFLT) {                                /* NMI fault: stays until */
+    return SCB_NMIFLT;                                  /* CSR5 is read */
+    }
+if ((lvl == IPL_CLKINT) && tmr_int) {                   /* clock? */
+    tmr_int = 0;                                        /* clear req */
+    return SCB_INTTIM;                                  /* return vector */
+    }
+if ((lvl == IPL_MCTLINT) && mctl_int)                   /* memory: stays until */
+    return SCB_MCTL;                                    /* CSR4 is read */
+if (lvl == IPL_TTINT) {                                 /* console? */
+    if (tti_int) {                                      /* input? */
+        tti_int = 0;                                    /* clear req */
+        return SCB_TTI;                                 /* return vector */
+        }
+    if (tto_int) {                                      /* output? */
+        tto_int = 0;                                    /* clear req */
+        return SCB_TTO;                                 /* return vector */
+        }
+    }
+if (lvl > IPL_HMAX)                                     /* error req lvl? */
+    ABORT (STOP_UIPL);                                  /* unknown intr */
+return 0;
+}
+
+/* SID: type 6, left CPU bit, revision, serial number */
+
+int32 cpu_sid (void)
+{
+int32 sid = VAX8800_SID | ((sys_rev & SID_M_REV) << SID_V_REV) | (sys_serial & 0xFFFF);
+
+if ((sys_model == MOD_8800) || (sys_model == MOD_8700)) /* the one CPU of an 8700 */
+    sid = sid | SID_LEFT;                               /* and the primary of an */
+return sid;                                             /* 8800 are left CPUs */
+}
+
+/* Read 8800-specific IPR's */
+
+int32 ReadIPR (int32 rg)
+{
+int32 val;
+
+switch (rg) {
+
+    case MT_ICCS:                                       /* ICCS */
+        val = iccs_rd ();
+        break;
+
+    case MT_ICR:                                        /* ICR */
+        val = icr_rd ();
+        break;
+
+    case MT_RXCS:                                       /* RXCS */
+        val = rxcs_rd ();
+        break;
+
+    case MT_RXDB:                                       /* RXDB */
+        val = rxdb_rd ();
+        break;
+
+    case MT_TXCS:                                       /* TXCS */
+        val = txcs_rd ();
+        break;
+
+    case MT_MCSTS:                                      /* MCSTS */
+        val = mcsts & MCSTS_RW;
+        break;
+
+    case MT_SID:                                        /* SID */
+        val = cpu_sid ();
+        break;
+
+    case MT_NMIFSR:                                     /* NMIFSR */
+        val = (int32) nmifsr;
+        break;
+
+    case MT_NMISILO:                                    /* NMISILO: no bus */
+        val = 0;                                        /* history kept */
+        break;
+
+    case MT_NMIEAR:                                     /* NMIEAR */
+        val = (int32) (nmiear & 0x3FFFFFFF);
+        break;
+
+    case MT_COR:                                        /* COR */
+        val = cor & 1;
+        break;
+
+    case MT_REVR1:                                      /* revision registers */
+        val = revr1;
+        break;
+
+    case MT_REVR2:
+        val = revr2;
+        break;
+
+    default:                                            /* NICR, TODR, NICTRL, */
+        sim_debug (NMIDEB_IPR, &nmi_dev, "MFPR %02X: reserved operand\n", rg);
+        RSVD_OPND_FAULT(ReadIPR);                       /* INOP: no read */
+        }
+
+sim_debug (NMIDEB_IPR, &nmi_dev, "MFPR %02X -> %08X\n", rg, val);
+return val;
+}
+
+/* Write 8800-specific IPR's */
+
+void WriteIPR (int32 rg, int32 val)
+{
+sim_debug (NMIDEB_IPR, &nmi_dev, "MTPR %02X <- %08X\n", rg, val);
+switch (rg) {
+
+    case MT_ICCS:                                       /* ICCS */
+        iccs_wr (val);
+        break;
+
+    case MT_NICR:                                       /* NICR */
+        nicr_wr (val);
+        break;
+
+    case MT_RXCS:                                       /* RXCS */
+        rxcs_wr (val);
+        break;
+
+    case MT_TXCS:                                       /* TXCS */
+        txcs_wr (val);
+        break;
+
+    case MT_TXDB:                                       /* TXDB */
+        txdb_wr (val);
+        break;
+
+    case MT_MCSTS:                                      /* MCSTS */
+        mcsts = val & MCSTS_RW;
+        break;
+
+    case MT_NICTRL:                                     /* NICTRL */
+        nicr_ctl = val & NICTRL_WR;
+        break;
+
+    case MT_INOP:                                       /* INOP: no other */
+        break;                                          /* CPU (phase 6) */
+
+    case MT_COR:                                        /* COR */
+        cor = val & 1;
+        break;
+
+    case MT_NMICLR:                                     /* clear NMI fault status: */
+        nmifsr = 0;                                     /* NMIFSR cleared (decided */
+        break;                                          /* by Claude, for review) */
+
+    default:
+        sim_debug (NMIDEB_IPR, &nmi_dev, "MTPR %02X: reserved operand\n", rg);
+        RSVD_OPND_FAULT(WriteIPR);
+        }
+
+return;
+}
+
+/* NMI timeout: no NMI device answered at pa (Vol. 1 figure 4-10):
+   NMIFSR gets the buffer (read/write/I-stream) and the timeout code "no
+   access - no response", NMIEAR the address.  A write is posted: the CPU
+   learns of it by the NMI fault interrupt (IPL 1C, SCB 5C) */
+
+void nmi_timeout (uint32 pa, int32 buf)
+{
+nmifsr = (((uint32) buf) << NMIFSR_V_BUF) | (NMIFSR_TMO_NRSP << NMIFSR_V_TMO);
+if (buf == NMIFSR_BUF_WR)
+    nmifsr = nmifsr | NMIFSR_FAULT;
+nmiear = pa & 0x3FFFFFFF;
+sim_debug (NMIDEB_ERR, &nmi_dev, "NMI timeout (%s) at %08X, PC %08X\n",
+           (buf == NMIFSR_BUF_WR)? "write": ((buf == NMIFSR_BUF_IB)? "I-stream": "read"), pa, fault_PC);
+if (buf == NMIFSR_BUF_WR)                               /* write: fault int */
+    nmi_fault_int = 1;
+else {                                                  /* read: mchk */
+    mchk_upc = MCHK_UPC_NMIRD;
+    MACH_CHECK (MCHK_NMI_RD);
+    }
+}
+
+/* ReadReg - read register space (the NMI I/O space, 2000 0000 and up)
+
+   Inputs:
+        pa      =       physical address
+        lnt     =       length (BWLQ)
+   Output:
+        longword of data
+*/
+
+int32 ReadReg (uint32 pa, int32 lnt)
+{
+if (ADDR_IS_MCTL (pa))                                  /* memory controller? */
+    return mctl_rd (pa);
+nmi_timeout (pa, NMIFSR_BUF_RD);                        /* no response */
+return 0;
+}
+
+/* WriteReg - write register space
+
+   Inputs:
+        pa      =       physical address
+        val     =       data to write, right justified in 32b longword
+        lnt     =       length (BWLQ)
+   Outputs:
+        none
+*/
+
+void WriteReg (uint32 pa, int32 val, int32 lnt)
+{
+if (ADDR_IS_MCTL (pa)) {                                /* memory controller? */
+    mctl_wr (pa, val, lnt);
+    return;
+    }
+nmi_timeout (pa, NMIFSR_BUF_WR);                        /* no response */
+}
+
+/* ReadIO/WriteIO: no separate I/O space (ADDR_IS_IO is never true) */
+
+int32 ReadIO (uint32 pa, int32 lnt)
+{
+return ReadReg (pa, lnt);
+}
+
+void WriteIO (uint32 pa, int32 val, int32 lnt)
+{
+WriteReg (pa, val, lnt);
+}
+
+/* Machine check (Vol. 1 I-4-17)
+
+   The frame: byte count 20 (hex), MCSTS, micro-PC (here this
+   simulator's code), VA/VIBA, IBER, CBER, EBER, NMIFSR, NMIEAR; the
+   exception adds PC and PSL.  MCSTS gets "instruction aborted",
+   "machine check microcode entered" and "VMS entered" (Vol. 2 table 1-3);
+   a machine check while the last one's microcode bit is still set and
+   VMS has not entered its handler is a double error: the CPU halts. */
+
+int32 machine_check (int32 p1, int32 opc, int32 cc, int32 delta)
+{
+int32 upc = mchk_upc? mchk_upc: p1;
+int32 acc = ACC_MASK (KERN);                            /* in kernel mode */
+int32 va = mchk_va;                                     /* failing reference (the */
+                                                        /* stack writes change it) */
+
+mchk_upc = 0;
+if (in_ie)                                              /* in exc? panic */
+    ABORT (STOP_INIE);
+sim_debug (NMIDEB_ERR, &nmi_dev, "machine check %02X at PC %08X, VA %08X\n", p1, fault_PC, va);
+mcsts = MCSTS_ABT | MCSTS_EMC;                          /* aborted, mchk entered */
+cc = intexc (SCB_MCHK, cc, 0, IE_SVE);                  /* take exception */
+in_ie = 1;
+SP = SP - 36;                                           /* push 9 words */
+Write (SP, 0x20, L_LONG, WA);                           /* # bytes */
+Write (SP + 4, mcsts, L_LONG, WA);                      /* MCSTS */
+Write (SP + 8, upc, L_LONG, WA);                        /* micro-PC */
+Write (SP + 12, va, L_LONG, WA);                        /* VA/VIBA */
+Write (SP + 16, 0, L_LONG, WA);                         /* IBER */
+Write (SP + 20, 0, L_LONG, WA);                         /* CBER */
+Write (SP + 24, 0, L_LONG, WA);                         /* EBER */
+Write (SP + 28, nmifsr, L_LONG, WA);                    /* NMIFSR */
+Write (SP + 32, nmiear, L_LONG, WA);                    /* NMIEAR */
+in_ie = 0;
+mcsts = mcsts | MCSTS_EVMS;                             /* VMS entered */
+return cc;
+}
+
+/* Console entry - only reached if CONHALT is set (and by the console's
+   reboot request F02): the console runs DEFBOO again */
+
+int32 con_halt (int32 code, int32 cc)
+{
+if ((cpu_boot_cmd[0] == 0) ||                           /* saved boot cmd? */
+    (vax8800_boot_parse (0, cpu_boot_cmd) != SCPE_OK) || /* reparse the boot cmd */
+    (reset_all (0) != SCPE_OK) ||                       /* reset the world */
+    (cpu_boot (0, NULL) != SCPE_OK))                    /* set up boot code */
+    ABORT (STOP_BOOT);                                  /* any error? */
+sim_printf ("Rebooting...\n");
+return cc;
+}
+
+/* Special boot command - linked into SCP by initial reset
+
+   Syntax: BOOT <device>{/R5:val}
+
+   Sets up R0-R5, calls SCP boot processor with effective BOOT CPU
+*/
+
+t_stat vax8800_boot (int32 flag, CONST char *ptr)
+{
+t_stat r;
+
+r = vax8800_boot_parse (flag, ptr);                     /* parse the boot cmd */
+if (r != SCPE_OK) {                                     /* error? */
+    if (r >= SCPE_BASE) {                               /* message available? */
+        sim_printf ("%s\n", sim_error_text (r));
+        r |= SCPE_NOMESSAGE;
+        }
+    return r;
+    }
+strncpy (cpu_boot_cmd, ptr, CBUFSIZE-1);                /* save for reboot */
+return run_cmd (flag, "CPU");
+}
+
+/* R0-R5 as the console's ddBOO.COM sets them (docs/VAX8800_plan.md 3.7):
+   R0 device type, R1 <3:0> BI node <5:4> BI number, R2 the HSC's CI
+   port(s), R3 unit, R4 0, R5 boot flags */
+
+t_stat vax8800_boot_parse (int32 flag, CONST char *ptr)
+{
+char gbuf[CBUFSIZE];
+char *slptr;
+const char *regptr;
+int32 i, r5v, unitno;
+DEVICE *dptr;
+UNIT *uptr;
+t_stat r;
+
+if (!ptr || !*ptr)
+    return SCPE_2FARG;
+if ((ptr = get_sim_sw (ptr)) == NULL)                   /* get switches */
+    return SCPE_INVSW;
+regptr = get_glyph (ptr, gbuf, 0);                      /* get glyph */
+if ((slptr = strchr (gbuf, '/'))) {                     /* found slash? */
+    regptr = strchr (ptr, '/');                         /* locate orig */
+    *slptr = 0;                                         /* zero in string */
+    }
+dptr = find_unit (gbuf, &uptr);                         /* find device */
+if ((dptr == NULL) || (uptr == NULL))
+    return SCPE_ARG;
+unitno = (int32) (uptr - dptr->units);
+r5v = 0;
+/* coverity[NULL_RETURNS] */
+if ((strncmp (regptr, "/R5:", 4) == 0) ||
+    (strncmp (regptr, "/R5=", 4) == 0) ||
+    (strncmp (regptr, "/r5:", 4) == 0) ||
+    (strncmp (regptr, "/r5=", 4) == 0)) {
+    r5v = (int32) get_uint (regptr + 4, 16, LMASK, &r);
+    if (r != SCPE_OK)
+        return r;
+    }
+else if (*regptr != 0)
+    return SCPE_ARG;
+for (i = 0; boot_tab[i].name != NULL; i++) {
+    if (strcmp (dptr->name, boot_tab[i].name) == 0) {
+        R[0] = boot_tab[i].code;
+        R[1] = 0;
+        R[2] = 0;
+        R[3] = unitno + boot_tab[i].unit_add;
+        R[4] = 0;
+        R[5] = r5v;
+        return SCPE_OK;
+        }
+    }
+return SCPE_NOFNC;
+}
+
+/* Bootstrap - finish up bootstrap process: as the console's command
+   files do it, clear the memory controller's error state, then VMB at
+   200 (64 KB of good memory start at 0), SP = PC = 200 */
+
+t_stat cpu_boot (int32 unitno, DEVICE *dptr)
+{
+t_stat r;
+
+mctl_reset_csrs ();                                     /* CSR0/2/4/5 cleanup */
+nmi_fault_int = 0;
+if (vmb_file[0])                                        /* SET CPU VMB=file */
+    r = cpu_load_bootcode (vmb_file, NULL, 0, FALSE, 0x200);
+else
+    r = cpu_load_bootcode (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE, FALSE, 0x200);
+if (r != SCPE_OK)
+    return r;
+SP = PC = 512;
+return SCPE_OK;
+}
+
+/* SET CPU VMB=file / VMB=BUILTIN */
+
+t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+if ((cptr == NULL) || (*cptr == 0))
+    return SCPE_ARG;
+if (strcasecmp (cptr, "BUILTIN") == 0)
+    vmb_file[0] = 0;
+else {
+    FILE *f = sim_fopen (cptr, "rb");
+
+    if (f == NULL)
+        return sim_messagef (SCPE_OPENERR, "VMB file %s not found\n", cptr);
+    fclose (f);
+    strlcpy (vmb_file, cptr, sizeof (vmb_file));
+    }
+return SCPE_OK;
+}
+
+t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+fprintf (st, "VMB=%s", vmb_file[0]? vmb_file: "built-in");
+return SCPE_OK;
+}
+
+/* NMI reset */
+
+t_stat nmi_reset (DEVICE *dptr)
+{
+mcsts = 0;
+nicr_ctl = 0;
+nmi_fault_int = 0;
+mchk_upc = 0;
+sim_vm_cmd = vax8800_cmd;
+return SCPE_OK;
+}
+
+const char *nmi_description (DEVICE *dptr)
+{
+return "NMI bus (model-specific registers)";
+}
+
+t_stat nmi_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "NMI bus (NMI)\n\n");
+fprintf (st, "The NMI device holds the model-specific processor registers of the VAX\n");
+fprintf (st, "8800 family (MCSTS, NICTRL, NMIFSR, NMIEAR, COR, REVR1, REVR2) and models\n");
+fprintf (st, "the NMI's error reporting: an access to an address of the I/O space that\n");
+fprintf (st, "no NMI device answers is an NMI timeout.  A read ends in a machine check,\n");
+fprintf (st, "a write in an NMI fault interrupt (IPL 1C, SCB vector 5C, enabled by\n");
+fprintf (st, "NICTRL<5>); both load NMIFSR and NMIEAR.  Reading the memory controller's\n");
+fprintf (st, "CSR5 clears the NMI fault.  Writing IPR 88 (hex) clears NMIFSR (the\n");
+fprintf (st, "console's VMB and NetBSD do it after an NMI error).\n\n");
+fprintf (st, "SET NMI DEBUG=ERR traces NMI timeouts and machine checks, DEBUG=IPR the\n");
+fprintf (st, "accesses to the model-specific IPRs.\n\n");
+fprint_reg_help (st, dptr);
+return SCPE_OK;
+}
+
+/* Show nexus (needed by the shared I/O code) */
+
+t_stat show_nexus (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+fprintf (st, "nexus=%d", val);
+return SCPE_OK;
+}
+
+/* Unibus tables of the shared I/O library (pdp11_io_lib.c, auto_config):
+   the system has no Unibus until a DWBUA is configured (phase 7, when
+   vax820_uba.c supplies them); empty tables mean "no Unibus device" */
+
+int32 autcon_enb = 1;                                   /* autoconfig enable */
+t_stat (*iodispR[IOPAGESIZE >> 1])(int32 *dat, int32 ad, int32 md);
+t_stat (*iodispW[IOPAGESIZE >> 1])(int32 dat, int32 ad, int32 md);
+DIB *iodibp[IOPAGESIZE >> 1];
+int32 (*int_ack[IPL_HLVL][32])(void);                   /* int ack routines */
+int32 int_vec[IPL_HLVL][32];                            /* int req to vector */
+
+/* Build dib_tab from device list: no I/O devices before phase 4 */
+
+t_stat build_dib_tab (void)
+{
+return SCPE_OK;
+}
+
+/* CPU model, serial number */
+
+t_stat cpu_set_model (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+if (cptr == NULL)
+    return SCPE_ARG;
+if (strcmp (cptr, "8800") == 0)
+    sys_model = MOD_8800;
+else if (strcmp (cptr, "8700") == 0)
+    sys_model = MOD_8700;
+else if (strcmp (cptr, "8550") == 0)
+    sys_model = MOD_8550;
+else if (strcmp (cptr, "8500") == 0)
+    sys_model = MOD_8500;
+else
+    return SCPE_ARG;
+return SCPE_OK;
+}
+
+t_stat cpu_print_model (FILE *st)
+{
+static const char *names[] = { "8800", "8700", "8550", "8500" };
+
+fprintf (st, "VAX %s", names[sys_model & 3]);
+return SCPE_OK;
+}
+
+t_stat cpu_set_serial (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+t_stat r;
+int32 sn;
+
+if ((cptr == NULL) || (*cptr == 0))
+    return SCPE_ARG;
+sn = (int32) get_uint (cptr, 10, 0xFFFF, &r);
+if (r != SCPE_OK)
+    return r;
+sys_serial = sn;
+return SCPE_OK;
+}
+
+t_stat cpu_show_serial (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+fprintf (st, "serial=%d", sys_serial);
+return SCPE_OK;
+}
+
+/* The console's configuration word (answer to F0D, docs/VAX8800_
+   console_design.md section 7): CPU availability mask (bit n = the CPU
+   with SID<23> = n), secondary enabled, single CPU, left CPU primary,
+   slow (8500).  Values for the single-CPU models decided by Claude, for
+   review: the one CPU of an 8700 is a left CPU, that of an 8550/8500 a
+   right CPU. */
+
+int32 con_config_word (void)
+{
+switch (sys_model) {
+
+    case MOD_8800:
+        return CONF_CPU0 | CONF_CPU1 | CONF_2ND_ENA | CONF_LEFTPRIM;
+
+    case MOD_8700:
+        return CONF_SINGLE | CONF_CPU1;
+
+    case MOD_8550:
+        return CONF_SINGLE | CONF_CPU0;
+
+    default:                                            /* 8500 */
+        return CONF_SINGLE | CONF_CPU0 | CONF_SLOW;
+        }
+}
+
+/* The other CPU: none before phase 6 (F05 from the console) */
+
+void cpu_boot_other (void)
+{
+sim_debug (NMIDEB_IPR, &nmi_dev, "boot of the other CPU requested: no second CPU\n");
+}
+
+t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "Initial memory size is 32MB.\n\n");
+fprintf (st, "The CPU is one of the VAX 8800 family (KA88), set by SET CPU MODEL=\n");
+fprintf (st, "8800, 8700 (the default), 8550 or 8500.  The model gives the SID's left\n");
+fprintf (st, "CPU bit and the configuration the console reports to VMS.  Only one CPU\n");
+fprintf (st, "runs so far (an 8800's second CPU follows).\n\n");
+fprintf (st, "   sim> SET CPU SERIAL=n                system serial number in the SID\n");
+fprintf (st, "                                        (decimal 0-65535)\n");
+fprintf (st, "   sim> SET CPU VMB=file                boot with this VMB.EXE (e.g. the\n");
+fprintf (st, "                                        console's copy)\n");
+fprintf (st, "   sim> SET CPU VMB=BUILTIN             boot with SIMH's built-in VMB\n\n");
+fprintf (st, "The simulator supports a BOOT command that sets R0-R5 as the console's\n");
+fprintf (st, "boot command files do and starts VMB at address 200:\n\n");
+fprintf (st, "   sim> BOOT CSn{/R5:flags}             boot from console disk n (0: CSA1,\n");
+fprintf (st, "                                        1: CSA2, 2: CSA3)\n\n");
+return SCPE_OK;
+}
