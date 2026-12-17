@@ -1760,8 +1760,9 @@ VAX8800 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
 	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c  ${VAXD}/vax_cmode.c \
 	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c  ${VAXD}/vax_syscm.c \
 	${VAXD}/vax8800_stddev.c ${VAXD}/vax8800_sysdev.c \
-	${VAXD}/vax8800_mem.c ${VAXD}/vax8800_syslist.c \
-	${PDP11D}/pdp11_io_lib.c
+	${VAXD}/vax8800_mem.c ${VAXD}/vax8800_syslist.c ${VAXD}/vax8800_nbi.c \
+	${VAXD}/vax_bi.c ${VAXD}/vax_bi_dma.c \
+	${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_rq.c
 VAX8800_OPT = -DVM_VAX -DVAX_8800 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${AIO_CCDEFS}
 
 
@@ -2298,7 +2299,7 @@ PDQ3_OPT = -I ${PDQ3D}
 #
 ALL = pdp1 pdp4 pdp7 pdp8 pdp9 pdp15 pdp11 pdp10 \
 	vax microvax3900 microvax1 rtvax1000 microvax2 vax730 vax750 vax780 \
-	vax8200 vax8600 besm6 \
+	vax8200 vax8600 vax8800 besm6 \
 	microvax2000 infoserver100 infoserver150vxt microvax3100 microvax3100e \
 	vaxstation3100m30 vaxstation3100m38 vaxstation3100m76 vaxstation4000m60 \
 	microvax3100m80 vaxstation4000vlc infoserver1000 \

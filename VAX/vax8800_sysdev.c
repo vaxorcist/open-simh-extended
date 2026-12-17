@@ -50,6 +50,7 @@
 */
 
 #include "vax_defs.h"
+#include "vax_bi.h"
 
 #ifndef BOOT_CODE_FILENAME
 #define BOOT_CODE_FILENAME "vmb.exe"
@@ -70,6 +71,7 @@ struct boot_dev {
 
 static struct boot_dev boot_tab[] = {
     { "CS", BOOT_CS, 1 },                               /* CSA1-3: unit 1-3 */
+    { "KDB", BOOT_BDA, 0 },                             /* KDB50: R1 its node */
     { NULL }
     };
 
@@ -183,12 +185,15 @@ if (hlt_pin)                                            /* hlt pin int */
     return IPL_HLTPIN;
 if ((ipl < IPL_NMIFLT) && nmi_fault_int && (nicr_ctl & NICTRL_MEM))
     return IPL_NMIFLT;                                  /* NMI fault */
-if ((ipl < IPL_CLKINT) && tmr_int)                      /* clock int */
+t = nbi_int_levels ();                                  /* NBI BR4-BR7 */
+if ((ipl < 0x17) && (t & 8))
+    return 0x17;
+if ((ipl < IPL_CLKINT) && (tmr_int || (t & 4)))         /* clock, NBI BR6 */
     return IPL_CLKINT;
-if ((ipl < IPL_MCTLINT) && mctl_int && (nicr_ctl & NICTRL_MEM))
-    return IPL_MCTLINT;                                 /* memory */
-if ((ipl < IPL_TTINT) && (tti_int || tto_int))          /* console int */
-    return IPL_TTINT;
+if ((ipl < IPL_MCTLINT) && ((mctl_int && (nicr_ctl & NICTRL_MEM)) || (t & 2)))
+    return IPL_MCTLINT;                                 /* memory, NBI BR5 */
+if ((ipl < IPL_TTINT) && (tti_int || tto_int || (t & 1)))
+    return IPL_TTINT;                                   /* console, NBI BR4 */
 if (ipl >= IPL_SMAX)                                    /* ipl >= sw max? */
     return 0;
 if ((t = SISR & sw_int_mask[ipl]) == 0)
@@ -211,8 +216,12 @@ if ((lvl == IPL_CLKINT) && tmr_int) {                   /* clock? */
     tmr_int = 0;                                        /* clear req */
     return SCB_INTTIM;                                  /* return vector */
     }
-if ((lvl == IPL_MCTLINT) && mctl_int)                   /* memory: stays until */
-    return SCB_MCTL;                                    /* CSR4 is read */
+if ((lvl == IPL_MCTLINT) && mctl_int && (nicr_ctl & NICTRL_MEM))
+    return SCB_MCTL;                                    /* memory: until CSR4 read */
+if ((lvl >= IPL_HMIN) && (lvl <= IPL_HMAX) &&           /* NBI request? */
+    (nbi_int_levels () & (1 << (lvl - IPL_HMIN))) &&
+    !((lvl == IPL_TTINT) && (tti_int || tto_int)))      /* (console first) */
+    return nbi_vector (lvl - IPL_HMIN);
 if (lvl == IPL_TTINT) {                                 /* console? */
     if (tti_int) {                                      /* input? */
         tti_int = 0;                                    /* clear req */
@@ -394,8 +403,20 @@ else {                                                  /* read: mchk */
 
 int32 ReadReg (uint32 pa, int32 lnt)
 {
+int32 val;
+
 if (ADDR_IS_MCTL (pa))                                  /* memory controller? */
     return mctl_rd (pa);
+if (nbi_is_nbia (pa))                                   /* NBIA registers? */
+    return nbia_rd (pa);
+if ((pa - REGBASE) < BI_NODESPACE) {                    /* VAXBI 0 node space: */
+    if (bi_nexus_rd (NEXUS_GETNEX (pa), &val, (int32) pa, lnt) == SCPE_OK) {
+        SET_IRQL;                                       /* a node answered */
+        return val;
+        }
+    nbi_bi_noack (pa, FALSE);                           /* no acknowledge */
+    return 0;
+    }
 nmi_timeout (pa, NMIFSR_BUF_RD);                        /* no response */
 return 0;
 }
@@ -414,6 +435,17 @@ void WriteReg (uint32 pa, int32 val, int32 lnt)
 {
 if (ADDR_IS_MCTL (pa)) {                                /* memory controller? */
     mctl_wr (pa, val, lnt);
+    return;
+    }
+if (nbi_is_nbia (pa)) {                                 /* NBIA registers? */
+    nbia_wr (pa, val, lnt);
+    SET_IRQL;
+    return;
+    }
+if ((pa - REGBASE) < BI_NODESPACE) {                    /* VAXBI 0 node space: */
+    if (bi_nexus_wr (NEXUS_GETNEX (pa), val, (int32) pa, lnt) == SCPE_OK)
+        SET_IRQL;                                       /* a node answered */
+    else nbi_bi_noack (pa, TRUE);                       /* no acknowledge */
     return;
     }
 nmi_timeout (pa, NMIFSR_BUF_WR);                        /* no response */
@@ -547,8 +579,12 @@ else if (*regptr != 0)
     return SCPE_ARG;
 for (i = 0; boot_tab[i].name != NULL; i++) {
     if (strcmp (dptr->name, boot_tab[i].name) == 0) {
+        DIB *dibp = (DIB *) dptr->ctxt;
+
         R[0] = boot_tab[i].code;
         R[1] = 0;
+        if ((boot_tab[i].code == BOOT_BDA) && (dibp != NULL))
+            R[1] = (int32) (dibp->ba & 0xF);            /* BI 0, its node */
         R[2] = 0;
         R[3] = unitno + boot_tab[i].unit_add;
         R[4] = 0;
@@ -638,30 +674,47 @@ fprint_reg_help (st, dptr);
 return SCPE_OK;
 }
 
-/* Show nexus (needed by the shared I/O code) */
+/* Unibus: none until a DWBUA is configured (phase 7).  The Unibus
+   controllers of the shared disk code (RQ-RQD in pdp11_rq.c, which also
+   holds the KDB50) are not in the device list; their Unibus transfers
+   would move nothing */
 
-t_stat show_nexus (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
-{
-fprintf (st, "nexus=%d", val);
-return SCPE_OK;
-}
+int32 Map_ReadB (uint32 ba, int32 bc, uint8 *buf) { return bc; }
+int32 Map_ReadW (uint32 ba, int32 bc, uint16 *buf) { return bc; }
+int32 Map_WriteB (uint32 ba, int32 bc, const uint8 *buf) { return bc; }
+int32 Map_WriteW (uint32 ba, int32 bc, const uint16 *buf) { return bc; }
 
 /* Unibus tables of the shared I/O library (pdp11_io_lib.c, auto_config):
    the system has no Unibus until a DWBUA is configured (phase 7, when
    vax820_uba.c supplies them); empty tables mean "no Unibus device" */
 
 int32 autcon_enb = 1;                                   /* autoconfig enable */
+int32 int_req[IPL_HLVL] = { 0 };                        /* Unibus int requests */
 t_stat (*iodispR[IOPAGESIZE >> 1])(int32 *dat, int32 ad, int32 md);
 t_stat (*iodispW[IOPAGESIZE >> 1])(int32 dat, int32 ad, int32 md);
 DIB *iodibp[IOPAGESIZE >> 1];
 int32 (*int_ack[IPL_HLVL][32])(void);                   /* int ack routines */
 int32 int_vec[IPL_HLVL][32];                            /* int req to vector */
 
-/* Build dib_tab from device list: no I/O devices before phase 4 */
+/* Build dib_tab from device list: the VAXBI nodes (DEV_NEXUS devices,
+   the NBIB included) */
 
 t_stat build_dib_tab (void)
 {
-return SCPE_OK;
+uint32 i;
+DEVICE *dptr;
+DIB *dibp;
+t_stat r;
+
+init_nexus_tab ();
+for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {     /* loop thru dev */
+    dibp = (DIB *) dptr->ctxt;                          /* get DIB */
+    if (dibp && !(dptr->flags & DEV_DIS) && (dptr->flags & DEV_NEXUS)) {
+        if ((r = build_nexus_tab (dptr, dibp)) != SCPE_OK)
+            return r;
+        }
+    }
+return bi_count_rules ("");
 }
 
 /* CPU model, serial number */
@@ -749,7 +802,7 @@ fprintf (st, "Initial memory size is 32MB.\n\n");
 fprintf (st, "The CPU is one of the VAX 8800 family (KA88), set by SET CPU MODEL=\n");
 fprintf (st, "8800, 8700 (the default), 8550 or 8500.  The model gives the SID's left\n");
 fprintf (st, "CPU bit and the configuration the console reports to VMS.  Only one CPU\n");
-fprintf (st, "runs so far (an 8800's second CPU follows).\n\n");
+fprintf (st, "runs so far (an 8800's second CPU follows).  The VAXBI: HELP NBI.\n\n");
 fprintf (st, "   sim> SET CPU SERIAL=n                system serial number in the SID\n");
 fprintf (st, "                                        (decimal 0-65535)\n");
 fprintf (st, "   sim> SET CPU VMB=file                boot with this VMB.EXE (e.g. the\n");
@@ -757,7 +810,10 @@ fprintf (st, "                                        console's copy)\n");
 fprintf (st, "   sim> SET CPU VMB=BUILTIN             boot with SIMH's built-in VMB\n\n");
 fprintf (st, "The simulator supports a BOOT command that sets R0-R5 as the console's\n");
 fprintf (st, "boot command files do and starts VMB at address 200:\n\n");
+fprintf (st, "   sim> BOOT KDBn{/R5:flags}            boot from disk n of the KDB50\n");
 fprintf (st, "   sim> BOOT CSn{/R5:flags}             boot from console disk n (0: CSA1,\n");
 fprintf (st, "                                        1: CSA2, 2: CSA3)\n\n");
+fprintf (st, "SIMH's built-in VMB and the console's VMB.EXE both boot VMS on the VAX\n");
+fprintf (st, "8800 family.  SHOW NBI NODES lists the VAXBI nodes.\n\n");
 return SCPE_OK;
 }

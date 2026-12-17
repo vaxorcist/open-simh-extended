@@ -247,10 +247,25 @@ extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc
 #define ADDR_IS_IO(x)   (0)
 #define ADDR_IS_IOP(x)  (0)
 
-/* Nexus register space: everything that is not memory goes to ReadReg */
+/* Nexus register space: everything that is not memory goes to ReadReg;
+   the node space of VAXBI 0 (NBI 0) starts at REGBASE, 2000 (hex) bytes
+   per node, as on the VAX 8200 (vax_bi.c) */
 
 #define REGBASE         0x20000000
 #define ADDR_IS_REG(x)  (((uint32) (x)) >= REGBASE)
+#define REG_V_NEXUS     13                              /* nexus number */
+#define REG_M_NEXUS     0xF
+#define BI_NODESPACE    (NEXUS_NUM << REG_V_NEXUS)      /* node space of one BI */
+#define NEXUS_GETNEX(x) (((x) >> REG_V_NEXUS) & REG_M_NEXUS)
+
+/* NBI (vax8800_nbi.c) */
+
+t_bool nbi_is_nbia (uint32 pa);
+int32 nbia_rd (uint32 pa);
+void nbia_wr (uint32 pa, int32 val, int32 lnt);
+int32 nbi_int_levels (void);                            /* BR levels requesting */
+int32 nbi_vector (int32 l);                             /* IDENT at BR(l + 4) */
+void nbi_bi_noack (uint32 pa, t_bool wr);               /* no BI node answered */
 
 /* Other address spaces */
 

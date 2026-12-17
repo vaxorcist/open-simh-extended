@@ -48,6 +48,8 @@ extern DEVICE clk_dev;
 extern DEVICE tmr_dev;
 extern DEVICE tti_dev, tto_dev;
 extern DEVICE cs_dev;
+extern DEVICE nbi_dev;
+extern DEVICE kdb_dev;
 extern UNIT cpu_unit;
 extern void WriteB (uint32 pa, int32 val);
 
@@ -61,6 +63,8 @@ DEVICE *sim_devices[] = {
     &tti_dev,
     &tto_dev,
     &cs_dev,                                    /* console disks CSA1-CSA3 */
+    &nbi_dev,                                   /* NBI 0: NBIA, NBIB (BI node 0) */
+    &kdb_dev,                                   /* KDB50 (VAXBI node) */
     NULL
     };
 

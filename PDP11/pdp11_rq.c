@@ -174,12 +174,13 @@ extern int32 fault_PC;
 extern int32 MMR2;
 #endif
 
-/* VAX 8200/8300: a fifth controller, the KDB50 on the VAXBI (device KDB).
+/* VAX 8200/8300 and VAX 8800 family: a fifth controller, the KDB50 on the
+   VAXBI (device KDB).
    It runs the same MSCP server as the Unibus/Qbus controllers; its host
    interface (BIIC registers, IP/SA in the BIIC general purpose registers,
    BI interrupts, physical memory access) is at the end of this file. */
 
-#if defined (VAX_820) && !defined (RQ_NUMCT)
+#if (defined (VAX_820) || defined (VAX_8800)) && !defined (RQ_NUMCT)
 #define RQ_KDB          1
 #define RQ_KDB_CIDX     4                               /* its controller index */
 #define RQ_NUMCT        5
