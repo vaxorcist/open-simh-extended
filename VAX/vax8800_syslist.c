@@ -1,0 +1,99 @@
+/* vax8800_syslist.c: VAX 8800 family device list
+
+   Copyright (c) 2026, Ulli (open-simh-extended); written by Claude
+   This module incorporates code from SimH, Copyright (c) 1998-2008,
+   Robert M Supnik, and from the VAX 8200 simulator, Copyright (c) 2019,
+   Matt Burke (vax820_syslist.c)
+
+   Permission is hereby granted, free of charge, to any person obtaining a
+   copy of this software and associated documentation files (the "Software"),
+   to deal in the Software without restriction, including without limitation
+   the rights to use, copy, modify, merge, publish, distribute, sublicense,
+   and/or sell copies of the Software, and to permit persons to whom the
+   Software is furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+   THE AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+   Except as contained in this notice, the name(s) of the author(s) shall not be
+   used in advertising or otherwise to promote the sale, use or other dealings
+   in this Software without prior written authorization from the author(s).
+
+   17-Dec-2026  Ulli    First version (docs/VAX8800_plan.md phase 2): CPU,
+                        NMI, memory controller, console, clocks
+*/
+
+#include "vax_defs.h"
+
+char sim_name[] = "VAX 8800 family (KA88)";
+
+void vax_init(void)
+{
+sim_savename = "VAX8800";
+}
+
+
+extern DEVICE cpu_dev;
+extern DEVICE tlb_dev;
+extern DEVICE nmi_dev;
+extern DEVICE mctl_dev;
+extern DEVICE clk_dev;
+extern DEVICE tmr_dev;
+extern DEVICE tti_dev, tto_dev;
+extern DEVICE cs_dev;
+extern UNIT cpu_unit;
+extern void WriteB (uint32 pa, int32 val);
+
+DEVICE *sim_devices[] = { 
+    &cpu_dev,
+    &tlb_dev,
+    &nmi_dev,                                   /* NMI: model IPRs, NMI errors */
+    &mctl_dev,                                  /* memory controller */
+    &clk_dev,                                   /* TODR (kept by the console) */
+    &tmr_dev,                                   /* interval timer */
+    &tti_dev,
+    &tto_dev,
+    &cs_dev,                                    /* console disks CSA1-CSA3 */
+    NULL
+    };
+
+/* Binary loader
+
+   The binary loader handles absolute system images, that is, system
+   images linked /SYSTEM.  These are simply a byte stream, with no
+   origin or relocation information.
+
+   -o           for memory, specify origin
+*/
+
+t_stat sim_load (FILE *fileref, CONST char *cptr, CONST char *fnam, int flag)
+{
+t_stat r;
+int32 val;
+uint32 origin, limit;
+
+if (flag)                                               /* dump? */
+    return sim_messagef (SCPE_NOFNC, "Command Not Implemented\n");
+origin = 0;                                             /* memory */
+limit = (uint32) cpu_unit.capac;
+if (sim_switches & SWMASK ('O')) {                      /* origin? */
+    origin = (int32) get_uint (cptr, 16, 0xFFFFFFFF, &r);
+    if (r != SCPE_OK)
+        return SCPE_ARG;
+    }
+
+while ((val = Fgetc (fileref)) != EOF) {                /* read byte stream */
+    if (origin >= limit)                                /* NXM? */
+        return SCPE_NXM;
+    WriteB (origin, val);                               /* memory */
+    origin = origin + 1;
+    }
+return SCPE_OK;
+}
