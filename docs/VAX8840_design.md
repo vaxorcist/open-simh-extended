@@ -1,9 +1,9 @@
-<!-- open-simh-extended/docs/VAX8840_design.md  v1, 2026-12-18 (v1: phase 8 of docs/VAX8800_plan.md: what VMS V5.5 and the VAX 8820/8830/8840 Hardware User's Guide show of the 8820-8840 ("Polaris"); the plan for the simulator; questions for Ulli) -->
+<!-- open-simh-extended/docs/VAX8840_design.md  v2, 2026-12-18 (v2: implemented (commit 61d6c20, patch 40 v4): section 5 with the results, decisions by Claude and what is still open; console comm function 14 + n and the configuration word from SYSLOA8PS; v1: phase 8 of docs/VAX8800_plan.md: what VMS V5.5 and the VAX 8820/8830/8840 Hardware User's Guide show of the 8820-8840 ("Polaris"); the plan for the simulator; questions for Ulli) -->
 # VAX 8820/8830/8840 in the vax8800 simulator: facts and plan (phase 8, v1)
 
 Phase 8 of `docs/VAX8800_plan.md`, Ulli's choice of 2026-12-18. This first
-version collects what the available sources show and plans the work; nothing
-is implemented yet. DEC's software and manuals are used for facts only, in
+version collected what the available sources show and planned the work; v2
+reports the implementation (section 5). DEC's software and manuals are used for facts only, in
 our own words; nothing of them goes into the fork or the project. VMS V5.5
 facts come from Ulli's confidential VMS055.R82 (a copy in the workspace;
 no license data is involved or quoted).
@@ -33,7 +33,8 @@ Not available: a technical description or maintenance guide of the
 
 ### 2.2 Console
 - SYSLOA8PS asks the console for its configuration exactly as SYSLOA8NN does: TXDB F0D, then waits for an RXDB word with ID 9, keeps it in the per-CPU database (+58) and stores 11 (hex, its CPU type) in that longword's top byte. The other comm codes seen (F03, F07) are the 8800's. The console terminal and console storage use the same IPRs (14 accesses of TXDB/RXDB in both images).
-- So the VAX side of the console protocol looks unchanged; what the MicroVAX II console answers (the configuration word's bits for 2-4 CPUs) still has to be read from VMS.
+- So the VAX side of the console protocol looks unchanged. The configuration word as SYSLOA8PS reads it: <3:0> one bit per CPU there, <7:6> the primary's CPU number (compared with its SID <23:22>; SMP only when they match and more than one CPU is there).
+- START/CPU: SYSLOA8PS sends the comm function 14 + n (hex) to start CPU n (the 8800's F05 "boot the other CPU" is not used).
 
 ### 2.3 NMI Bus Window (NBW) and interprocessor interrupts
 The 8820-8840 has two NMIs (CPUs and memory) joined by two NBW modules.
@@ -77,3 +78,27 @@ The 8820-8840 become models of `vax8800` (`SET CPU MODEL=8820|8830|8840`), as th
 1. Do you have a technical description, maintenance guide or field guide of the VAX 8820/8830/8840 (the NBW, PBIA, PMCL and CIM registers)? Without it every register comes from VMS's code alone.
 2. Do you have the 8820-8840 console software (the MicroVAX II console's RD53 disk, or its files)? It holds the console side of the configuration word and the secondary start for 3-4 CPUs.
 3. VMS version: VMS V5.5 (VMS055.R82) is the test system for the 8820-8840 (V4.7 has no SYSLOA8PS). Is there another VMS version you want on these models?
+
+## 5. Implemented (v2, 2026-12-18; commit 61d6c20 on `vax8800`, patch 40 v4; on `integration`)
+
+Ulli said to go on without answers to the questions of section 4 (they stay open). Steps 8a-8d and 8f are done; 8e (PMCL, MAR64) needed nothing new so far (see below).
+
+| Item | Simulator |
+|---|---|
+| Models | `SET CPU MODEL=8820/8830/8840`: 2/3/4 CPUs (KA_NUM 4) |
+| SID | type 17, CPU number <23:22>, revision <21:16> (decided by Claude, for review: VMS compares <21:15> of the CPUs; the field's real layout is not known), serial <15:0> |
+| Console | per-CPU console registers and interval timers for CPUs 1-3 (TMR1 units 0-2); comm function 14 + n starts CPU n the way F05 starts the 8800's secondary (FIND/RPB, PC = RPB+100, SP = RPB+200, AP 6); configuration word <3:0> = the model's CPUs, <7:6> = 0 (CPU 0 primary) |
+| NBW | 3800 0000 / 3A00 0000: FSR (writing 2000 clears it), +8 control, +800 kept, +808 CLR (reads 0); 3808 0000: the interprocessor interrupt (byte n <7> = CPU n) sets that CPU's IPL 14 / SCB 80 request, as INOP does on the 8800 (decided by Claude, for review: VMS's handler for it is at SCB 80); 3A08 0800 kept. Not answered on the 8800 family |
+| Third NBI | PBIA 2 at 2808 0000 with VAXBI 4, 5 (2800 0000, 2A00 0000) on the 8820-8840 only; NICTRL<2> enables it (decided by Claude, for review: VMS V5.5 writes E4 to NICTRL on an 8840, E0 on an 8800) |
+| VAXBI code | interrupt requests one 32-bit word per NBI and level (BI_REQ_SET/CLR/TST); a device can be put on VAXBI 0-5 (8800 family 0-3); a device on a VAXBI the model lacks breaks the configuration rules |
+
+Tests (workspace copies of Ulli's VMS V5.5 and V4.7 disks):
+- VMS V5.5 as VAX 8820, 8830, 8840: SHOW CPU gives "VAX 8820/8830/8840", all 2/3/4 CPUs join (%SMP-I-CPUBOOTED), SHUTDOWN stops them and completes; with the 8800 console's VMB.EXE, V5.5's own VMB.EXE (512 MB: VMS sees 511.50 MB) and SIMH's built-in VMB (256 MB).
+- VMS V5.5 on an 8840 booted from a KDB50 on VAXBI 4, a DEBNA on VAXBI 5, a DMB32 on VAXBI 3: SYSGEN SHOW/ADAPTER lists NBIB adapters at nexus 0, 48, 64, 80 and the devices at 53, 68, 87; AUTOCONFIGURE finds TXA0-7, DUB0, ETA0.
+- Regressions: 8800 V5.5 SMP, 8800 V4.7 multiprocessing, 8700 V4.7, 8800 V4.7 with devices on VAXBI 1-3; VAX 8200 diagnostics and V4.7; MicroVAX 3900 and VAX-11/780 diagnostics.
+
+Still open:
+- The questions of section 4 (no 8820-8840 technical description or console software at hand): the NBW and PBIA register meanings beyond what VMS uses, the real SID revision field, NICTRL<2>, the interprocessor interrupt's IPL.
+- PMCL/MAR64: the 8800's MCL model (decode RAM in CSR1 with 4 MB blocks) sizes up to 512 MB for VMB and VMS on these models too; the PMCL's own CSR layout (MAR64 boards) is not known and not modelled.
+- PBIA differences from the NBIA (e.g. its VAXBI 0 stop register at +08) are not modelled; the third NBI answers like an NBIA.
+- Ulli's DEBNA DECnet pair test stays blocked by the DECnet license (VAX8800_plan.md section 15).
