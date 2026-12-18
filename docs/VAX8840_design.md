@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/VAX8840_design.md  v2, 2026-12-18 (v2: implemented (commit 61d6c20, patch 40 v4): section 5 with the results, decisions by Claude and what is still open; console comm function 14 + n and the configuration word from SYSLOA8PS; v1: phase 8 of docs/VAX8800_plan.md: what VMS V5.5 and the VAX 8820/8830/8840 Hardware User's Guide show of the 8820-8840 ("Polaris"); the plan for the simulator; questions for Ulli) -->
-# VAX 8820/8830/8840 in the vax8800 simulator: facts and plan (phase 8, v1)
+<!-- open-simh-extended/docs/VAX8840_design.md  v3, 2026-12-18 (v3: section 6: the second generation is called Polarstar (8810-8840); MODEL=8810 with one CPU, 8820N/8810N for the Nautilus 8800/8700; v2: implemented (commit 61d6c20, patch 40 v4): section 5 with the results, decisions by Claude and what is still open; console comm function 14 + n and the configuration word from SYSLOA8PS; v1: phase 8 of docs/VAX8800_plan.md: what VMS V5.5 and the VAX 8820/8830/8840 Hardware User's Guide show of the 8820-8840 (Polarstar); the plan for the simulator; questions for Ulli) -->
+# VAX 8810/8820/8830/8840 (Polarstar) in the vax8800 simulator (phase 8)
 
 Phase 8 of `docs/VAX8800_plan.md`, Ulli's choice of 2026-12-18. This first
 version collected what the available sources show and planned the work; v2
@@ -102,3 +102,12 @@ Still open:
 - PMCL/MAR64: the 8800's MCL model (decode RAM in CSR1 with 4 MB blocks) sizes up to 512 MB for VMB and VMS on these models too; the PMCL's own CSR layout (MAR64 boards) is not known and not modelled.
 - PBIA differences from the NBIA (e.g. its VAXBI 0 stop register at +08) are not modelled; the third NBI answers like an NBIA.
 - Ulli's DEBNA DECnet pair test stays blocked by the DECnet license (VAX8800_plan.md section 15).
+
+## 6. Nautilus and Polarstar (v3, 2026-12-18)
+
+Ulli asked whether the simulator distinguishes the first generation of the VAX 8800 family (code name Nautilus: 8500, 8530, 8550, 8700, 8800; SID type 6, PRO-380 console) from the second (Polarstar: 8810, 8820, 8830, 8840; SID type 17, MicroVAX II console). It did, by the models of section 5, with three gaps, now closed (commit cb1f7a5, patch 40 v5):
+- `MODEL=8810`: Polarstar with one CPU (configuration word <3:0> = 1); VMS V5.5 shows "CPU type: VAX 8810".
+- `MODEL=8820N`, `MODEL=8810N`: the names the Nautilus 8800 and 8700 got when Polarstar came out; they set MODEL=8800 and 8700 (SHOW CPU says 8800, 8700).
+- The machines were called Polaris here by mistake: that is the name of the Polarstar console program (HW User's Guide: "POLARIS - VAX-xxxx Console Program"); comments, HELP and these docs now say Polarstar, and "8810-8840" where the generation is meant.
+
+Tests: V5.5 on 8810 (1 CPU), 8840 (4 CPUs) and 8820N (2 CPUs, "VAX 8800"), SHUTDOWN completes; V4.7 on 8810N (= 8700) boot and SHUTDOWN; vax8200 diagnostics.
