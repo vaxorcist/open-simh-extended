@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/VAX8800_plan.md  v7, 2026-12-17 (v7: phases 2 and 3 done, section 13: what was built, tests, findings (CSR1 decode RAM, IPR 88, EVKAA, VMB LBN length), decisions by Claude for review; v6: v6: phase 0 results, section 12: values of section 3 checked on the page images, NBIA registers, MCSTS/REVR1 conflicts, memory controller CSRs; v5: phase 1 written up in docs/VAX8800_console_design.md v1 (section 6 here updated), Ulli's multiprocessing key tape for phase 6; v4: known issue 206 (the number 186 was taken by the CI-Mulligan cases in the project copy); notes branch known issues brought up to the project's v116; v3: section 11 readiness check (material, tools, push access) and Ulli's answers on the V4.7 disk, patches and absence; v2: Ulli's decisions D-1..D-9 recorded in section 9; v1: first plan for a VAX 8800 family simulator, from the four DEC manuals, DTJ Vol. 1 No. 4 and Ulli's eight console/diagnostic RX50 images) -->
+<!-- open-simh-extended/docs/VAX8800_plan.md  v8, 2026-12-18 (v8: phases 4-7: section 14 (what was built, tests, findings, decisions by Claude for review, what is still open); v7: phases 2 and 3 done, section 13: what was built, tests, findings (CSR1 decode RAM, IPR 88, EVKAA, VMB LBN length), decisions by Claude for review; v6: v6: phase 0 results, section 12: values of section 3 checked on the page images, NBIA registers, MCSTS/REVR1 conflicts, memory controller CSRs; v5: phase 1 written up in docs/VAX8800_console_design.md v1 (section 6 here updated), Ulli's multiprocessing key tape for phase 6; v4: known issue 206 (the number 186 was taken by the CI-Mulligan cases in the project copy); notes branch known issues brought up to the project's v116; v3: section 11 readiness check (material, tools, push access) and Ulli's answers on the V4.7 disk, patches and absence; v2: Ulli's decisions D-1..D-9 recorded in section 9; v1: first plan for a VAX 8800 family simulator, from the four DEC manuals, DTJ Vol. 1 No. 4 and Ulli's eight console/diagnostic RX50 images) -->
 # VAX 8800 simulator: implementation plan (v1)
 
 Plan for a new simulator of the VAX 8800 family ("Nautilus": 8500, 8550, 8700, 8800; later the "Polaris" 8820/8830/8840) in `vaxorcist/open-simh-extended`. Nothing is implemented yet. Every decision marked **D-n** is Ulli's (section 9).
@@ -202,3 +202,35 @@ Fork branch `vax8800` (from `ka820-toy`), commit d6e5dd7; files `VAX/vax8800_def
 - `cmake/generate.py` cannot regenerate the CMake files (known issue 207); the CMake entry and the makefile's `ALL` list get `vax8800` once it boots VMS (phase 4).
 
 **Decided by Claude, for review:** default model 8700 (single CPU) until phase 6; the one CPU of an 8700 is a left CPU (SID<23> = 1), that of an 8550/8500 a right CPU; a read timeout's NMIFSR has no <28> fault bit, a write timeout's has it; IPR 88 clears NMIFSR; no TODR IPR (MFPR/MTPR TODR reserved operand: the console keeps the TODR); machine check micro-PC values are this simulator's own (100 = NMI read timeout); F01 stops the simulator (as on the 780), F02 reboots at once (as on the 780; VMS halts right after sending it); no realism throttle for the 8800 models yet (no measured VUP values at hand).
+
+## 14. Phases 4-7: results (2026-12-18)
+
+Fork branches: `bi-shared` (ab6f60b: shared `VAX/vax_bi.c`, the VAX 8200 adapted) and `vax8800` on top of it: phase 2/3 872a5e0, phase 4 cf27240, phase 5 d8ddc84, phase 6 4d03684, phase 7 928a519 and 60039e5, the secondary start fix 19e4306.
+
+### What was built
+- **Phase 4:** `VAX/vax8800_nbi.c` (NBIA registers, NBIB as BI node 0, BI interrupts through the NBI vector registers), the KDB50 on the BI, CMake entry, `ALL` list, packaging.
+- **Phase 5:** console services: TODR (F08/F09), LBS for CSA1-CSA3, warm/cold flags (F03/F04), reboot (F02 waits for VMS's HALT, then reboots).
+- **Phase 6:** second CPU (`MODEL=8800`): per-CPU MCSTS/NICTRL/COR, INOP (IPL 14, SCB 80), the secondary's own console registers, F05 (secondary start as SECBOO.COM), a second interval timer (TMR1), VAX_MP machinery of `vax_cpu.c`.
+- **Phase 7:** the DWBUA with the Unibus devices of the VAX 8200 (RQ, TQ, TS, RL, HK, RK, DZ, VH, LPT, CR, RY, TD, TC, XU, DMC/DMP, DUP, CH, UW, DMF), the DMB32, the DEBNA and the KLESI-B on VAXBI 0; `VAX_BI` in `vax_defs.h` (8200 and 8800) for the shared BI parts of `pdp11_tq.c`, `pdp11_rq.c`, `vax_dmb.c`; HELP NBI lists the BI devices.
+
+### Tests (all passed, on workspace copies of Ulli's disks)
+- V4.7 (built-in VMB and the console's VMB.EXE) and V5.5: boot from the KDB50 to login, SHUTDOWN, on 8700 and 8800; reboot through F02 reaches SYSBOOT again; VMS mounts and lists a console floppy on CSA1.
+- V5.5 SMP: the secondary joins, both CPUs RUN, SHUTDOWN stops the secondary; also with THROTTLE 400K.
+- Phase 7, V4.7: SYSGEN SHOW/ADAPTER lists NBIB, UB0, KDB50, DMB32, LESI adapter, DEBNA; AUTOCONFIGURE ALL finds the Unibus devices and SIA0, TXA0-7, LIA0, PTB0/MUB0, ETA0.
+- **V4.7 multiprocessing:** the key VMSMPN044 installed with VMSINSTAL from Ulli's tape on the KLESI-B (MUB0) - the first data transfer through the KLESI-B on the 8800. `START/CPU`: attached processor IDLE; two DCL loops: attached processor EXECUTE, each loop ~10 s CPU in 10 s; `STOP/CPU`, `START/CPU` again; SHUTDOWN stops the secondary and completes.
+- Regressions: vax8200 vax-diag (EVKAB, EVKAC) after the shared BI and `VAX_BI` changes; MicroVAX 3900 EHKAA; V4.7 on the 8200.
+
+### Findings
+- **Secondary entry RPB+100** (known issue 208, fixed): VMS keeps the attached processor's entry at RPB+100 (`JMP @RPB+FC`, RPB$L_WAIT; RPB+FC the SMP boot page). Phase 6 started the secondary at the RPB restart address; V5.5 coped, V4.7 bug-checked.
+- **V4.7 multiprocessing on the 8800 needs MP_8NN.EXE as the image of START/STOP/SHOW CPU:** the DCL verbs run `SYS$SYSTEM:MP.EXE`, which in V4.7 is the 11/782 version (CPU type 1 only, else DEVOFFLINE). The key kit only unmasks `MP_8NN.EXE`. The test used `DEFINE/SYSTEM/EXECUTIVE_MODE MP SYS$SYSTEM:MP_8NN.EXE`; how DEC meant the site to do it is not documented in the kit.
+- MP_8NN checks CPU type 6 and three bits of a CPU data longword VMS fills from the console's configuration (EXE$GB_CPUDATA+0C: <0> and <1> set, <3> clear); the 8800 configuration word C7 meets it.
+- TMSCP tape units (MUA0, MUB0) appear only some 30 s after their ports are configured (as on the 8200); VMSINSTAL called earlier says the device is not a disk or tape.
+- VMS's SYSLOA8NN probes empty BI nodes and expects NEX in the NBIB's BER, not a machine check.
+
+### Decided by Claude, for review
+NBIB device type FFFF at power-up (VMS writes 0106); a BI access to an empty node sets NEX and completes; the lowest-numbered node is served first at IDENT; DWBUA as node 1 with TR_UBA_DEF 1; configuration words 8800 C7, 8700 8A, 8550 09, 8500 89 (VMS calls the last one "VAX 8530": no word made it say "VAX 8500"); TMR1 uncalibrated; IPR 88 clears NMIFSR; reboot only after VMS's HALT; secondary start at RPB+100.
+
+### Not done in phase 7 (open)
+- **Second NBI and second VAXBI** (NBI 1 at 2408 0000, BI 1's node space, nexus numbers above 15): not built. VMB and VMS probe NBI 1 and handle its absence; everything tested runs on one NBI with one BI. It touches the shared `vax_bi.c` (one BI per simulator) and the 8200 regressions; proposed as its own step.
+- **DECnet pair 8800 - MicroVAX II** over the DEBNA: not run (DEBNA only autoconfigured on the 8800 so far); DMB32 lines not exercised.
+- Patch files `patches/opensimh_39_bi_shared_v1.patch` (1 commit) and `patches/opensimh_40_vax8800_v1.patch` (7 commits), from `git format-patch`; they apply to `ka820-toy` with `git am --keep-cr` (CRLF sources) and give exactly the branch `vax8800`.
