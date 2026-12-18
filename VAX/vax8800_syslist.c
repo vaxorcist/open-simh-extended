@@ -45,7 +45,7 @@ extern DEVICE tlb_dev;
 extern DEVICE nmi_dev;
 extern DEVICE mctl_dev;
 extern DEVICE clk_dev;
-extern DEVICE tmr_dev;
+extern DEVICE tmr_dev, tmr1_dev;
 extern DEVICE tti_dev, tto_dev;
 extern DEVICE cs_dev;
 extern DEVICE nbi_dev;
@@ -60,6 +60,7 @@ DEVICE *sim_devices[] = {
     &mctl_dev,                                  /* memory controller */
     &clk_dev,                                   /* TODR (kept by the console) */
     &tmr_dev,                                   /* interval timer */
+    &tmr1_dev,                                  /* interval timer of CPU 1 */
     &tti_dev,
     &tto_dev,
     &cs_dev,                                    /* console disks CSA1-CSA3 */

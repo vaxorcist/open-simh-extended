@@ -44,8 +44,8 @@
 #ifndef VAX_DEFS_H
 #define VAX_DEFS_H     0
 
-#if defined (VAX_820)                                   /* VAX 8200/8300: the core keeps */
-#define VAX_MP          1                               /* one context per KA820 */
+#if defined (VAX_820) || defined (VAX_8800)             /* VAX 8300, VAX 8800: the core */
+#define VAX_MP          1                               /* keeps one context per CPU */
 #endif
 
 #ifndef VM_VAX

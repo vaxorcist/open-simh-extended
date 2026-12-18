@@ -78,12 +78,17 @@ static struct boot_dev boot_tab[] = {
 int32 sys_model = MOD_8700;                             /* system model */
 int32 sys_serial = SID_DEF_SN;                          /* SID<15:0> */
 int32 sys_rev = SID_DEF_REV;                            /* SID<22:16> */
-int32 mcsts = 0;                                        /* MCSTS */
-int32 nicr_ctl = 0;                                     /* NICTRL */
+int32 cpu_mcsts[KA_NUM] = { 0 };                        /* per CPU: MCSTS */
+int32 cpu_nictrl[KA_NUM] = { 0 };                       /* NICTRL */
+int32 cpu_cor[KA_NUM] = { 0 };                          /* COR */
+int32 inop_req[KA_NUM] = { 0 };                         /* INOP interrupt request */
+int32 cpu_halt_code[KA_NUM] = { 0 };                    /* last halt (secondary) */
+#define mcsts           cpu_mcsts[cur_cpu]              /* the running CPU's */
+#define nicr_ctl        cpu_nictrl[cur_cpu]
+#define cor             cpu_cor[cur_cpu]
 int32 nmi_fault_int = 0;                                /* NMI fault request */
 uint32 nmifsr = 0;                                      /* NMI fault summary */
 uint32 nmiear = 0;                                      /* NMI error address */
-int32 cor = 0;                                          /* cache on */
 int32 revr1 = 0;                                        /* revision registers */
 int32 revr2 = 0;
 static int32 mchk_upc = 0;                              /* this mchk's code */
@@ -99,7 +104,21 @@ DEBTAB nmi_deb[] = {
     { NULL, 0 }
     };
 
-extern int32 tmr_int, tti_int, tto_int;
+extern int32 tmr_int, tti_int, tto_int;                 /* CPU 0's */
+extern int32 tmr1_int, tto1_int, tti1_int;              /* CPU 1's */
+extern int32 rxcs1_rd (void);
+extern int32 rxdb1_rd (void);
+extern void rxcs1_wr (int32 dat);
+extern int32 iccs1_rd (void);
+extern int32 icr1_rd (void);
+extern int32 txcs1_rd (void);
+extern void iccs1_wr (int32 dat);
+extern void nicr1_wr (int32 dat);
+extern void txcs1_wr (int32 dat);
+extern void txdb1_wr (int32 dat);
+extern t_bool cpu_mp_run[];
+extern void cpu_setreg (int32 cpu, int32 rg, int32 val);
+extern void cpu_start (int32 cpu, uint32 addr);
 extern int32 iccs_rd (void);
 extern int32 icr_rd (void);
 extern int32 rxcs_rd (void);
@@ -131,12 +150,16 @@ t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 UNIT nmi_unit = { UDATA (NULL, 0, 0) };
 
 REG nmi_reg[] = {
-    { HRDATAD (MCSTS,       mcsts,  3, "machine check status") },
-    { HRDATAD (NICTRL,   nicr_ctl,  8, "NMI interrupt control") },
+    { HRDATAD (MCSTS,  cpu_mcsts[0],  3, "machine check status, CPU 0") },
+    { HRDATAD (NICTRL, cpu_nictrl[0], 8, "NMI interrupt control, CPU 0") },
+    { HRDATAD (MCSTS1,  cpu_mcsts[1], 3, "machine check status, CPU 1") },
+    { HRDATAD (NICTRL1, cpu_nictrl[1], 8, "NMI interrupt control, CPU 1") },
+    { BRDATAD (INOP, inop_req, 16, 1, KA_NUM, "interrupt from the other CPU, per CPU") },
     { HRDATAD (NMIFSR,     nmifsr, 32, "NMI fault summary") },
     { HRDATAD (NMIEAR,     nmiear, 30, "NMI error address") },
     { FLDATAD (NMIFLT, nmi_fault_int, 0, "NMI fault interrupt request") },
-    { FLDATAD (COR,           cor,  0, "cache on (stored only, no cache model)") },
+    { FLDATAD (COR,    cpu_cor[0],  0, "cache on, CPU 0 (stored only, no cache model)") },
+    { FLDATAD (COR1,   cpu_cor[1],  0, "cache on, CPU 1") },
     { HRDATAD (REVR1,       revr1, 32, "revision register 1") },
     { HRDATAD (REVR2,       revr2, 32, "revision register 2") },
     { NULL }
@@ -173,6 +196,8 @@ int32 eval_int (void)
 {
 int32 ipl = PSL_GETIPL (PSL);
 int32 i, t;
+int32 tmrint = cur_cpu ? tmr1_int: tmr_int;             /* this CPU's timer, */
+int32 conint = cur_cpu ? (tti1_int | tto1_int): (tti_int | tto_int); /* console */
 
 static const int32 sw_int_mask[IPL_SMAX] = {
     0xFFFE, 0xFFFC, 0xFFF8, 0xFFF0,                     /* 0 - 3 */
@@ -188,12 +213,13 @@ if ((ipl < IPL_NMIFLT) && nmi_fault_int && (nicr_ctl & NICTRL_MEM))
 t = nbi_int_levels ();                                  /* NBI BR4-BR7 */
 if ((ipl < 0x17) && (t & 8))
     return 0x17;
-if ((ipl < IPL_CLKINT) && (tmr_int || (t & 4)))         /* clock, NBI BR6 */
+if ((ipl < IPL_CLKINT) && (tmrint || (t & 4)))          /* clock, NBI BR6 */
     return IPL_CLKINT;
 if ((ipl < IPL_MCTLINT) && ((mctl_int && (nicr_ctl & NICTRL_MEM)) || (t & 2)))
     return IPL_MCTLINT;                                 /* memory, NBI BR5 */
-if ((ipl < IPL_TTINT) && (tti_int || tto_int || (t & 1)))
-    return IPL_TTINT;                                   /* console, NBI BR4 */
+if ((ipl < IPL_TTINT) && (conint || inop_req[cur_cpu] || (t & 1)))
+    return IPL_TTINT;                                   /* console, other CPU, */
+                                                        /* NBI BR4 */
 if (ipl >= IPL_SMAX)                                    /* ipl >= sw max? */
     return 0;
 if ((t = SISR & sw_int_mask[ipl]) == 0)
@@ -212,16 +238,31 @@ int32 get_vector (int32 lvl)
 if (lvl == IPL_NMIFLT) {                                /* NMI fault: stays until */
     return SCB_NMIFLT;                                  /* CSR5 is read */
     }
-if ((lvl == IPL_CLKINT) && tmr_int) {                   /* clock? */
-    tmr_int = 0;                                        /* clear req */
+if ((lvl == IPL_CLKINT) && (cur_cpu? tmr1_int: tmr_int)) { /* clock? */
+    if (cur_cpu)                                        /* clear req */
+        tmr1_int = 0;
+    else tmr_int = 0;
     return SCB_INTTIM;                                  /* return vector */
     }
 if ((lvl == IPL_MCTLINT) && mctl_int && (nicr_ctl & NICTRL_MEM))
     return SCB_MCTL;                                    /* memory: until CSR4 read */
 if ((lvl >= IPL_HMIN) && (lvl <= IPL_HMAX) &&           /* NBI request? */
     (nbi_int_levels () & (1 << (lvl - IPL_HMIN))) &&
-    !((lvl == IPL_TTINT) && (tti_int || tto_int)))      /* (console first) */
+    !((lvl == IPL_TTINT) &&                             /* (console and other */
+      (inop_req[cur_cpu] || (cur_cpu? (tti1_int || tto1_int): (tti_int || tto_int))))) /* CPU first) */
     return nbi_vector (lvl - IPL_HMIN);
+if ((lvl == IPL_TTINT) && inop_req[cur_cpu]) {          /* other CPU? the CPU */
+    inop_req[cur_cpu] = 0;                              /* clears it (CIOP) */
+    return SCB_INOP;
+    }
+if ((lvl == IPL_TTINT) && cur_cpu && tti1_int) {        /* CPU 1's console */
+    tti1_int = 0;
+    return SCB_TTI;
+    }
+if ((lvl == IPL_TTINT) && cur_cpu && tto1_int) {
+    tto1_int = 0;
+    return SCB_TTO;
+    }
 if (lvl == IPL_TTINT) {                                 /* console? */
     if (tti_int) {                                      /* input? */
         tti_int = 0;                                    /* clear req */
@@ -243,9 +284,10 @@ int32 cpu_sid (void)
 {
 int32 sid = VAX8800_SID | ((sys_rev & SID_M_REV) << SID_V_REV) | (sys_serial & 0xFFFF);
 
-if ((sys_model == MOD_8800) || (sys_model == MOD_8700)) /* the one CPU of an 8700 */
-    sid = sid | SID_LEFT;                               /* and the primary of an */
-return sid;                                             /* 8800 are left CPUs */
+if (((sys_model == MOD_8800) && (cur_cpu == 0)) ||      /* the one CPU of an 8700 */
+    (sys_model == MOD_8700))                            /* and the primary of an */
+    sid = sid | SID_LEFT;                               /* 8800 are left CPUs, */
+return sid;                                             /* the secondary right */
 }
 
 /* Read 8800-specific IPR's */
@@ -257,23 +299,23 @@ int32 val;
 switch (rg) {
 
     case MT_ICCS:                                       /* ICCS */
-        val = iccs_rd ();
+        val = cur_cpu? iccs1_rd (): iccs_rd ();
         break;
 
     case MT_ICR:                                        /* ICR */
-        val = icr_rd ();
+        val = cur_cpu? icr1_rd (): icr_rd ();
         break;
 
     case MT_RXCS:                                       /* RXCS */
-        val = rxcs_rd ();
+        val = cur_cpu? rxcs1_rd (): rxcs_rd ();
         break;
 
     case MT_RXDB:                                       /* RXDB */
-        val = rxdb_rd ();
+        val = cur_cpu? rxdb1_rd (): rxdb_rd ();
         break;
 
     case MT_TXCS:                                       /* TXCS */
-        val = txcs_rd ();
+        val = cur_cpu? txcs1_rd (): txcs_rd ();
         break;
 
     case MT_MCSTS:                                      /* MCSTS */
@@ -325,23 +367,33 @@ sim_debug (NMIDEB_IPR, &nmi_dev, "MTPR %02X <- %08X\n", rg, val);
 switch (rg) {
 
     case MT_ICCS:                                       /* ICCS */
-        iccs_wr (val);
+        if (cur_cpu)
+            iccs1_wr (val);
+        else iccs_wr (val);
         break;
 
     case MT_NICR:                                       /* NICR */
-        nicr_wr (val);
+        if (cur_cpu)
+            nicr1_wr (val);
+        else nicr_wr (val);
         break;
 
     case MT_RXCS:                                       /* RXCS */
-        rxcs_wr (val);
+        if (cur_cpu)
+            rxcs1_wr (val);
+        else rxcs_wr (val);
         break;
 
     case MT_TXCS:                                       /* TXCS */
-        txcs_wr (val);
+        if (cur_cpu)
+            txcs1_wr (val);
+        else txcs_wr (val);
         break;
 
     case MT_TXDB:                                       /* TXDB */
-        txdb_wr (val);
+        if (cur_cpu)
+            txdb1_wr (val);
+        else txdb_wr (val);
         break;
 
     case MT_MCSTS:                                      /* MCSTS */
@@ -352,8 +404,10 @@ switch (rg) {
         nicr_ctl = val & NICTRL_WR;
         break;
 
-    case MT_INOP:                                       /* INOP: no other */
-        break;                                          /* CPU (phase 6) */
+    case MT_INOP:                                       /* INOP: interrupt the */
+        if ((val & 1) && (sys_model == MOD_8800))       /* other CPU (IPL 14, */
+            inop_req[cur_cpu ^ 1] = 1;                  /* SCB 80) */
+        break;
 
     case MT_COR:                                        /* COR */
         cor = val & 1;
@@ -648,8 +702,13 @@ return SCPE_OK;
 
 t_stat nmi_reset (DEVICE *dptr)
 {
-mcsts = 0;
-nicr_ctl = 0;
+int32 i;
+
+for (i = 0; i < KA_NUM; i++) {
+    cpu_mcsts[i] = cpu_nictrl[i] = cpu_cor[i] = 0;
+    inop_req[i] = 0;
+    cpu_halt_code[i] = 0;
+    }
 nmi_fault_int = 0;
 mchk_upc = 0;
 sim_vm_cmd = vax8800_cmd;
@@ -770,34 +829,99 @@ return SCPE_OK;
 
 /* The console's configuration word (answer to F0D, docs/VAX8800_
    console_design.md section 7): CPU availability mask (bit n = the CPU
-   with SID<23> = n), secondary enabled, single CPU, left CPU primary,
-   slow (8500).  Values for the single-CPU models decided by Claude, for
-   review: the one CPU of an 8700 is a left CPU, that of an 8550/8500 a
-   right CPU. */
+   with SID<23> = n), secondary enabled, single CPU, left CPU primary, bit
+   7.  The values follow what VMS V5.5 does with them (tested, F$GETSYI
+   ("HW_NAME") and SHOW CPU):
+   - VMS starts a secondary only if bit 7 is set (its start-up gives the
+     secondary XSID type 0, N8800, only then; else %SMP-F-CPUTYP);
+   - single CPU: bit 7 set, bit 0 clear: "VAX 8700"; bit 7 clear, bit 0
+     set: "VAX 8550"; bits 7 and 0 set: "VAX 8530" (also the name VMS
+     gives any other combination).
+   So bit 7 is not "low speed" as NetBSD's ka88.h calls it; no
+   combination of these bits gave "VAX 8500", whose word is that of the
+   8530 (decided by Claude, for review).  The one CPU of an 8700 is a left
+   CPU, that of an 8550/8500 a right CPU. */
 
 int32 con_config_word (void)
 {
 switch (sys_model) {
 
-    case MOD_8800:
-        return CONF_CPU0 | CONF_CPU1 | CONF_2ND_ENA | CONF_LEFTPRIM;
+    case MOD_8800:                                      /* C7 */
+        return CONF_CPU0 | CONF_CPU1 | CONF_2ND_ENA | CONF_LEFTPRIM | CONF_B7;
 
-    case MOD_8700:
-        return CONF_SINGLE | CONF_CPU1;
+    case MOD_8700:                                      /* 8A */
+        return CONF_SINGLE | CONF_CPU1 | CONF_B7;
 
-    case MOD_8550:
+    case MOD_8550:                                      /* 09 */
         return CONF_SINGLE | CONF_CPU0;
 
-    default:                                            /* 8500 */
-        return CONF_SINGLE | CONF_CPU0 | CONF_SLOW;
+    default:                                            /* 8500: 89 */
+        return CONF_SINGLE | CONF_CPU0 | CONF_B7;
         }
 }
 
-/* The other CPU: none before phase 6 (F05 from the console) */
+/* FIND/RPB as the console does it (VAX SRM): the restart parameter block
+   is on a page boundary; its first longword holds its own address, the
+   second the restart routine's physical address, the third the sum of the
+   restart routine's first 31 longwords.  Returns the RPB's address or -1 */
+
+static int32 cpu_find_rpb (void)
+{
+uint32 pa, rst, sum;
+int32 i;
+
+for (pa = 0; (pa + 0x200) <= (uint32) MEMSIZE; pa = pa + 0x200) {
+    if ((uint32) ReadLP (pa) != pa)
+        continue;
+    rst = (uint32) ReadLP (pa + 4);
+    if ((rst + 31 * 4) > (uint32) MEMSIZE)
+        continue;
+    for (i = 0, sum = 0; i < 31; i++)
+        sum = sum + (uint32) ReadLP (rst + 4 * i);
+    if (sum == (uint32) ReadLP (pa + 8))
+        return (int32) pa;
+    }
+return -1;
+}
+
+/* The console starts the secondary CPU (communication function F05 from
+   the primary, as VMS's START/CPU does; the console's SECBOO.COM): only
+   an 8800 has one, only a halted one is started: memory management off,
+   PSL 041F0000 (kernel, interrupt stack, IPL 31), AP 6 (halt code
+   "secondary boot"), PC the restart address from the RPB, SP the RPB's
+   address + 200 (FIND/RPB loads SP so: VMS's restart routine finds the
+   RPB at -200(SP)) */
 
 void cpu_boot_other (void)
 {
-sim_debug (NMIDEB_IPR, &nmi_dev, "boot of the other CPU requested: no second CPU\n");
+int32 rpb;
+
+if (sys_model != MOD_8800) {
+    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of the other CPU requested: no second CPU\n");
+    return;
+    }
+if (cpu_mp_run[1]) {                                    /* already running (in */
+    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of the other CPU requested: it runs\n");
+    return;                                             /* VMS's wait loop) */
+    }
+if ((rpb = cpu_find_rpb ()) < 0) {
+    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of the other CPU requested: no RPB found\n");
+    return;
+    }
+sim_debug (NMIDEB_IPR, &nmi_dev, "starting the secondary CPU: RPB at %08X, restart at %08X\n",
+           rpb, ReadLP (rpb + 4));
+cpu_setreg (1, nAP, 6);                                 /* halt code: secondary boot */
+cpu_setreg (1, nSP, rpb + 0x200);                       /* FIND/RPB: SP = RPB + 200 */
+cpu_start (1, (uint32) ReadLP (rpb + 4));               /* mapen 0, PSL 041F0000 */
+}
+
+/* A secondary halted (vax_cpu.c, cpu_mp_stop): the console notes it; the
+   next START/CPU boots it again */
+
+void rxcd_halt (int32 cpu, int32 code, int32 pc)
+{
+cpu_halt_code[cpu] = code;
+sim_debug (NMIDEB_IPR, &nmi_dev, "CPU %d halted, code %X, PC %08X\n", cpu, code, pc);
 }
 
 t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
@@ -805,8 +929,10 @@ t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const cha
 fprintf (st, "Initial memory size is 32MB.\n\n");
 fprintf (st, "The CPU is one of the VAX 8800 family (KA88), set by SET CPU MODEL=\n");
 fprintf (st, "8800, 8700 (the default), 8550 or 8500.  The model gives the SID's left\n");
-fprintf (st, "CPU bit and the configuration the console reports to VMS.  Only one CPU\n");
-fprintf (st, "runs so far (an 8800's second CPU follows).  The VAXBI: HELP NBI.\n\n");
+fprintf (st, "CPU bit and the configuration the console reports to VMS.  An 8800 has two\n");
+fprintf (st, "CPUs: the primary (left, CPU 0) and the secondary (right, CPU 1), which\n");
+fprintf (st, "the console starts when VMS asks for it (START/CPU, multiprocessing);\n");
+fprintf (st, "they take turns of QUANTUM instructions on the host.  The VAXBI: HELP NBI.\n\n");
 fprintf (st, "   sim> SET CPU SERIAL=n                system serial number in the SID\n");
 fprintf (st, "                                        (decimal 0-65535)\n");
 fprintf (st, "   sim> SET CPU VMB=file                boot with this VMB.EXE (e.g. the\n");
