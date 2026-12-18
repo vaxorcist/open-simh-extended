@@ -871,9 +871,14 @@ return -1;
    the primary, as VMS's START/CPU does; the console's SECBOO.COM): only
    an 8800 has one, only a halted one is started: memory management off,
    PSL 041F0000 (kernel, interrupt stack, IPL 31), AP 6 (halt code
-   "secondary boot"), PC the restart address from the RPB, SP the RPB's
-   address + 200 (FIND/RPB loads SP so: VMS's restart routine finds the
-   RPB at -200(SP)) */
+   "secondary boot"), SP the RPB's address + 200 (FIND/RPB loads SP so),
+   PC the RPB's address + 100: SECBOO.COM's "VMS entry at RPB+100".  There
+   VMS keeps the attached processor's code (RPB$L_WAIT), a JMP through the
+   longword before it (RPB+FC, the SMP boot page's physical address): seen
+   in V4.7 with the multiprocessing key (MP_8NN) and in V5.5.  The RPB's
+   restart address (RPB+4) is not the entry: V5.5 survives it, but V4.7's
+   restart routine takes AP 6 for a HALT instruction and bugchecks
+   ("HALT, Halt instruction restart") */
 
 void cpu_boot_other (void)
 {
@@ -891,11 +896,11 @@ if ((rpb = cpu_find_rpb ()) < 0) {
     sim_debug (NMIDEB_IPR, &nmi_dev, "boot of the other CPU requested: no RPB found\n");
     return;
     }
-sim_debug (NMIDEB_IPR, &nmi_dev, "starting the secondary CPU: RPB at %08X, restart at %08X\n",
-           rpb, ReadLP (rpb + 4));
+sim_debug (NMIDEB_IPR, &nmi_dev, "starting the secondary CPU: RPB at %08X, entry %08X, SMP boot page %08X\n",
+           rpb, rpb + 0x100, ReadLP (rpb + 0xFC));
 cpu_setreg (1, nAP, 6);                                 /* halt code: secondary boot */
 cpu_setreg (1, nSP, rpb + 0x200);                       /* FIND/RPB: SP = RPB + 200 */
-cpu_start (1, (uint32) ReadLP (rpb + 4));               /* mapen 0, PSL 041F0000 */
+cpu_start (1, (uint32) (rpb + 0x100));                  /* mapen 0, PSL 041F0000 */
 }
 
 /* A secondary halted (vax_cpu.c, cpu_mp_stop): the console notes it; the
