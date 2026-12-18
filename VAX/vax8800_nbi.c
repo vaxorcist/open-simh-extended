@@ -50,7 +50,8 @@
 
    Interrupts: a BI device's INTR at level 4-7 becomes an NMI request at
    BR4-7 (CPU IPL 14-17) when the NBIA's NIE is set and the CPU's NICTRL
-   enables NMI device 0.  The CPU's microcode reads BRnVR: the IDENT's
+   enables NMI device 0 (on an 8800: to the CPU that enables it; if both
+   do, the one that runs at that moment takes it).  The CPU's microcode reads BRnVR: the IDENT's
    vector, with the NBIA's vector offset (CSR0<14:10>) and the BI number
    (<9>) ORed in when the device's vector has <13:9> = 0 (Vol. 3 X 1-15,
    Vol. 1 I-3-23).
@@ -162,7 +163,7 @@ int32 nbi_int_levels (void)
 {
 int32 l, m = 0;
 
-if (!(nbia_csr0 & CSR0_NIE) || !(nicr_ctl & NICTRL_NBI0))
+if (!(nbia_csr0 & CSR0_NIE) || !(cpu_nictrl[cur_cpu] & NICTRL_NBI0))
     return 0;
 for (l = 0; l < NEXUS_HLVL; l++) {
     if (nexus_req[l])

@@ -106,6 +106,8 @@ extern int32 sys_model;
 /* Nexus constants (no nexus on the NMI; kept for the shared I/O code) */
 
 #define NEXUS_NUM       16                              /* number of nexus */
+#define KA_NUM          2                               /* CPUs: 0 the primary (left), */
+                                                        /* 1 the secondary (right, 8800) */
 #define MCTL_NUM        1                               /* memory controllers */
 #define MBA_NUM         2                               /* number of MBA's */
 #define NEXUS_HLVL      (IPL_HMAX - IPL_HMIN + 1)
@@ -164,7 +166,7 @@ extern int32 sys_model;
 
 void nmi_timeout (uint32 pa, int32 buf);                /* no response at pa */
 extern int32 nmi_fault_int;                             /* NMI fault request */
-extern int32 nicr_ctl;                                  /* NICTRL */
+extern int32 cpu_nictrl[];                              /* NICTRL, per CPU */
 
 /* Memory controller (vax8800_mem.c) */
 
@@ -186,7 +188,7 @@ int32 con_config_word (void);                           /* F0D answer */
 #define CONF_2ND_ENA    0x04                            /* secondary enabled */
 #define CONF_SINGLE     0x08                            /* single CPU */
 #define CONF_LEFTPRIM   0x40                            /* left CPU is primary */
-#define CONF_SLOW       0x80                            /* low speed (8500) */
+#define CONF_B7         0x80                            /* see con_config_word */
 
 /* Machine specific reserved operand tests (all NOPs, as on the 8200) */
 
@@ -520,6 +522,22 @@ t_stat show_nexus (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 #define ReadRegU(p,l)       ReadReg (p,l)
 #define WriteIOU(p,v,l)     WriteIO (p, v, l)
 #define WriteRegU(p,v,l)    WriteReg (p, v, l)
+
+/* The state of a processor that is not running (vax_cpu.c, cpu_mp_switch) */
+
+typedef struct {
+    int32       R[16];                                  /* general registers */
+    int32       STK[5];                                 /* stack pointers */
+    int32       PSL;                                    /* PSL, with the cc's */
+    int32       SCBB, PCBB;
+    int32       P0BR, P0LR, P1BR, P1LR, SBR, SLR;
+    int32       SISR, ASTLVL, mapen, pme;
+    int32       trpirq, hlt_pin, mem_err, crd_err;
+    int32       p1, p2, mxpr_cc_vc, badabo;
+    int32       mchk_va, mchk_ref;
+    } CPU_CTX;
+
+extern int32 cur_cpu;                                   /* running processor */
 
 #include "pdp11_io_lib.h"
 

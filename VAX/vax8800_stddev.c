@@ -214,8 +214,15 @@ void todr_wr (int32 data);
 void tmr_sched (uint32 incr);
 t_stat todr_resync (void);
 t_stat con_wr_txdb (int32 data);
+int32 icr1_rd (void);
+extern int32 tto1_csr, tto1_int;                        /* CPU 1's console registers */
 void conq_put (int32 word);
 void conq_next (void);
+void con_answer (int32 word);
+int32 con_req_cpu = 0;                                  /* CPU of the TXDB word */
+int32 rx1_q[16], rx1_cnt = 0;                           /* CPU 1's RXDB words */
+int32 rx1_csr = 0;                                      /* CPU 1's RXCS (IE) */
+int32 tti1_int = 0;                                     /* CPU 1 receive interrupt */
 
 extern int32 con_halt (int32 code, int32 cc);
 extern int32 con_config_word (void);
@@ -534,6 +541,11 @@ return r;
 
 t_stat tto_reset (DEVICE *dptr)
 {
+rx1_cnt = 0;
+rx1_csr = 0;
+tti1_int = 0;
+tto1_csr = CSR_DONE;
+tto1_int = 0;
 tto_buf = 0;
 tto_csr = CSR_DONE;
 tto_int = 0;
@@ -596,7 +608,7 @@ switch (id) {
         case COMM_TOYRD:                                /* read time of year */
             t = todr_rd ();
             for (i = 0; i < 4; i++)
-                conq_put ((ID_TOY << DB_V_ID) | ((t >> (i * 8)) & 0xFF));
+                con_answer ((ID_TOY << DB_V_ID) | ((t >> (i * 8)) & 0xFF));
             break;
 
         case COMM_TOYWR:                                /* write time of year */
@@ -605,7 +617,7 @@ switch (id) {
             break;
 
         case COMM_GETCONF:                              /* configuration */
-            conq_put ((ID_CONF << DB_V_ID) | (con_config_word () & 0xFF));
+            con_answer ((ID_CONF << DB_V_ID) | (con_config_word () & 0xFF));
             break;
 
         default:                                        /* unknown: no action */
@@ -943,6 +955,193 @@ void nicr_wr (int32 val)
 {
 sim_debug (TMR_DB_REG, &tmr_dev, "nicr_wr(0x%08X)\n", val);
 tmr_nicr = val;
+}
+
+/* CPU 1's interval timer (VAX 8800 secondary): the same registers, a
+   unit of its own (device TMR1); its ticks follow the host clock (no
+   calibration of its own: the primary's TMR calibrates) */
+
+int32 tmr1_iccs = 0;                                    /* ICCS */
+uint32 tmr1_icr = 0;                                    /* ICR */
+uint32 tmr1_nicr = 0;                                   /* NICR */
+int32 tmr1_int = 0;                                     /* interrupt request */
+t_stat tmr1_svc (UNIT *uptr);
+t_stat tmr1_reset (DEVICE *dptr);
+const char *tmr1_description (DEVICE *dptr);
+
+UNIT tmr1_unit = { UDATA (&tmr1_svc, 0, 0) };
+
+REG tmr1_reg[] = {
+    { HRDATADF (ICCS,        tmr1_iccs, 32, "interval timer control and status, CPU 1", tmr_iccs_bits) },
+    { HRDATAD  (ICR,          tmr1_icr, 32, "interval count register, CPU 1") },
+    { HRDATAD  (NICR,        tmr1_nicr, 32, "next interval count register, CPU 1") },
+    { FLDATAD  (INT,          tmr1_int,  0, "interrupt request, CPU 1") },
+    { NULL }
+    };
+
+DEVICE tmr1_dev = {
+    "TMR1", &tmr1_unit, tmr1_reg, NULL,
+    1, 0, 0, 0, 0, 0,
+    NULL, NULL, &tmr1_reset,
+    NULL, NULL, NULL,
+    NULL, DEV_DEBUG, 0,
+    tmr_deb, NULL, NULL, NULL, NULL, NULL,
+    &tmr1_description
+    };
+
+static void tmr1_sched (void)
+{
+double usecs = tmr1_nicr ? (double) (~tmr1_nicr + 1) : (double) 0x100000000LL;
+
+sim_activate_after_d (&tmr1_unit, usecs);
+}
+
+int32 iccs1_rd (void)
+{
+return tmr1_iccs & TMR_CSR_RD;
+}
+
+void iccs1_wr (int32 val)
+{
+if ((val & TMR_CSR_RUN) == 0) {                         /* clearing run? */
+    if (tmr1_iccs & TMR_CSR_RUN)
+        tmr1_icr = (uint32) icr1_rd ();
+    sim_cancel (&tmr1_unit);
+    }
+tmr1_iccs = tmr1_iccs & ~(val & TMR_CSR_W1C);           /* W1C csr */
+tmr1_iccs = (tmr1_iccs & ~TMR_CSR_WR) | (val & TMR_CSR_WR);
+if (val & TMR_CSR_XFR)                                  /* xfr set? */
+    tmr1_icr = tmr1_nicr;
+if (val & TMR_CSR_RUN) {                                /* run? */
+    if (val & TMR_CSR_XFR)
+        sim_cancel (&tmr1_unit);
+    if (!sim_is_active (&tmr1_unit))
+        tmr1_sched ();
+    }
+else if (val & TMR_CSR_SGL) {                           /* single step? */
+    tmr1_icr = tmr1_icr + 1;
+    if (tmr1_icr == 0) {                                /* overflow */
+        tmr1_iccs = tmr1_iccs | ((tmr1_iccs & TMR_CSR_DON)? TMR_CSR_ERR: TMR_CSR_DON);
+        if (tmr1_iccs & TMR_CSR_IE)
+            tmr1_int = 1;
+        tmr1_icr = tmr1_nicr;
+        }
+    }
+if ((tmr1_iccs & (TMR_CSR_DON | TMR_CSR_IE)) != (TMR_CSR_DON | TMR_CSR_IE))
+    tmr1_int = 0;
+}
+
+int32 icr1_rd (void)
+{
+if (tmr1_iccs & TMR_CSR_RUN)
+    return (int32) (~((uint32) sim_activate_time_usecs (&tmr1_unit)) + 1);
+return (int32) tmr1_icr;
+}
+
+void nicr1_wr (int32 val)
+{
+tmr1_nicr = val;
+}
+
+t_stat tmr1_svc (UNIT *uptr)
+{
+tmr1_iccs = tmr1_iccs | ((tmr1_iccs & TMR_CSR_DON)? TMR_CSR_ERR: TMR_CSR_DON);
+if (tmr1_iccs & TMR_CSR_RUN)
+    tmr1_sched ();
+tmr1_int = (tmr1_iccs & TMR_CSR_IE)? 1: 0;
+return SCPE_OK;
+}
+
+t_stat tmr1_reset (DEVICE *dptr)
+{
+tmr1_iccs = 0;
+tmr1_icr = tmr1_nicr = 0;
+tmr1_int = 0;
+sim_cancel (&tmr1_unit);
+return SCPE_OK;
+}
+
+const char *tmr1_description (DEVICE *dptr)
+{
+return "interval timer of CPU 1 (VAX 8800 secondary)";
+}
+
+/* CPU 1's console registers: the console answers the secondary's
+   requests (configuration F0D, TOY F08) in its own RXDB (VMS V5.5's
+   secondary start-up asks for the configuration and polls RXCS); what the
+   secondary writes to TXDB goes the same way as the primary's (terminal
+   channels printed, console functions done), at once: TXCS is always
+   ready */
+
+void con_answer (int32 word)
+{
+if (con_req_cpu == 0) {                                 /* the primary's request */
+    conq_put (word);
+    return;
+    }
+sim_debug (CONDEB_RXDB, &tti_dev, "CPU 1 RXDB <- %03X\n", word & 0xFFF);
+if (rx1_cnt < 16)
+    rx1_q[rx1_cnt++] = word;
+if (rx1_csr & CSR_IE)
+    tti1_int = 1;
+}
+
+int32 rxcs1_rd (void)
+{
+return (rx1_csr & CSR_IE) | (rx1_cnt? CSR_DONE: 0);
+}
+
+void rxcs1_wr (int32 data)
+{
+rx1_csr = data & CSR_IE;
+tti1_int = (rx1_csr && rx1_cnt)? 1: 0;
+}
+
+int32 rxdb1_rd (void)
+{
+int32 i, t;
+
+if (rx1_cnt == 0)
+    return 0;
+t = rx1_q[0];
+for (i = 1; i < rx1_cnt; i++)
+    rx1_q[i - 1] = rx1_q[i];
+rx1_cnt = rx1_cnt - 1;
+tti1_int = ((rx1_csr & CSR_IE) && rx1_cnt)? 1: 0;
+return t;
+}
+
+int32 tto1_csr = CSR_DONE;                              /* TXCS */
+int32 tto1_int = 0;                                     /* interrupt request */
+
+int32 txcs1_rd (void)
+{
+return tto1_csr & TXCS_RD;
+}
+
+void txcs1_wr (int32 data)
+{
+tto1_csr = (tto1_csr & ~TXCS_WR) | (data & TXCS_WR) | CSR_DONE;
+tto1_int = (tto1_csr & CSR_IE)? 1: 0;
+}
+
+void txdb1_wr (int32 data)
+{
+int32 id = DB_GETID (data);
+
+sim_debug (CONDEB_TXDB, &tti_dev, "CPU 1 TXDB -> %03X\n", data & 0xFFF);
+if ((id == ID_TERM) || (id == ID_LOCAL) || (id == ID_REMOTE)) {
+    int32 c = sim_tt_outcvt (data & 0xFF, TT_GET_MODE (tto_unit.flags));
+
+    if (c >= 0)
+        sim_putchar_s (c);
+    }
+else {
+    con_req_cpu = 1;                                    /* answers to CPU 1 */
+    con_wr_txdb (data & WMASK);
+    con_req_cpu = 0;
+    }
+tto1_int = (tto1_csr & CSR_IE)? 1: 0;
 }
 
 /* Interval timer unit service */
