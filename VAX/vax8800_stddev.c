@@ -194,6 +194,8 @@ t_stat tto_reset (DEVICE *dptr);
 t_stat clk_reset (DEVICE *dptr);
 t_stat cs_reset (DEVICE *dptr);
 t_stat cs_attach (UNIT *uptr, CONST char *cptr);
+t_stat cs_detach (UNIT *uptr);
+t_stat cs_show_size (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 const char *tti_description (DEVICE *dptr);
 const char *tto_description (DEVICE *dptr);
 const char *clk_description (DEVICE *dptr);
@@ -320,10 +322,14 @@ DEVICE tto_dev = {
 
 /* Console block storage data structures */
 
+/* No UNIT_FIX: SCP would show CSA3's capacity, 0 until a file is attached,
+   as "0MB"; the size is shown by cs_show_size instead (all three units
+   alike, so the SHOW lines look the same) */
+
 UNIT cs_unit[] = {
-    { UDATA (&cs_svc, UNIT_FIX+UNIT_ATTABLE+UNIT_ROABLE, CS_SIZE_FLOPPY) },
-    { UDATA (NULL, UNIT_FIX+UNIT_ATTABLE+UNIT_ROABLE, CS_SIZE_FLOPPY) },
-    { UDATA (NULL, UNIT_FIX+UNIT_ATTABLE+UNIT_ROABLE, 0) }
+    { UDATA (&cs_svc, UNIT_ATTABLE+UNIT_ROABLE, CS_SIZE_FLOPPY) },
+    { UDATA (NULL, UNIT_ATTABLE+UNIT_ROABLE, CS_SIZE_FLOPPY) },
+    { UDATA (NULL, UNIT_ATTABLE+UNIT_ROABLE, 0) }
     };
 
 REG cs_reg[] = {
@@ -340,6 +346,8 @@ REG cs_reg[] = {
     };
 
 MTAB cs_mod[] = {
+    { MTAB_XTD|MTAB_VUN, 0, "SIZE", NULL,
+        NULL, &cs_show_size, NULL, "Display the unit's size (CS2: that of the attached file)" },
     { MTAB_XTD|MTAB_VUN, 0, "write enabled", "WRITEENABLED",
         &set_writelock, &show_writelock,   NULL, "Write enable the unit" },
     { MTAB_XTD|MTAB_VUN, 1, NULL, "LOCKED",
@@ -351,7 +359,7 @@ DEVICE cs_dev = {
     "CS", cs_unit, cs_reg, cs_mod,
     CS_NUMDR, DEV_RDX, 31, 1, DEV_RDX, 8,
     NULL, NULL, &cs_reset,
-    NULL, &cs_attach, NULL,
+    NULL, &cs_attach, &cs_detach,
     NULL, DEV_DEBUG, 0, cs_deb, NULL, NULL, &cs_help, &cs_attach_help, NULL,
     &cs_description
     };
@@ -762,16 +770,48 @@ else if (sz > (t_offset) uptr->capac)
 return SCPE_OK;
 }
 
+/* Detach: back to the unit's default size (RX50 for CSA1/CSA2, none for
+   CSA3); without it, a unit kept the size of the last file attached (CSA1/
+   CSA2 only ever grew), and SHOW showed that size for a detached unit */
+
+t_stat cs_detach (UNIT *uptr)
+{
+t_stat r;
+
+r = detach_unit (uptr);
+if (r != SCPE_OK)
+    return r;
+uptr->capac = (uptr == &cs_unit[2])? 0: CS_SIZE_FLOPPY;
+return SCPE_OK;
+}
+
+/* SHOW CSn SIZE (and in SHOW CS): the size in bytes as SCP shows fixed-size
+   units; CSA3 has no size of its own before a file is attached */
+
+t_stat cs_show_size (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+if ((uptr == &cs_unit[2]) && !(uptr->flags & UNIT_ATT))
+    fprintf (st, "size of the attached file");
+else
+    fprintf (st, "%s", sprint_capac (&cs_dev, uptr));
+return SCPE_OK;
+}
+
 t_stat cs_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 {
 fprintf (st, "Console Block Storage (CS)\n\n");
 fprintf (st, "The VAX 8800 family's console (a PRO-380) serves its disks to the VAX\n");
 fprintf (st, "through its Logical Block Server: CS0 is CSA1 (the first RX50 floppy),\n");
 fprintf (st, "CS1 is CSA2 (the second floppy) and CS2 is CSA3 (the PRO's hard disk), in\n");
-fprintf (st, "512-byte logical blocks.  The CPU sends a command with ID 9 (read 900/910/\n");
-fprintf (st, "920, write 901/911/921 for CSA1/CSA2/CSA3) and the logical block number\n");
-fprintf (st, "(2 or 4 bytes, ID 9); the console answers with a status message (ID 8)\n");
-fprintf (st, "and, for a read, the 512 bytes with ID 1, 4 or 2 (CSA1, CSA2, CSA3).\n\n");
+fprintf (st, "512-byte logical blocks.  CS0 and CS1 have the size of an RX50 (800\n");
+fprintf (st, "blocks, 409,600 bytes), or of a larger attached file; CS2 has no size of\n");
+fprintf (st, "its own: it takes the size of the file attached to it, and SHOW CS2 says\n");
+fprintf (st, "\"size of the attached file\" until one is.  DETACH returns a unit to\n");
+fprintf (st, "these sizes.\n\n");
+fprintf (st, "The CPU sends a command with ID 9 (read 900/910/920, write 901/911/921\n");
+fprintf (st, "for CSA1/CSA2/CSA3) and the logical block number (2 or 4 bytes, ID 9);\n");
+fprintf (st, "the console answers with a status message (ID 8) and, for a read, the\n");
+fprintf (st, "512 bytes with ID 1, 4 or 2 (CSA1, CSA2, CSA3).\n\n");
 fprintf (st, "Boot from it with BOOT CSn (VMB boot device type 40, R3 = n + 1), e.g. a\n");
 fprintf (st, "standalone kit on a floppy image.  The console's VMB sends 2 LBN bytes, so\n");
 fprintf (st, "it reaches the first 65536 blocks (32 MB) of a unit.\n\n");
@@ -787,7 +827,9 @@ fprintf (st, "ATTACH CSn <file>\n");
 fprintf (st, "\n");
 fprintf (st, "  Gives the console disk unit n (0: CSA1, 1: CSA2, 2: CSA3) the image\n");
 fprintf (st, "  <file> in logical block order (an RX50 floppy is 409,600 bytes).  With\n");
-fprintf (st, "  -R it is read only; with -E the file must exist.\n");
+fprintf (st, "  -R it is read only; with -E the file must exist.  CS0 and CS1 keep\n");
+fprintf (st, "  at least the RX50 size; CS2 takes the size of <file> (the PRO's hard\n");
+fprintf (st, "  disk, or any image); VMB reaches its first 65536 blocks (32 MB).\n");
 return SCPE_OK;
 }
 
