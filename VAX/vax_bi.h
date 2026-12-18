@@ -191,7 +191,41 @@ typedef struct {
     t_bool      (*mem_board_node)(int32 board, int32 *node);
     void        (*mem_board_text)(int32 board, char *buf, size_t lnt);
     void        (*node_text)(int32 node, int32 dtype, char *buf, size_t lnt);
+    DEVICE      *(*host_node)(int32 nexus);             /* the model's own node */
+                                                        /* (NBIB) there, or NULL */
     } BI_HOST;
+
+/* Several VAXBIs (VAX 8800 family: up to 2 NBIs with 2 VAXBIs each): a BI
+   device's DIB base address is its "nexus", BI number * 16 + node (the
+   same value as a VMB boot's R1: <5:4> BI, <3:0> node).  A model with
+   one VAXBI (VAX 8200) has nexus = node.  The interrupt request words
+   (nexus_req) get one bit per nexus: BI_REQ_T must hold NEXUS_NUM bits.
+   NEXUS_NODEADDR gives a nexus's node space address. */
+
+#if !defined (BI_NUM)
+#define BI_NUM          1                               /* VAXBIs */
+#endif
+#if !defined (BI_REQ_T)
+#define BI_REQ_T        uint32                          /* nexus_req word */
+#endif
+#define BI_NODE_BIT(n)  (((BI_REQ_T) 1) << (n))         /* nexus_req bit */
+#define BI_NEXUS_MASK   (NEXUS_NUM - 1)                 /* DIB ba -> nexus */
+#define BI_NEXUS_BI(x)  ((x) >> 4)                      /* nexus -> BI number */
+#define BI_NEXUS_NODE(x) ((x) & 0xF)                    /* nexus -> node on its BI */
+#if !defined (NEXUS_NODEADDR)
+#define NEXUS_NODEADDR(x) (REGBASE + ((x) << REG_V_NEXUS))
+#endif
+
+/* SET dev BI=b (models with more than one VAXBI): one MTAB entry for every
+   BI device, next to its NODE entry; it moves the device to node n of BI
+   b through the device's own SET NODE routine */
+
+#if (BI_NUM > 1)
+#define BI_MTAB_BI      { MTAB_XTD|MTAB_VDV|MTAB_VALR|MTAB_NMO, 0, "BI", "BI=b", \
+                          &bi_set_bi, &bi_show_bi, NULL, "VAXBI number of the device (0-3: NBI 0 BI 0, NBI 0 BI 1, NBI 1 BI 0, NBI 1 BI 1)" },
+#else
+#define BI_MTAB_BI
+#endif
 
 extern const BI_HOST bi_host;
 extern int32 bi_ident_node, bi_ident_level;             /* IDENT being answered */
@@ -210,5 +244,9 @@ t_stat bi_set_node_rules (DEVICE *dptr, int32 node);
 t_stat bi_rlz_enable_check (t_bool apply);
 t_stat bi_show_nodes (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 int32 bi_merge_write (int32 old, int32 val, int32 pa, int32 lnt, uint32 w1c);
+t_bool bi_present (int32 bi);
+void bi_fprint_node (FILE *st, int32 nexus);
+t_stat bi_set_bi (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+t_stat bi_show_bi (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 
 #endif

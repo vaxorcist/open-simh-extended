@@ -3166,6 +3166,7 @@ MTAB tb_mod[] = {
         &sim_tape_set_capac, &sim_tape_show_capac, NULL, "Set/Display capacity" },
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "NODE", "NODE=n",
         &kb_set_node, &kb_show_node, NULL, "VAXBI node number (0-15, default 6)" },
+    BI_MTAB_BI                                          /* VAX 8800: SET TB BI=b */
     { MTAB_XTD|MTAB_VDV, 0,                 "VECTOR", NULL,
         NULL, &kb_show_vec, NULL, "Adapter vector offset" },
     { 0 }

@@ -59,6 +59,9 @@
 
    Modification history:
 
+   18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET DMB BI=b);
+                        the node is BI * 16 + node, its interrupt request
+                        bit BI_NODE_BIT (vax_bi.h)
    01-Dec-26    Ulli/Claude  HELP: ATTACH DMB-SYNC LOOPBACK (loopback test
                              connector, known issue 151)
    28-Nov-26    Ulli/Claude  SET DMB-SYNC NOPEER (known issue 131)
@@ -436,7 +439,7 @@ static TMLN dmb_ldsc[DMB_LINES];
 static TMXR dmb_desc = { DMB_LINES, 0, 0, dmb_ldsc };
 
 extern int32 tmxr_poll;
-extern uint32 nexus_req[NEXUS_HLVL];
+extern BI_REQ_T nexus_req[NEXUS_HLVL];
 
 t_stat dmb_rd (int32 *val, int32 pa, int32 lnt);
 t_stat dmb_wr (int32 val, int32 pa, int32 lnt);
@@ -525,6 +528,7 @@ return tmxr_show_summ (st, uptr, val, (void *) &dmb_desc);
 MTAB dmb_mod[] = {
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "NODE", "NODE=n",
         &dmb_set_node, &dmb_show_node, NULL, "VAXBI node number (default 5)" },
+    BI_MTAB_BI                                          /* VAX 8800: SET DMB BI=b */
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "SELFTEST", "SELFTEST=ms",
         &dmb_set_st, &dmb_show_st, NULL, "Self-test time in milliseconds (default 50)" },
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 1, NULL, "DISCONNECT",
@@ -582,7 +586,7 @@ DEVICE dmb_dev = {
 
 static int32 dmb_node (void)
 {
-return (int32)(dmb_dib.ba & 0xF);
+return (int32)(dmb_dib.ba & BI_NEXUS_MASK);          /* BI * 16 + node */
 }
 
 /* Enable bit and vector type of each condition. */
@@ -604,14 +608,14 @@ for (c = CB_ARX; c <= CB_PRINT; c++) {
         dmb_cond &= ~(1u << c);
         if (!(dmb_req & (1u << t)))
             sim_debug (DBG_INT, &dmb_dev, "request type %d (vector %03X)\n",
-                       t, 0x100 | (t << 6) | (dmb_node () << 2));
+                       t, 0x100 | (t << 6) | (BI_NEXUS_NODE (dmb_node ()) << 2));
         dmb_req |= (1u << t);
         }
     }
 if (dmb_req)                                    /* to the primary; see INTRDES note */
-    nexus_req[DMB_IPL - IPL_HMIN] |= (1u << dmb_node ());
+    nexus_req[DMB_IPL - IPL_HMIN] |= BI_NODE_BIT (dmb_node ());
 else
-    nexus_req[DMB_IPL - IPL_HMIN] &= ~(1u << dmb_node ());
+    nexus_req[DMB_IPL - IPL_HMIN] &= ~BI_NODE_BIT (dmb_node ());
 }
 
 /* An event: interrupt now if its enable bit is set, otherwise when it is. */
@@ -630,8 +634,8 @@ for (t = IT_ERR; t <= IT_PRINT; t++) {
         dmb_req &= ~(1u << t);
         dmb_update_int ();                      /* more requests keep the bit set */
         sim_debug (DBG_INT, &dmb_dev, "acknowledge type %d, vector %03X\n",
-                   t, 0x100 | (t << 6) | (dmb_node () << 2));
-        return 0x100 | (t << 6) | (dmb_node () << 2);
+                   t, 0x100 | (t << 6) | (BI_NEXUS_NODE (dmb_node ()) << 2));
+        return 0x100 | (t << 6) | (BI_NEXUS_NODE (dmb_node ()) << 2);
         }
     }
 dmb_update_int ();
@@ -1840,7 +1844,7 @@ if ((r = bi_get_node (cptr, &dmb_dev, -1, &node)) != SCPE_OK)
     return r;                                   /* 0-15, free */
 if ((r = bi_set_node_rules (&dmb_dev, node)) != SCPE_OK)
     return r;
-nexus_req[DMB_IPL - IPL_HMIN] &= ~(1u << dmb_node ());
+nexus_req[DMB_IPL - IPL_HMIN] &= ~BI_NODE_BIT (dmb_node ());
 dmb_dib.ba = (uint32)node;
 dmb_update_int ();
 return SCPE_OK;
@@ -1848,7 +1852,7 @@ return SCPE_OK;
 
 static t_stat dmb_show_node (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
-fprintf (st, "node=%d", dmb_node ());
+bi_fprint_node (st, dmb_node ());
 return SCPE_OK;
 }
 

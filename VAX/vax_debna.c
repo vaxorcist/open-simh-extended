@@ -81,6 +81,9 @@
 
    Modification history:
 
+   18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET ET BI=b);
+                        the node is BI * 16 + node, its interrupt request
+                        bit BI_NODE_BIT (vax_bi.h)
    16-Nov-26    Ulli/Claude  First version (VAX 8200/8300)
 */
 
@@ -301,7 +304,7 @@ typedef struct {
 #define ET_SELFTEST     100000                  /* self-test after node reset, usec */
 #define ET_PCDELAY      50                      /* port takes an instruction, instr. */
 
-extern uint32 nexus_req[NEXUS_HLVL];
+extern BI_REQ_T nexus_req[NEXUS_HLVL];
 
 /* State */
 
@@ -427,13 +430,14 @@ REG et_reg[] = {
     { HRDATAD (INTRDES,  et_biic.idest,  16, "BI interrupt destination") },
     { HRDATAD (BCICSR,   et_biic.bcic,   32, "BCI control and status") },
     { HRDATAD (UINTRCSR, et_biic.uiic,   32, "BI user interrupt control") },
-    { GRDATA  (NODE,     et_dib.ba, 16, 4, 0), REG_HRO },
+    { GRDATA  (NODE,     et_dib.ba, 16, 6, 0), REG_HRO },
     { NULL }
     };
 
 MTAB et_mod[] = {
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "NODE", "NODE=n",
       &et_set_node, &et_show_node, NULL, "VAXBI node number (0-15, default 7)" },
+    BI_MTAB_BI                                          /* VAX 8800: SET ET BI=b */
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "MAC", "MAC=xx:xx:xx:xx:xx:xx",
       &et_set_mac, &et_show_mac, NULL, "Ethernet hardware address" },
     { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "ETH", NULL,
@@ -469,7 +473,7 @@ DEVICE et_dev = {
 
 static int32 et_node (void)
 {
-return (int32) (et_dib.ba & 0xF);
+return (int32) (et_dib.ba & BI_NEXUS_MASK);          /* BI * 16 + node */
 }
 
 static void et_update_int (void)
@@ -477,9 +481,9 @@ static void et_update_int (void)
 int32 l;
 
 for (l = 0; l < NEXUS_HLVL; l++)                /* the level may change */
-    nexus_req[l] &= ~(1u << et_node ());
+    nexus_req[l] &= ~BI_NODE_BIT (et_node ());
 if (et_irq && et_vector && !(et_dev.flags & DEV_DIS))
-    nexus_req[et_ipl - IPL_HMIN] |= (1u << et_node ());
+    nexus_req[et_ipl - IPL_HMIN] |= BI_NODE_BIT (et_node ());
 }
 
 int32 et_ack (void)
@@ -1511,13 +1515,13 @@ if ((r = bi_set_node_rules (&et_dev, node)) != SCPE_OK)
 et_irq = FALSE;
 et_update_int ();
 et_dib.ba = (uint32) node;
-et_biic.csr = (et_biic.csr & ~BICSR_NODE) | (uint32) node;
+et_biic.csr = (et_biic.csr & ~BICSR_NODE) | ((uint32) node & BICSR_NODE);
 return SCPE_OK;
 }
 
 static t_stat et_show_node (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
-fprintf (st, "node=%d", et_node ());
+bi_fprint_node (st, et_node ());
 return SCPE_OK;
 }
 

@@ -465,7 +465,7 @@ if (ADDR_IS_MCTL (pa))                                  /* memory controller? */
     return mctl_rd (pa);
 if (nbi_is_nbia (pa))                                   /* NBIA registers? */
     return nbia_rd (pa);
-if ((pa - REGBASE) < BI_NODESPACE) {                    /* VAXBI 0 node space: */
+if (ADDR_IS_BINODE (pa) && nbi_bi_there (pa)) {        /* a VAXBI's node space: */
     if (bi_nexus_rd (NEXUS_GETNEX (pa), &val, (int32) pa, lnt) == SCPE_OK) {
         SET_IRQL;                                       /* a node answered */
         return val;
@@ -498,7 +498,7 @@ if (nbi_is_nbia (pa)) {                                 /* NBIA registers? */
     SET_IRQL;
     return;
     }
-if ((pa - REGBASE) < BI_NODESPACE) {                    /* VAXBI 0 node space: */
+if (ADDR_IS_BINODE (pa) && nbi_bi_there (pa)) {        /* a VAXBI's node space: */
     if (bi_nexus_wr (NEXUS_GETNEX (pa), val, (int32) pa, lnt) == SCPE_OK)
         SET_IRQL;                                       /* a node answered */
     else nbi_bi_noack (pa, TRUE);                       /* no acknowledge */
@@ -635,7 +635,7 @@ for (i = 0; boot_tab[i].name != NULL; i++) {
         R[0] = boot_tab[i].code;
         R[1] = 0;
         if ((boot_tab[i].code == BOOT_BDA) && (dibp != NULL))
-            R[1] = (int32) (dibp->ba & 0xF);            /* BI 0, its node */
+            R[1] = (int32) (dibp->ba & BI_NEXUS_MASK);  /* <5:4> BI, <3:0> node */
         R[2] = 0;
         R[3] = unitno + boot_tab[i].unit_add;
         R[4] = 0;
@@ -760,6 +760,8 @@ for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {     /* loop thru dev */
             return r;
         }
     }
+if ((r = nbi_build_tab ()) != SCPE_OK)                  /* NBIBs of VAXBI 1-3 */
+    return r;
 return bi_count_rules ("");
 }
 
