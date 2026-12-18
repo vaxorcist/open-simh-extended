@@ -28,7 +28,7 @@
 
    18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET UBA BI=b);
                         the node is BI * 16 + node, its interrupt request
-                        bit BI_NODE_BIT (vax_bi.h)
+                        bit BI_REQ_SET/CLR (vax_bi.h)
    02-Dec-26    Ulli    Byte and word writes to the BIIC registers merged
                         with the register (before: taken as a longword)
    16-Nov-26    Ulli/Claude  VAXBI-only mode: SET UBA DISABLE disables the
@@ -150,7 +150,6 @@ static int32 uba_noff = 0;
 extern int32 kb_rdio (uint32 pa, int32 lnt);            /* the KLESI-B's window */
 extern void kb_wrio (uint32 pa, int32 val, int32 lnt);
 
-extern BI_REQ_T nexus_req[NEXUS_HLVL];
 
 t_stat uba_svc (UNIT *uptr);
 t_stat uba_reset (DEVICE *dptr);
@@ -615,17 +614,17 @@ void uba_eval_int (void)
 int32 i, lvl;
 
 for (i = 0; i < IPL_HLVL; i++)                          /* clear all UBA req */
-    nexus_req[i] &= ~BI_NODE_BIT (uba_node ());
+    BI_REQ_CLR (i, uba_node ());
 if (uba_int) {                                          /* adapter int? */
     lvl = (uba_biic.eicr >> BIECR_V_LVL) & BIECR_M_LVL;
     for (i = 0; i < IPL_HLVL; i++) {
         if (lvl & (1u << i))
-            nexus_req[i] |= BI_NODE_BIT (uba_node ());
+            BI_REQ_SET (i, uba_node ());
         }
     }
 for (i = 0; i < IPL_HLVL; i++) {                        /* Unibus device ints */
     if (int_req[i])
-        nexus_req[i] |= BI_NODE_BIT (uba_node ());
+        BI_REQ_SET (i, uba_node ());
     }
 return;
 }
@@ -990,7 +989,7 @@ uba_int = 0;
 uba_aiip = uba_uiip = 0;
 sim_cancel (&uba_unit);
 for (i = 0; i < IPL_HLVL; i++) {
-    nexus_req[i] &= ~BI_NODE_BIT (uba_node ());
+    BI_REQ_CLR (i, uba_node ());
     int_req[i] = 0;
     }
 for (i = 0; i < UBA_NMAPR; i++) {                       /* clear map registers */
@@ -1036,7 +1035,7 @@ r = bi_get_node (cptr, &uba_dev, -1, &node);
 if (r != SCPE_OK)
     return r;
 for (i = 0; i < IPL_HLVL; i++)                          /* no request on the old node */
-    nexus_req[i] &= ~BI_NODE_BIT (uba_node ());
+    BI_REQ_CLR (i, uba_node ());
 uba_dib.ba = (uint32) node;
 uba_winbase = WINADDR (uba_node ());
 uba_biic.csr = (uba_biic.csr & ~BICSR_NODE) | ((uint32) node & BICSR_NODE);

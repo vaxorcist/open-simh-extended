@@ -28,6 +28,11 @@
 
    nmi          NMI bus (the CPU's view of the system: IPRs, NMI errors)
 
+   18-Dec-2026  Ulli    VAX 8820-8840 (phase 8, docs/VAX8840_design.md):
+                        MODEL=8820/8830/8840, SID type 17 with the CPU
+                        number in <23:22>, up to 4 CPUs (cpu_boot_cpu),
+                        the NMI Bus Window registers and the inter-
+                        processor interrupt register 3808 0000
    17-Dec-2026  Ulli    First version (docs/VAX8800_plan.md phases 2 and 3)
 
    The VAX 8800 family's CPUs (KA88) reach memory and the I/O adapters over
@@ -105,7 +110,7 @@ DEBTAB nmi_deb[] = {
     };
 
 extern int32 tmr_int, tti_int, tto_int;                 /* CPU 0's */
-extern int32 tmr1_int, tto1_int, tti1_int;              /* CPU 1's */
+extern int32 tmr1_int[KA_NUM], tto1_int[KA_NUM], tti1_int[KA_NUM]; /* the secondaries' */
 extern int32 rxcs1_rd (void);
 extern int32 rxdb1_rd (void);
 extern void rxcs1_wr (int32 dat);
@@ -197,8 +202,8 @@ int32 eval_int (void)
 {
 int32 ipl = PSL_GETIPL (PSL);
 int32 i, t;
-int32 tmrint = cur_cpu ? tmr1_int: tmr_int;             /* this CPU's timer, */
-int32 conint = cur_cpu ? (tti1_int | tto1_int): (tti_int | tto_int); /* console */
+int32 tmrint = cur_cpu ? tmr1_int[cur_cpu]: tmr_int;    /* this CPU's timer, */
+int32 conint = cur_cpu ? (tti1_int[cur_cpu] | tto1_int[cur_cpu]): (tti_int | tto_int); /* console */
 
 static const int32 sw_int_mask[IPL_SMAX] = {
     0xFFFE, 0xFFFC, 0xFFF8, 0xFFF0,                     /* 0 - 3 */
@@ -240,9 +245,9 @@ int32 get_vector (int32 lvl)
 if (lvl == IPL_NMIFLT) {                                /* NMI fault: stays until */
     return SCB_NMIFLT;                                  /* CSR5 is read */
     }
-if ((lvl == IPL_CLKINT) && (cur_cpu? tmr1_int: tmr_int)) { /* clock? */
+if ((lvl == IPL_CLKINT) && (cur_cpu? tmr1_int[cur_cpu]: tmr_int)) { /* clock? */
     if (cur_cpu)                                        /* clear req */
-        tmr1_int = 0;
+        tmr1_int[cur_cpu] = 0;
     else tmr_int = 0;
     return SCB_INTTIM;                                  /* return vector */
     }
@@ -251,18 +256,18 @@ if ((lvl == IPL_MCTLINT) && mctl_int && (nicr_ctl & NICTRL_MEM))
 if ((lvl >= IPL_HMIN) && (lvl <= IPL_HMAX) &&           /* NBI request? */
     (nbi_int_levels () & (1 << (lvl - IPL_HMIN))) &&
     !((lvl == IPL_TTINT) &&                             /* (console and other */
-      (inop_req[cur_cpu] || (cur_cpu? (tti1_int || tto1_int): (tti_int || tto_int))))) /* CPU first) */
+      (inop_req[cur_cpu] || (cur_cpu? (tti1_int[cur_cpu] || tto1_int[cur_cpu]): (tti_int || tto_int))))) /* CPU first) */
     return nbi_vector (lvl - IPL_HMIN);
 if ((lvl == IPL_TTINT) && inop_req[cur_cpu]) {          /* other CPU? the CPU */
     inop_req[cur_cpu] = 0;                              /* clears it (CIOP) */
     return SCB_INOP;
     }
-if ((lvl == IPL_TTINT) && cur_cpu && tti1_int) {        /* CPU 1's console */
-    tti1_int = 0;
+if ((lvl == IPL_TTINT) && cur_cpu && tti1_int[cur_cpu]) { /* a secondary's console */
+    tti1_int[cur_cpu] = 0;
     return SCB_TTI;
     }
-if ((lvl == IPL_TTINT) && cur_cpu && tto1_int) {
-    tto1_int = 0;
+if ((lvl == IPL_TTINT) && cur_cpu && tto1_int[cur_cpu]) {
+    tto1_int[cur_cpu] = 0;
     return SCB_TTO;
     }
 if (lvl == IPL_TTINT) {                                 /* console? */
@@ -280,11 +285,18 @@ if (lvl > IPL_HMAX)                                     /* error req lvl? */
 return 0;
 }
 
-/* SID: type 6, left CPU bit, revision, serial number */
+/* SID: 8800 family: type 6, left CPU bit, revision, serial number;
+   8820-8840: type 17, the CPU's number in <23:22>, revision, serial
+   number */
 
 int32 cpu_sid (void)
 {
-int32 sid = VAX8800_SID | ((sys_rev & SID_M_REV) << SID_V_REV) | (sys_serial & 0xFFFF);
+int32 sid;
+
+if (MOD_IS_8840 (sys_model))
+    return VAX8840_SID | (cur_cpu << SID_V_CPUN) |
+           ((sys_rev & SID_M_REV8840) << SID_V_REV8840) | (sys_serial & 0xFFFF);
+sid = VAX8800_SID | ((sys_rev & SID_M_REV) << SID_V_REV) | (sys_serial & 0xFFFF);
 
 if (((sys_model == MOD_8800) && (cur_cpu == 0)) ||      /* the one CPU of an 8700 */
     (sys_model == MOD_8700))                            /* and the primary of an */
@@ -408,8 +420,9 @@ switch (rg) {
 
     case MT_INOP:                                       /* INOP: interrupt the */
         if ((val & 1) && (sys_model == MOD_8800))       /* other CPU (IPL 14, */
-            inop_req[cur_cpu ^ 1] = 1;                  /* SCB 80) */
-        break;
+            inop_req[cur_cpu ^ 1] = 1;                  /* SCB 80); the 8820- */
+        break;                                          /* 8840 use the NBW's */
+                                                        /* register (nbw_wr) */
 
     case MT_COR:                                        /* COR */
         cor = val & 1;
@@ -448,6 +461,95 @@ else {                                                  /* read: mchk */
     }
 }
 
+/* VAX 8820-8840: the NMI Bus Windows (NBW 0 at 3800 0000, NBW 1 at
+   3A00 0000), as far as VMS V5.5 (SYSLOA8PS) and the console's boot
+   command files (HW User's Guide, examples 2-2, 2-4, 2-5) use them:
+
+        +000     FSR     fault status: writing 2000 (hex) clears
+                         "interlock busy" (W1C here); VMS tests <15>
+        +008     control: VMS sets <10> and clears <8> at start-up
+        +800     read by VMS's error logging (kept)
+        +808     CLR: reading it clears the NBW's interrupts (reads 0)
+   3808 0000     interprocessor interrupt: VMS writes one byte per CPU,
+                 <7> of byte n = interrupt CPU n (SYSLOA8PS's routines that
+                 replace the 8800's MTPR to INOP); here an INOP request
+                 of that CPU (IPL 14, SCB 80: VMS's handler is at SCB 80;
+                 decided by Claude, for review)
+   3A08 0800     mapped by VMS with the others (use not known): kept
+
+   No register bit layouts are documented in the sources at hand; the
+   NBWs' own interrupts and errors are not modelled.  On the 8800 family
+   these addresses are not answered (NMI timeout) */
+
+#define NBW_BASE(n)     (0x38000000u + ((uint32) (n) << 25)) /* 3800 0000, 3A00 0000 */
+#define NBW_IPI         0x38080000u                     /* interprocessor interrupt */
+#define NBW_X3A         0x3A080800u
+#define NBW_FSR_ILB     0x00002000                      /* interlock busy (W1C) */
+
+uint32 nbw_fsr[2] = { 0 }, nbw_ctl[2] = { 0 }, nbw_800[2] = { 0 };
+uint32 nbw_ipi = 0, nbw_x3a = 0;
+
+t_bool nbw_rd (uint32 pa, int32 *val)
+{
+int32 n;
+
+if (!MOD_IS_8840 (sys_model))
+    return FALSE;
+for (n = 0; n < 2; n++) {
+    switch (pa - NBW_BASE (n)) {
+        case 0x000: *val = (int32) nbw_fsr[n]; break;
+        case 0x008: *val = (int32) nbw_ctl[n]; break;
+        case 0x800: *val = (int32) nbw_800[n]; break;
+        case 0x808: *val = 0; break;                    /* CLR: clears interrupts */
+        default: continue;
+        }
+    sim_debug (NMIDEB_IPR, &nmi_dev, "NBW %d %03X -> %08X\n", n, pa - NBW_BASE (n), *val);
+    return TRUE;
+    }
+if (pa == NBW_IPI) {
+    *val = (int32) nbw_ipi;
+    return TRUE;
+    }
+if (pa == NBW_X3A) {
+    *val = (int32) nbw_x3a;
+    return TRUE;
+    }
+return FALSE;
+}
+
+t_bool nbw_wr (uint32 pa, int32 val, int32 lnt)
+{
+int32 n;
+
+if (!MOD_IS_8840 (sys_model))
+    return FALSE;
+for (n = 0; n < 2; n++) {
+    switch (pa - NBW_BASE (n)) {
+        case 0x000: nbw_fsr[n] = nbw_fsr[n] & ~((uint32) val & NBW_FSR_ILB); break;
+        case 0x008: nbw_ctl[n] = (uint32) val; break;
+        case 0x800: nbw_800[n] = (uint32) val; break;
+        case 0x808: break;
+        default: continue;
+        }
+    sim_debug (NMIDEB_IPR, &nmi_dev, "NBW %d %03X <- %08X\n", n, pa - NBW_BASE (n), val);
+    return TRUE;
+    }
+if (pa == NBW_IPI) {                                    /* interrupt CPUs */
+    nbw_ipi = (uint32) val;
+    for (n = 0; n < cpu_count (); n++) {
+        if ((val >> (8 * n + 7)) & 1)
+            inop_req[n] = 1;
+        }
+    sim_debug (NMIDEB_IPR, &nmi_dev, "CPU %d: interprocessor interrupt %08X\n", cur_cpu, val);
+    return TRUE;
+    }
+if (pa == NBW_X3A) {
+    nbw_x3a = (uint32) val;
+    return TRUE;
+    }
+return FALSE;
+}
+
 /* ReadReg - read register space (the NMI I/O space, 2000 0000 and up)
 
    Inputs:
@@ -463,6 +565,8 @@ int32 val;
 
 if (ADDR_IS_MCTL (pa))                                  /* memory controller? */
     return mctl_rd (pa);
+if (nbw_rd (pa, &val))                                  /* 8820-8840 NBW? */
+    return val;
 if (nbi_is_nbia (pa))                                   /* NBIA registers? */
     return nbia_rd (pa);
 if (ADDR_IS_BINODE (pa) && nbi_bi_there (pa)) {        /* a VAXBI's node space: */
@@ -493,6 +597,8 @@ if (ADDR_IS_MCTL (pa)) {                                /* memory controller? */
     mctl_wr (pa, val, lnt);
     return;
     }
+if (nbw_wr (pa, val, lnt))                              /* 8820-8840 NBW? */
+    return;
 if (nbi_is_nbia (pa)) {                                 /* NBIA registers? */
     nbia_wr (pa, val, lnt);
     SET_IRQL;
@@ -773,6 +879,12 @@ if (cptr == NULL)
     return SCPE_ARG;
 if (strcmp (cptr, "8800") == 0)
     sys_model = MOD_8800;
+else if (strcmp (cptr, "8820") == 0)
+    sys_model = MOD_8820;
+else if (strcmp (cptr, "8830") == 0)
+    sys_model = MOD_8830;
+else if (strcmp (cptr, "8840") == 0)
+    sys_model = MOD_8840;
 else if (strcmp (cptr, "8700") == 0)
     sys_model = MOD_8700;
 else if (strcmp (cptr, "8550") == 0)
@@ -786,9 +898,9 @@ return SCPE_OK;
 
 t_stat cpu_print_model (FILE *st)
 {
-static const char *names[] = { "8800", "8700", "8550", "8500" };
+static const char *names[] = { "8800", "8700", "8550", "8500", "8820", "8830", "8840" };
 
-fprintf (st, "VAX %s", names[sys_model & 3]);
+fprintf (st, "VAX %s", names[sys_model]);
 return SCPE_OK;
 }
 
@@ -827,8 +939,21 @@ return SCPE_OK;
    8530 (decided by Claude, for review).  The one CPU of an 8700 is a left
    CPU, that of an 8550/8500 a right CPU. */
 
+int32 cpu_count (void)                                  /* CPUs of the model */
+{
+switch (sys_model) {
+    case MOD_8800: case MOD_8820: return 2;
+    case MOD_8830: return 3;
+    case MOD_8840: return 4;
+    default: return 1;
+    }
+}
+
 int32 con_config_word (void)
 {
+if (MOD_IS_8840 (sys_model))                            /* 8820-8840: <3:0> CPUs */
+    return ((1 << cpu_count ()) - 1) |                  /* there, <7:6> the */
+           (0 << CONF_V_PRIM8840);                      /* primary: CPU 0 */
 switch (sys_model) {
 
     case MOD_8800:                                      /* C7 */
@@ -882,27 +1007,34 @@ return -1;
    restart routine takes AP 6 for a HALT instruction and bugchecks
    ("HALT, Halt instruction restart") */
 
-void cpu_boot_other (void)
+void cpu_boot_cpu (int32 n)
 {
 int32 rpb;
 
-if (sys_model != MOD_8800) {
-    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of the other CPU requested: no second CPU\n");
+if ((n <= 0) || (n >= cpu_count ())) {
+    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of CPU %d requested: no such CPU\n", n);
     return;
     }
-if (cpu_mp_run[1]) {                                    /* already running (in */
-    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of the other CPU requested: it runs\n");
+if (cpu_mp_run[n]) {                                    /* already running (in */
+    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of CPU %d requested: it runs\n", n);
     return;                                             /* VMS's wait loop) */
     }
 if ((rpb = cpu_find_rpb ()) < 0) {
-    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of the other CPU requested: no RPB found\n");
+    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of CPU %d requested: no RPB found\n", n);
     return;
     }
-sim_debug (NMIDEB_IPR, &nmi_dev, "starting the secondary CPU: RPB at %08X, entry %08X, SMP boot page %08X\n",
-           rpb, rpb + 0x100, ReadLP (rpb + 0xFC));
-cpu_setreg (1, nAP, 6);                                 /* halt code: secondary boot */
-cpu_setreg (1, nSP, rpb + 0x200);                       /* FIND/RPB: SP = RPB + 200 */
-cpu_start (1, (uint32) (rpb + 0x100));                  /* mapen 0, PSL 041F0000 */
+sim_debug (NMIDEB_IPR, &nmi_dev, "starting CPU %d: RPB at %08X, entry %08X, SMP boot page %08X\n",
+           n, rpb, rpb + 0x100, ReadLP (rpb + 0xFC));
+cpu_setreg (n, nAP, 6);                                 /* halt code: secondary boot */
+cpu_setreg (n, nSP, rpb + 0x200);                       /* FIND/RPB: SP = RPB + 200 */
+cpu_start (n, (uint32) (rpb + 0x100));                  /* mapen 0, PSL 041F0000 */
+}
+
+void cpu_boot_other (void)                              /* 8800: F05 from the primary */
+{
+if (sys_model == MOD_8800)
+    cpu_boot_cpu (1);
+else sim_debug (NMIDEB_IPR, &nmi_dev, "boot of the other CPU requested: no second CPU\n");
 }
 
 /* A secondary halted (vax_cpu.c, cpu_mp_stop): the console notes it; the
@@ -917,12 +1049,18 @@ sim_debug (NMIDEB_IPR, &nmi_dev, "CPU %d halted, code %X, PC %08X\n", cpu, code,
 t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 {
 fprintf (st, "Initial memory size is 32MB.\n\n");
-fprintf (st, "The CPU is one of the VAX 8800 family (KA88), set by SET CPU MODEL=\n");
-fprintf (st, "8800, 8700 (the default), 8550 or 8500.  The model gives the SID's left\n");
-fprintf (st, "CPU bit and the configuration the console reports to VMS.  An 8800 has two\n");
-fprintf (st, "CPUs: the primary (left, CPU 0) and the secondary (right, CPU 1), which\n");
-fprintf (st, "the console starts when VMS asks for it (START/CPU, multiprocessing);\n");
-fprintf (st, "they take turns of QUANTUM instructions on the host.  The VAXBI: HELP NBI.\n\n");
+fprintf (st, "The CPU is one of the VAX 8800 family (KA88) or a VAX 8820-8840, set by\n");
+fprintf (st, "SET CPU MODEL=\n\n");
+fprintf (st, "   8800        2 CPUs, SID type 6     8820   2 CPUs, SID type 17\n");
+fprintf (st, "   8700        1 CPU (the default)    8830   3 CPUs\n");
+fprintf (st, "   8550, 8500  1 CPU                  8840   4 CPUs\n\n");
+fprintf (st, "The model gives the SID (8800 family: the left CPU bit <23>; 8820-8840:\n");
+fprintf (st, "type 17 with the CPU number in <23:22>) and the configuration the console\n");
+fprintf (st, "reports to VMS.  CPU 0 is the primary; the console starts the others when\n");
+fprintf (st, "VMS asks for it (START/CPU, multiprocessing); the CPUs take turns of\n");
+fprintf (st, "QUANTUM instructions on the host.  The 8820-8840 need VMS V5 (VMS V5.5:\n");
+fprintf (st, "SYSLOA8PS), interrupt each other through the NMI Bus Window (NBW) and\n");
+fprintf (st, "have up to three NBIs with six VAXBIs.  The VAXBI: HELP NBI.\n\n");
 fprintf (st, "   sim> SET CPU SERIAL=n                system serial number in the SID\n");
 fprintf (st, "                                        (decimal 0-65535)\n");
 fprintf (st, "   sim> SET CPU VMB=file                boot with this VMB.EXE (e.g. the\n");
@@ -933,8 +1071,9 @@ fprintf (st, "boot command files do and starts VMB at address 200:\n\n");
 fprintf (st, "   sim> BOOT KDBn{/R5:flags}            boot from disk n of the KDB50\n");
 fprintf (st, "   sim> BOOT CSn{/R5:flags}             boot from console disk n (0: CSA1,\n");
 fprintf (st, "                                        1: CSA2, 2: CSA3)\n\n");
-fprintf (st, "SIMH's built-in VMB and the console's VMB.EXE both boot VMS on the VAX\n");
-fprintf (st, "8800 family.  SHOW NBI NODES lists the VAXBI nodes; HELP NBI lists the\n");
+fprintf (st, "SIMH's built-in VMB, the 8800 console's VMB.EXE and VMS V5.5's VMB.EXE\n");
+fprintf (st, "boot VMS on all models.  The KDB50 may be on any VAXBI (R1 = VAXBI * 16 +\n");
+fprintf (st, "node).  SHOW NBI NODES lists the VAXBI nodes; HELP NBI lists the\n");
 fprintf (st, "VAXBI devices (KDB50, DWBUA with its Unibus devices, DMB32, KLESI-B,\n");
 fprintf (st, "DEBNA).\n\n");
 return SCPE_OK;

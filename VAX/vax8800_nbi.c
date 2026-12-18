@@ -26,6 +26,9 @@
    nbi          NBI 0 and NBI 1: the NBIAs on the NMI and the NBIBs of
                 VAXBI 0-3
 
+   18-Dec-2026  Ulli    VAX 8820-8840 (phase 8): a third NBI (PBIA 2,
+                        VAXBI 4 and 5), NICTRL<2>; nexus_req one word
+                        per NBI
    18-Dec-2026  Ulli    Second VAXBI and second NBI (phase 7): up to two
                         NBIs with two VAXBIs each; a VAXBI is there when a
                         device is put on it (SET dev BI=b)
@@ -54,7 +57,8 @@
 
    VAXBIs (nexus = VAXBI * 16 + node, vax_bi.h): VAXBI 0 and 1 belong to
    NBI 0 (node space 2000 0000, 2200 0000), VAXBI 2 and 3 to NBI 1 (2400
-   0000, 2600 0000).  VAXBI 0 is always there; another VAXBI is there when
+   0000, 2600 0000), on the VAX 8820-8840 VAXBI 4 and 5 to NBI 2 (the
+   third PBIA, 2800 0000, 2A00 0000; HW User's Guide tables 3-7, 3-8).  VAXBI 0 is always there; another VAXBI is there when
    an enabled device is on it, NBI 1 when one of its VAXBIs is.  An NBI's
    CSR1 shows its VAXBIs as present.  An address of a VAXBI or NBI that is
    not there gets no response on the NMI (NMI timeout), as before.
@@ -80,7 +84,7 @@
 #include "vax_defs.h"
 #include "vax_bi.h"
 
-#define NBI_NUM         2                               /* NBIs */
+#define NBI_NUM         3                               /* NBIs (8820-8840: 3) */
 #define NBIA_BASE0      0x20080000                      /* NBI 0's NBIA */
 #define NBIA_BASE(n)    (NBIA_BASE0 + ((uint32) (n) << 26)) /* NBI 1: 2408 0000 */
 #define NBIA_SIZE       0x20
@@ -107,15 +111,15 @@
 
 #define NBIB_NODE       0                               /* NBIB: BI node 0 */
 #define NBIB_DTYPE_PUP  0xFFFF                          /* DTYPE after power-up */
-#define NBI_NEXUS_BITS  ((((BI_REQ_T) 1) << 32) - 1)    /* one NBI's 32 nexus */
 
 #define NBIDEB_REG      0x01                            /* debug: registers */
 #define NBIDEB_INT      0x02                            /* debug: interrupts */
 
-BI_REQ_T nexus_req[NEXUS_HLVL];                         /* BI node int requests: */
+uint32 nexus_req[NEXUS_HLVL][BI_REQ_WORDS];             /* BI node int requests: */
+                                                        /* word n = NBI n's nexus */
                                                         /* bit = nexus (VAXBI * 16 + node) */
-uint32 nbia_csr0[NBI_NUM] = { CSR0_ADAPT, CSR0_ADAPT }; /* NBIA CSR0 */
-uint32 nbia_csr1[NBI_NUM] = { 0, 0 };                   /* NBIA CSR1 */
+uint32 nbia_csr0[NBI_NUM] = { CSR0_ADAPT, CSR0_ADAPT, CSR0_ADAPT }; /* NBIA CSR0 */
+uint32 nbia_csr1[NBI_NUM] = { 0, 0, 0 };                /* NBIA CSR1 */
 int32 nbia_rev = 1;                                     /* NBIA module revision */
 static BIIC nbib[BI_NUM];                               /* the NBIBs' BIICs */
 
@@ -127,13 +131,14 @@ const char *nbi_description (DEVICE *dptr);
 t_stat nbi_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 static void nbi_node_text (int32 node, int32 dtype, char *buf, size_t lnt);
 static DEVICE *nbi_host_node (int32 nexus);
+static int32 nbi_bi_count (void);
 static void nbi_init (int32 n);
 
 /* The VAX 8800's part of the shared VAXBI code (vax_bi.c): no BI memory;
    the NBIBs of VAXBI 1-3 are node 0 of their VAXBI */
 
 const BI_HOST bi_host = {
-    NULL, 0, NULL, NULL, &nbi_node_text, &nbi_host_node
+    NULL, 0, NULL, NULL, &nbi_node_text, &nbi_host_node, &nbi_bi_count
     };
 
 DEBTAB nbi_deb[] = {
@@ -143,9 +148,10 @@ DEBTAB nbi_deb[] = {
     };
 
 DIB nbi_dib = { NBIB_NODE, 0, &nbib_rd, &nbib_wr, 0 };  /* VAXBI 0's NBIB */
-static DIB nbib_dib[BI_NUM] = {                         /* all four; [0] unused */
+static DIB nbib_dib[BI_NUM] = {                         /* all six; [0] unused */
     { 0x00, 0, &nbib_rd, &nbib_wr, 0 }, { 0x10, 0, &nbib_rd, &nbib_wr, 0 },
-    { 0x20, 0, &nbib_rd, &nbib_wr, 0 }, { 0x30, 0, &nbib_rd, &nbib_wr, 0 }
+    { 0x20, 0, &nbib_rd, &nbib_wr, 0 }, { 0x30, 0, &nbib_rd, &nbib_wr, 0 },
+    { 0x40, 0, &nbib_rd, &nbib_wr, 0 }, { 0x50, 0, &nbib_rd, &nbib_wr, 0 }
     };
 
 UNIT nbi_unit = { UDATA (NULL, 0, 0) };
@@ -155,6 +161,8 @@ REG nbi_reg[] = {
     { HRDATAD (CSR1,   nbia_csr1[0], 32, "NBI 0's NBIA control/status 1") },
     { HRDATAD (CSR0_1, nbia_csr0[1], 32, "NBI 1's NBIA control/status 0") },
     { HRDATAD (CSR1_1, nbia_csr1[1], 32, "NBI 1's NBIA control/status 1") },
+    { HRDATAD (CSR0_2, nbia_csr0[2], 32, "NBI 2's NBIA control/status 0 (8820-8840)") },
+    { HRDATAD (CSR1_2, nbia_csr1[2], 32, "NBI 2's NBIA control/status 1 (8820-8840)") },
     { HRDATAD (DTYPE, nbib[0].dtype, 32, "VAXBI 0's NBIB device type") },
     { HRDATAD (BICSR,   nbib[0].csr, 32, "VAXBI 0's NBIB VAXBI control/status") },
     { HRDATAD (BER,     nbib[0].ber, 32, "VAXBI 0's NBIB bus error") },
@@ -176,7 +184,15 @@ REG nbi_reg[] = {
     { HRDATAD (BER3,     nbib[3].ber, 32, "VAXBI 3's NBIB bus error") },
     { HRDATAD (IDEST3, nbib[3].idest, 32, "VAXBI 3's NBIB interrupt destination") },
     { HRDATAD (BCICSR3, nbib[3].bcic, 32, "VAXBI 3's NBIB BCI control/status") },
-    { BRDATAD (NREQ, nexus_req, 16, 64, NEXUS_HLVL, "BI node interrupt requests, BR4-BR7 (bit: VAXBI * 16 + node)") },
+    { HRDATAD (DTYPE4, nbib[4].dtype, 32, "VAXBI 4's NBIB device type (8820-8840)") },
+    { HRDATAD (BER4,     nbib[4].ber, 32, "VAXBI 4's NBIB bus error") },
+    { HRDATAD (IDEST4, nbib[4].idest, 32, "VAXBI 4's NBIB interrupt destination") },
+    { HRDATAD (BCICSR4, nbib[4].bcic, 32, "VAXBI 4's NBIB BCI control/status") },
+    { HRDATAD (DTYPE5, nbib[5].dtype, 32, "VAXBI 5's NBIB device type (8820-8840)") },
+    { HRDATAD (BER5,     nbib[5].ber, 32, "VAXBI 5's NBIB bus error") },
+    { HRDATAD (IDEST5, nbib[5].idest, 32, "VAXBI 5's NBIB interrupt destination") },
+    { HRDATAD (BCICSR5, nbib[5].bcic, 32, "VAXBI 5's NBIB BCI control/status") },
+    { BRDATAD (NREQ, nexus_req, 16, 32, NEXUS_HLVL * BI_REQ_WORDS, "BI node interrupt requests: BR4 NBI 0-2, BR5 NBI 0-2, ... (bit: node + 16 * BI on the NBI)") },
     { NULL }
     };
 
@@ -198,6 +214,11 @@ DEVICE nbi_dev = {
 /* Which NBIs and VAXBIs are there: VAXBI 0 always, the others when a
    device is on them (bi_present, vax_bi.c); NBI n when one of its VAXBIs is */
 
+static int32 nbi_bi_count (void)                        /* VAXBIs of the model */
+{
+return MOD_IS_8840 (sys_model) ? 6 : 4;
+}
+
 static t_bool nbi_present (int32 n)
 {
 return bi_present (2 * n) || bi_present (2 * n + 1);
@@ -205,7 +226,7 @@ return bi_present (2 * n) || bi_present (2 * n + 1);
 
 t_bool nbi_bi_there (uint32 pa)                         /* a node space address's */
 {                                                       /* VAXBI is there */
-return bi_present ((int32) ((pa >> BI_V_BI) & 3));
+return bi_present ((int32) ((pa >> BI_V_BI) & 7));
 }
 
 /* The NBIBs of VAXBI 1-3 into the nexus table (build_dib_tab; VAXBI 0's
@@ -237,27 +258,24 @@ return NULL;
    from the NBIs whose NBIA may interrupt and whose NMI device the CPU's
    NICTRL takes (<7> NBI 0, <6> NBI 1) */
 
-static BI_REQ_T nbi_req_mask (void)                     /* nexus the CPU takes */
-{
-BI_REQ_T m = 0;
+static t_bool nbi_takes (int32 n)                       /* the CPU takes NBI n's */
+{                                                       /* requests */
+static const int32 nictrl_bit[NBI_NUM] = { NICTRL_NBI0, NICTRL_NBI1, NICTRL_NBI2 };
 
-if ((nbia_csr0[0] & CSR0_NIE) && (cpu_nictrl[cur_cpu] & NICTRL_NBI0))
-    m = m | NBI_NEXUS_BITS;                             /* VAXBI 0, 1 */
-if ((nbia_csr0[1] & CSR0_NIE) && (cpu_nictrl[cur_cpu] & NICTRL_NBI1))
-    m = m | (NBI_NEXUS_BITS << 32);                     /* VAXBI 2, 3 */
-return m;
+return ((nbia_csr0[n] & CSR0_NIE) && (cpu_nictrl[cur_cpu] & nictrl_bit[n]));
 }
 
 int32 nbi_int_levels (void)
 {
-int32 l, m = 0;
-BI_REQ_T e = nbi_req_mask ();
+int32 l, n, m = 0;
 
-if (e == 0)
-    return 0;
-for (l = 0; l < NEXUS_HLVL; l++) {
-    if (nexus_req[l] & e)
-        m = m | (1 << l);
+for (n = 0; n < NBI_NUM; n++) {
+    if (!nbi_takes (n))
+        continue;
+    for (l = 0; l < NEXUS_HLVL; l++) {
+        if (nexus_req[l][n])
+            m = m | (1 << l);
+        }
     }
 return m;
 }
@@ -273,8 +291,8 @@ static int32 nbi_vector_n (int32 n, int32 l)
 int32 i, vec;
 
 for (i = 32 * n; i < 32 * (n + 1); i++) {
-    if ((nexus_req[l] >> i) & 1) {
-        nexus_req[l] = nexus_req[l] & ~BI_NODE_BIT (i);
+    if (BI_REQ_TST (l, i)) {
+        BI_REQ_CLR (l, i);
         if (i == uba_node ())                           /* DWBUA: its Unibus */
             vec = uba_get_ubvector (l);                 /* or own vector */
         else if (bi_nexus_has_ack (i))
@@ -296,12 +314,12 @@ return 0;
 
 int32 nbi_vector (int32 l)
 {
-BI_REQ_T e = nbi_req_mask ();
+int32 n;
 
-if (nexus_req[l] & e & NBI_NEXUS_BITS)
-    return nbi_vector_n (0, l);
-if (nexus_req[l] & e & (NBI_NEXUS_BITS << 32))
-    return nbi_vector_n (1, l);
+for (n = 0; n < NBI_NUM; n++) {
+    if (nbi_takes (n) && nexus_req[l][n])
+        return nbi_vector_n (n, l);
+    }
 return 0;
 }
 
@@ -314,7 +332,7 @@ return 0;
 
 void nbi_bi_noack (uint32 pa, t_bool wr)
 {
-int32 b = (int32) ((pa >> BI_V_BI) & 3);
+int32 b = (int32) ((pa >> BI_V_BI) & 7);
 
 nbib[b].ber = nbib[b].ber | BIBER_NEX;
 sim_debug (NBIDEB_REG, &nbi_dev, "VAXBI %d %s at %08X: no acknowledge (BER NEX)\n",
@@ -399,7 +417,7 @@ switch (ofs) {
 t_stat nbib_rd (int32 *val, int32 pa, int32 lnt)
 {
 int32 ofs = (pa & 0x1FFF) >> 2;
-int32 b = (int32) (((uint32) pa >> BI_V_BI) & 3);
+int32 b = (int32) (((uint32) pa >> BI_V_BI) & 7);
 BIIC *p = &nbib[b];
 
 switch (ofs) {
@@ -435,7 +453,7 @@ return SCPE_OK;
 t_stat nbib_wr (int32 val, int32 pa, int32 lnt)
 {
 int32 ofs = (pa & 0x1FFF) >> 2;
-int32 b = (int32) (((uint32) pa >> BI_V_BI) & 3);
+int32 b = (int32) (((uint32) pa >> BI_V_BI) & 7);
 BIIC *p = &nbib[b];
 uint32 *rp;
 uint32 w1c = 0;
@@ -512,8 +530,10 @@ int32 l, n;
 
 for (n = 0; n < NBI_NUM; n++)
     nbi_init (n);
-for (l = 0; l < NEXUS_HLVL; l++)
-    nexus_req[l] = 0;
+for (l = 0; l < NEXUS_HLVL; l++) {
+    for (n = 0; n < BI_REQ_WORDS; n++)
+        nexus_req[l][n] = 0;
+    }
 return SCPE_OK;
 }
 
@@ -535,22 +555,28 @@ t_stat nbi_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cpt
 fprintf (st, "NMI to VAXBI adapter (NBI)\n\n");
 fprintf (st, "An NBI connects the NMI to two VAXBIs: its NBIA module's registers (CSR0,\n");
 fprintf (st, "CSR1, the vector registers BR4VR-BR7VR at +10 to +1C) are at 20080000 (NBI\n");
-fprintf (st, "0) or 24080000 (NBI 1), an NBIB module is node 0 of each of its VAXBIs.\n");
-fprintf (st, "There are up to four VAXBIs, numbered as VMS and the boot (R1<5:4>) do:\n\n");
+fprintf (st, "0), 24080000 (NBI 1) or 28080000 (NBI 2, the 8820-8840's third PBIA), an\n");
+fprintf (st, "NBIB module is node 0 of each of its VAXBIs.  There are up to four VAXBIs\n");
+fprintf (st, "on the 8800 family, six on the 8820-8840, numbered as VMS and the boot\n");
+fprintf (st, "(R1<6:4>) do:\n\n");
 fprintf (st, "   VAXBI 0   NBI 0, BI 0   node space 20000000 (node n at + 2000 * n)\n");
 fprintf (st, "   VAXBI 1   NBI 0, BI 1   node space 22000000\n");
 fprintf (st, "   VAXBI 2   NBI 1, BI 0   node space 24000000\n");
-fprintf (st, "   VAXBI 3   NBI 1, BI 1   node space 26000000\n\n");
-fprintf (st, "VAXBI 0 is always there; VAXBI 1-3 are there when a device is on them\n");
-fprintf (st, "(NBI 1 when one of its VAXBIs is).  A BI device is moved with SET dev BI=b\n");
-fprintf (st, "(VAXBI 0-3, it keeps its node) and SET dev NODE=n (1-15, on its VAXBI);\n");
-fprintf (st, "SHOW NBI NODES lists the nodes of every VAXBI that is there.  VMS's\n");
-fprintf (st, "SYSGEN SHOW/ADAPTER numbers them as nexus VAXBI * 16 + node.  BOOT from a\n");
-fprintf (st, "KDB50 on any VAXBI works (R1 = VAXBI * 16 + node).\n\n");
+fprintf (st, "   VAXBI 3   NBI 1, BI 1   node space 26000000\n");
+fprintf (st, "   VAXBI 4   NBI 2, BI 0   node space 28000000   (8820-8840)\n");
+fprintf (st, "   VAXBI 5   NBI 2, BI 1   node space 2A000000   (8820-8840)\n\n");
+fprintf (st, "VAXBI 0 is always there; another VAXBI is there when a device is on it\n");
+fprintf (st, "(an NBI when one of its VAXBIs is).  A BI device is moved with SET dev\n");
+fprintf (st, "BI=b (VAXBI 0-3, 8820-8840 0-5; it keeps its node) and SET dev NODE=n\n");
+fprintf (st, "(1-15, on its VAXBI); a device on a VAXBI the model does not have stops\n");
+fprintf (st, "the run with a message.  SHOW NBI NODES lists the nodes of every VAXBI\n");
+fprintf (st, "that is there.  VMS's SYSGEN SHOW/ADAPTER numbers them as nexus VAXBI *\n");
+fprintf (st, "16 + node.  BOOT from a KDB50 on any VAXBI works (R1 = VAXBI * 16 +\n");
+fprintf (st, "node).\n\n");
 fprintf (st, "A BI device's interrupt reaches the CPU when its NBIA's interrupt enable\n");
-fprintf (st, "(CSR0<21>) and the CPU's NICTRL bit for that NBI (<7> NBI 0, <6> NBI 1)\n");
-fprintf (st, "are set; the vector comes from an IDENT and gets the NBIA's vector offset\n");
-fprintf (st, "(CSR0<14:10>) and the VAXBI's number on its NBI (<9>).\n\n");
+fprintf (st, "(CSR0<21>) and the CPU's NICTRL bit for that NBI (<7> NBI 0, <6> NBI 1,\n");
+fprintf (st, "<2> NBI 2) are set; the vector comes from an IDENT and gets the NBIA's\n");
+fprintf (st, "vector offset (CSR0<14:10>) and the VAXBI's number on its NBI (<9>).\n\n");
 fprintf (st, "The VAXBI devices are those of the VAX 8200 simulator:\n\n");
 fprintf (st, "   KDB    KDB50 disk controller (enabled, node 4)\n");
 fprintf (st, "   UBA    DWBUA VAXBI to Unibus adapter (enabled, node 1) with the\n");

@@ -83,7 +83,7 @@
 
    18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET ET BI=b);
                         the node is BI * 16 + node, its interrupt request
-                        bit BI_NODE_BIT (vax_bi.h)
+                        bit BI_REQ_SET/CLR (vax_bi.h)
    16-Nov-26    Ulli/Claude  First version (VAX 8200/8300)
 */
 
@@ -304,7 +304,6 @@ typedef struct {
 #define ET_SELFTEST     100000                  /* self-test after node reset, usec */
 #define ET_PCDELAY      50                      /* port takes an instruction, instr. */
 
-extern BI_REQ_T nexus_req[NEXUS_HLVL];
 
 /* State */
 
@@ -481,9 +480,9 @@ static void et_update_int (void)
 int32 l;
 
 for (l = 0; l < NEXUS_HLVL; l++)                /* the level may change */
-    nexus_req[l] &= ~BI_NODE_BIT (et_node ());
+    BI_REQ_CLR (l, et_node ());
 if (et_irq && et_vector && !(et_dev.flags & DEV_DIS))
-    nexus_req[et_ipl - IPL_HMIN] |= BI_NODE_BIT (et_node ());
+    BI_REQ_SET (et_ipl - IPL_HMIN, et_node ());
 }
 
 int32 et_ack (void)

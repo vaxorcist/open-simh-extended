@@ -193,23 +193,37 @@ typedef struct {
     void        (*node_text)(int32 node, int32 dtype, char *buf, size_t lnt);
     DEVICE      *(*host_node)(int32 nexus);             /* the model's own node */
                                                         /* (NBIB) there, or NULL */
+    int32       (*bi_count)(void);                      /* VAXBIs of the model now */
+                                                        /* (NULL: BI_NUM) */
     } BI_HOST;
 
 /* Several VAXBIs (VAX 8800 family: up to 2 NBIs with 2 VAXBIs each): a BI
    device's DIB base address is its "nexus", BI number * 16 + node (the
-   same value as a VMB boot's R1: <5:4> BI, <3:0> node).  A model with
-   one VAXBI (VAX 8200) has nexus = node.  The interrupt request words
-   (nexus_req) get one bit per nexus: BI_REQ_T must hold NEXUS_NUM bits.
+   same value as a VMB boot's R1: <6:4> BI, <3:0> node).  A model with
+   one VAXBI (VAX 8200) has nexus = node.  The interrupt requests
+   (nexus_req, one bit per nexus and BR level) are kept by the model: one
+   32-bit word per level when NEXUS_NUM <= 32 (VAX 8200), else
+   BI_REQ_WORDS words per level, word w for nexus 32w to 32w+31 (VAX 8800
+   family: one word per NBI).  The BI devices use BI_REQ_SET/CLR/TST.
    NEXUS_NODEADDR gives a nexus's node space address. */
 
 #if !defined (BI_NUM)
 #define BI_NUM          1                               /* VAXBIs */
 #endif
-#if !defined (BI_REQ_T)
-#define BI_REQ_T        uint32                          /* nexus_req word */
+#if (NEXUS_NUM <= 32)
+extern uint32 nexus_req[NEXUS_HLVL];
+#define BI_REQ_SET(l,n) (nexus_req[l] |= (1u << (n)))
+#define BI_REQ_CLR(l,n) (nexus_req[l] &= ~(1u << (n)))
+#define BI_REQ_TST(l,n) ((nexus_req[l] >> (n)) & 1)
+#else
+#define BI_REQ_WORDS    ((NEXUS_NUM + 31) / 32)
+extern uint32 nexus_req[NEXUS_HLVL][BI_REQ_WORDS];
+#define BI_REQ_SET(l,n) (nexus_req[l][(n) >> 5] |= (1u << ((n) & 0x1F)))
+#define BI_REQ_CLR(l,n) (nexus_req[l][(n) >> 5] &= ~(1u << ((n) & 0x1F)))
+#define BI_REQ_TST(l,n) ((nexus_req[l][(n) >> 5] >> ((n) & 0x1F)) & 1)
 #endif
-#define BI_NODE_BIT(n)  (((BI_REQ_T) 1) << (n))         /* nexus_req bit */
-#define BI_NEXUS_MASK   (NEXUS_NUM - 1)                 /* DIB ba -> nexus */
+#define BI_NEXUS_MASK   0x7F                            /* DIB ba -> nexus (<6:4> */
+                                                        /* BI, <3:0> node) */
 #define BI_NEXUS_BI(x)  ((x) >> 4)                      /* nexus -> BI number */
 #define BI_NEXUS_NODE(x) ((x) & 0xF)                    /* nexus -> node on its BI */
 #if !defined (NEXUS_NODEADDR)
@@ -222,7 +236,7 @@ typedef struct {
 
 #if (BI_NUM > 1)
 #define BI_MTAB_BI      { MTAB_XTD|MTAB_VDV|MTAB_VALR|MTAB_NMO, 0, "BI", "BI=b", \
-                          &bi_set_bi, &bi_show_bi, NULL, "VAXBI number of the device (0-3: NBI 0 BI 0, NBI 0 BI 1, NBI 1 BI 0, NBI 1 BI 1)" },
+                          &bi_set_bi, &bi_show_bi, NULL, "VAXBI number of the device (b / 2 = NBI, b % 2 = its BI; 0-3, 8820-8840 0-5)" },
 #else
 #define BI_MTAB_BI
 #endif

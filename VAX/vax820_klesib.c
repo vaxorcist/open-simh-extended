@@ -28,7 +28,7 @@
 
    18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET TB BI=b);
                         the node is BI * 16 + node, its interrupt request
-                        bit BI_NODE_BIT (vax_bi.h)
+                        bit BI_REQ_SET/CLR (vax_bi.h)
    02-Dec-26    Ulli    Byte and word writes to the BIIC registers merged
                         with the register (before: taken as a longword)
    16-Nov-26    Ulli/Claude  First version (VAX 8200/8300)
@@ -117,7 +117,6 @@ extern int32 bua_rb (BUA_MAPF mapf, DEVICE *dptr, uint32 ba, int32 bc, uint8 *bu
 extern int32 bua_rw (BUA_MAPF mapf, DEVICE *dptr, uint32 ba, int32 bc, uint16 *buf);
 extern int32 bua_wb (BUA_MAPF mapf, DEVICE *dptr, uint32 ba, int32 bc, const uint8 *buf);
 extern int32 bua_ww (BUA_MAPF mapf, DEVICE *dptr, uint32 ba, int32 bc, const uint16 *buf);
-extern BI_REQ_T nexus_req[NEXUS_HLVL];
 extern DEVICE tb_dev;                                   /* pdp11_tq.c */
 extern t_stat tb_rd (int32 *data, int32 PA, int32 access);
 extern t_stat tb_wr (int32 data, int32 PA, int32 access);
@@ -163,8 +162,8 @@ int32 i, lvl, node = kb_node ();
 
 for (i = 0; i < NEXUS_HLVL; i++) {                      /* clear our requests */
     if (kb_node_req >= 0)
-        nexus_req[i] &= ~BI_NODE_BIT (kb_node_req);
-    nexus_req[i] &= ~BI_NODE_BIT (node);
+        BI_REQ_CLR (i, kb_node_req);
+    BI_REQ_CLR (i, node);
     }
 kb_node_req = node;
 if (tb_dev.flags & DEV_DIS)
@@ -173,10 +172,10 @@ if (kb_int) {
     lvl = (kb_biic.eicr >> BIECR_V_LVL) & BIECR_M_LVL;
     for (i = 0; i < NEXUS_HLVL; i++)
         if (lvl & (1u << i))
-            nexus_req[i] |= BI_NODE_BIT (node);
+            BI_REQ_SET (i, node);
     }
 if (kb_pint)
-    nexus_req[KB_IPL] |= BI_NODE_BIT (node);
+    BI_REQ_SET (KB_IPL, node);
 }
 
 /* Interrupt acknowledge (nexusA): the request at the highest level wins */
