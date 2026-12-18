@@ -57,7 +57,7 @@
 
    VAXBIs (nexus = VAXBI * 16 + node, vax_bi.h): VAXBI 0 and 1 belong to
    NBI 0 (node space 2000 0000, 2200 0000), VAXBI 2 and 3 to NBI 1 (2400
-   0000, 2600 0000), on the VAX 8820-8840 VAXBI 4 and 5 to NBI 2 (the
+   0000, 2600 0000), on the VAX 8810-8840 VAXBI 4 and 5 to NBI 2 (the
    third PBIA, 2800 0000, 2A00 0000; HW User's Guide tables 3-7, 3-8).  VAXBI 0 is always there; another VAXBI is there when
    an enabled device is on it, NBI 1 when one of its VAXBIs is.  An NBI's
    CSR1 shows its VAXBIs as present.  An address of a VAXBI or NBI that is
@@ -84,7 +84,7 @@
 #include "vax_defs.h"
 #include "vax_bi.h"
 
-#define NBI_NUM         3                               /* NBIs (8820-8840: 3) */
+#define NBI_NUM         3                               /* NBIs (8810-8840: 3) */
 #define NBIA_BASE0      0x20080000                      /* NBI 0's NBIA */
 #define NBIA_BASE(n)    (NBIA_BASE0 + ((uint32) (n) << 26)) /* NBI 1: 2408 0000 */
 #define NBIA_SIZE       0x20
@@ -161,8 +161,8 @@ REG nbi_reg[] = {
     { HRDATAD (CSR1,   nbia_csr1[0], 32, "NBI 0's NBIA control/status 1") },
     { HRDATAD (CSR0_1, nbia_csr0[1], 32, "NBI 1's NBIA control/status 0") },
     { HRDATAD (CSR1_1, nbia_csr1[1], 32, "NBI 1's NBIA control/status 1") },
-    { HRDATAD (CSR0_2, nbia_csr0[2], 32, "NBI 2's NBIA control/status 0 (8820-8840)") },
-    { HRDATAD (CSR1_2, nbia_csr1[2], 32, "NBI 2's NBIA control/status 1 (8820-8840)") },
+    { HRDATAD (CSR0_2, nbia_csr0[2], 32, "NBI 2's NBIA control/status 0 (8810-8840)") },
+    { HRDATAD (CSR1_2, nbia_csr1[2], 32, "NBI 2's NBIA control/status 1 (8810-8840)") },
     { HRDATAD (DTYPE, nbib[0].dtype, 32, "VAXBI 0's NBIB device type") },
     { HRDATAD (BICSR,   nbib[0].csr, 32, "VAXBI 0's NBIB VAXBI control/status") },
     { HRDATAD (BER,     nbib[0].ber, 32, "VAXBI 0's NBIB bus error") },
@@ -184,11 +184,11 @@ REG nbi_reg[] = {
     { HRDATAD (BER3,     nbib[3].ber, 32, "VAXBI 3's NBIB bus error") },
     { HRDATAD (IDEST3, nbib[3].idest, 32, "VAXBI 3's NBIB interrupt destination") },
     { HRDATAD (BCICSR3, nbib[3].bcic, 32, "VAXBI 3's NBIB BCI control/status") },
-    { HRDATAD (DTYPE4, nbib[4].dtype, 32, "VAXBI 4's NBIB device type (8820-8840)") },
+    { HRDATAD (DTYPE4, nbib[4].dtype, 32, "VAXBI 4's NBIB device type (8810-8840)") },
     { HRDATAD (BER4,     nbib[4].ber, 32, "VAXBI 4's NBIB bus error") },
     { HRDATAD (IDEST4, nbib[4].idest, 32, "VAXBI 4's NBIB interrupt destination") },
     { HRDATAD (BCICSR4, nbib[4].bcic, 32, "VAXBI 4's NBIB BCI control/status") },
-    { HRDATAD (DTYPE5, nbib[5].dtype, 32, "VAXBI 5's NBIB device type (8820-8840)") },
+    { HRDATAD (DTYPE5, nbib[5].dtype, 32, "VAXBI 5's NBIB device type (8810-8840)") },
     { HRDATAD (BER5,     nbib[5].ber, 32, "VAXBI 5's NBIB bus error") },
     { HRDATAD (IDEST5, nbib[5].idest, 32, "VAXBI 5's NBIB interrupt destination") },
     { HRDATAD (BCICSR5, nbib[5].bcic, 32, "VAXBI 5's NBIB BCI control/status") },
@@ -555,19 +555,19 @@ t_stat nbi_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cpt
 fprintf (st, "NMI to VAXBI adapter (NBI)\n\n");
 fprintf (st, "An NBI connects the NMI to two VAXBIs: its NBIA module's registers (CSR0,\n");
 fprintf (st, "CSR1, the vector registers BR4VR-BR7VR at +10 to +1C) are at 20080000 (NBI\n");
-fprintf (st, "0), 24080000 (NBI 1) or 28080000 (NBI 2, the 8820-8840's third PBIA), an\n");
+fprintf (st, "0), 24080000 (NBI 1) or 28080000 (NBI 2, the 8810-8840's third PBIA), an\n");
 fprintf (st, "NBIB module is node 0 of each of its VAXBIs.  There are up to four VAXBIs\n");
-fprintf (st, "on the 8800 family, six on the 8820-8840, numbered as VMS and the boot\n");
+fprintf (st, "on the 8800 family, six on the 8810-8840, numbered as VMS and the boot\n");
 fprintf (st, "(R1<6:4>) do:\n\n");
 fprintf (st, "   VAXBI 0   NBI 0, BI 0   node space 20000000 (node n at + 2000 * n)\n");
 fprintf (st, "   VAXBI 1   NBI 0, BI 1   node space 22000000\n");
 fprintf (st, "   VAXBI 2   NBI 1, BI 0   node space 24000000\n");
 fprintf (st, "   VAXBI 3   NBI 1, BI 1   node space 26000000\n");
-fprintf (st, "   VAXBI 4   NBI 2, BI 0   node space 28000000   (8820-8840)\n");
-fprintf (st, "   VAXBI 5   NBI 2, BI 1   node space 2A000000   (8820-8840)\n\n");
+fprintf (st, "   VAXBI 4   NBI 2, BI 0   node space 28000000   (8810-8840)\n");
+fprintf (st, "   VAXBI 5   NBI 2, BI 1   node space 2A000000   (8810-8840)\n\n");
 fprintf (st, "VAXBI 0 is always there; another VAXBI is there when a device is on it\n");
 fprintf (st, "(an NBI when one of its VAXBIs is).  A BI device is moved with SET dev\n");
-fprintf (st, "BI=b (VAXBI 0-3, 8820-8840 0-5; it keeps its node) and SET dev NODE=n\n");
+fprintf (st, "BI=b (VAXBI 0-3, 8810-8840 0-5; it keeps its node) and SET dev NODE=n\n");
 fprintf (st, "(1-15, on its VAXBI); a device on a VAXBI the model does not have stops\n");
 fprintf (st, "the run with a message.  SHOW NBI NODES lists the nodes of every VAXBI\n");
 fprintf (st, "that is there.  VMS's SYSGEN SHOW/ADAPTER numbers them as nexus VAXBI *\n");

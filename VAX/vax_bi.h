@@ -236,7 +236,7 @@ extern uint32 nexus_req[NEXUS_HLVL][BI_REQ_WORDS];
 
 #if (BI_NUM > 1)
 #define BI_MTAB_BI      { MTAB_XTD|MTAB_VDV|MTAB_VALR|MTAB_NMO, 0, "BI", "BI=b", \
-                          &bi_set_bi, &bi_show_bi, NULL, "VAXBI number of the device (b / 2 = NBI, b % 2 = its BI; 0-3, 8820-8840 0-5)" },
+                          &bi_set_bi, &bi_show_bi, NULL, "VAXBI number of the device (b / 2 = NBI, b % 2 = its BI; 0-3, 8810-8840 0-5)" },
 #else
 #define BI_MTAB_BI
 #endif

@@ -26,6 +26,8 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   18-Dec-2026  Ulli    MOD_8810 (Polarstar, 1 CPU); Nautilus/Polarstar
+                        names in the comments
    18-Dec-2026  Ulli    VAX 8820-8840: models, SID type 17, KA_NUM 4,
                         six VAXBIs, NICTRL<2>
    17-Dec-2026  Ulli    First version (phases 2 and 3 of docs/VAX8800_plan.md):
@@ -64,11 +66,11 @@
    <22:16> hardware revision, <15:0> system serial number */
 
 #define VAX8800_SID     (6 << 24)                       /* system ID: 8NN */
-#define VAX8840_SID     (0x11 << 24)                    /* VAX 8820-8840: type 17 */
-#define SID_V_CPUN      22                              /* 8820-8840: CPU number */
+#define VAX8840_SID     (0x11 << 24)                    /* VAX 8810-8840: type 17 */
+#define SID_V_CPUN      22                              /* 8810-8840: CPU number */
                                                         /* <23:22> (VMS V5.5
                                                            SYSLOA8PS) */
-#define SID_V_REV8840   16                              /* 8820-8840 revision: */
+#define SID_V_REV8840   16                              /* 8810-8840 revision: */
 #define SID_M_REV8840   0x3F                            /* <21:16> (decided by
                                                            Claude, for review: VMS
                                                            compares <21:15> of the
@@ -81,7 +83,11 @@
 #define CON_HLTPIN      0x0200                          /* external CPU halt */
 #define CON_HLTINS      0x0600                          /* HALT instruction */
 
-/* System models (SET CPU MODEL=) */
+/* System models (SET CPU MODEL=): the first generation, code name
+   Nautilus (SID type 6, PRO console): 8500, 8550, 8700, 8800 (renamed
+   8810N and 8820N when the second generation came out); the second
+   generation, Polarstar (SID type 17, MicroVAX II console): 8810, 8820,
+   8830, 8840 with 1 to 4 CPUs */
 
 #define MOD_8800        0                               /* 2 CPUs, big cabinet */
 #define MOD_8700        1                               /* 1 CPU, big cabinet */
@@ -90,7 +96,10 @@
 #define MOD_8820        4                               /* VAX 8820: 2 CPUs */
 #define MOD_8830        5                               /* VAX 8830: 3 CPUs */
 #define MOD_8840        6                               /* VAX 8840: 4 CPUs */
-#define MOD_IS_8840(m)  ((m) >= MOD_8820)               /* 8820-8840 ("Polaris") */
+#define MOD_8810        7                               /* VAX 8810: 1 CPU */
+#define MOD_IS_8840(m)  ((m) >= MOD_8820)               /* Polarstar: 8810-8840; the */
+                                                        /* Nautilus models (8500-8800)
+                                                           are below MOD_8820 */
 extern int32 sys_model;
 
 /* Machine check (Vol. 1 I-4-17): codes are this simulator's micro-PC
@@ -120,7 +129,7 @@ extern int32 sys_model;
 
 /* Nexus constants: a VAXBI node is nexus BI * 16 + node (vax_bi.h), for
    up to two NBIs with two VAXBIs each on the 8800 family, three on the
-   8820-8840 (HW User's Guide table 3-8): VAXBI 0 = NBI 0 BI 0 (2000 0000),
+   8810-8840 (HW User's Guide table 3-8): VAXBI 0 = NBI 0 BI 0 (2000 0000),
    1 = NBI 0 BI 1 (2200 0000), 2 = NBI 1 BI 0 (2400 0000), 3 = NBI 1 BI 1
    (2600 0000) (Vol. 1 I-3-9), 4 = NBI 2 BI 0 (2800 0000), 5 = NBI 2 BI 1
    (2A00 0000).  nexus_req: one 32-bit word per NBI and level */
@@ -130,7 +139,7 @@ extern int32 sys_model;
 #define KA_NUM          4                               /* CPUs: 0 the primary (8800: */
                                                         /* left), 1 the 8800's right
                                                            CPU or CPU 1 of an
-                                                           8820-8840, 2-3 CPUs of an
+                                                           8810-8840, 2-3 CPUs of an
                                                            8830/8840 */
                                                         /* 1 the secondary (right, 8800) */
 #define MCTL_NUM        1                               /* memory controllers */
@@ -164,7 +173,7 @@ extern int32 sys_model;
 #define NICTRL_NBI0     0x80                            /* NMI device 0 (NBI 0) */
 #define NICTRL_NBI1     0x40                            /* NMI device 1 (NBI 1) */
 #define NICTRL_MEM      0x20                            /* memory, NMI fault */
-#define NICTRL_NBI2     0x04                            /* 8820-8840: NBI 2 (VMS */
+#define NICTRL_NBI2     0x04                            /* 8810-8840: NBI 2 (VMS */
                                                         /* V5.5 writes E4 on an
                                                            8840, E0 on an 8800;
                                                            decided by Claude, for
@@ -219,7 +228,7 @@ int32 con_config_word (void);                           /* F0D answer */
 #define CONF_SINGLE     0x08                            /* single CPU */
 #define CONF_LEFTPRIM   0x40                            /* left CPU is primary */
 #define CONF_B7         0x80                            /* see con_config_word */
-#define CONF_V_PRIM8840 6                               /* 8820-8840: <3:0> CPUs */
+#define CONF_V_PRIM8840 6                               /* 8810-8840: <3:0> CPUs */
                                                         /* available, <7:6> the
                                                            primary's CPU number
                                                            (VMS V5.5 SYSLOA8PS) */
@@ -241,7 +250,7 @@ void cpu_boot_cpu (int32 n);                            /* console starts CPU n 
 /* CPU */
 
 #define CPU_MODEL_MODIFIERS                                                                     \
-                        { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={8800|8700|8550|8500|8820|8830|8840}",         \
+                        { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={8800|8820N|8700|8810N|8550|8500|8810|8820|8830|8840}",         \
                               &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
                         { MTAB_XTD|MTAB_VDV, 0, "SERIAL", "SERIAL=n",                           \
                               &cpu_set_serial, &cpu_show_serial, NULL, "Set/Display the system serial number (SID<15:0>)" }, \

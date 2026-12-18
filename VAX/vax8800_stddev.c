@@ -93,7 +93,7 @@
 #define COMM_TOYRD      0x8                             /* read TOY */
 #define COMM_TOYWR      0x9                             /* write TOY */
 #define COMM_GETCONF    0xD                             /* get configuration */
-#define COMM_BOOTCPU    0x14                            /* 8820-8840: boot CPU n, */
+#define COMM_BOOTCPU    0x14                            /* 8810-8840: boot CPU n, */
                                                         /* 14 + n (VMS V5.5
                                                            SYSLOA8PS's START/CPU) */
 #define MSG_CSA1        0x10                            /* CSA1 status */
@@ -625,7 +625,7 @@ switch (id) {
             cpu_boot_other ();
             break;
 
-        case COMM_BOOTCPU: case COMM_BOOTCPU + 1:       /* 8820-8840: boot CPU n */
+        case COMM_BOOTCPU: case COMM_BOOTCPU + 1:       /* 8810-8840: boot CPU n */
         case COMM_BOOTCPU + 2: case COMM_BOOTCPU + 3:
             if (MOD_IS_8840 (sys_model)) {
                 cpu_boot_cpu (dat - COMM_BOOTCPU);
@@ -1022,7 +1022,7 @@ tmr_nicr = val;
 }
 
 /* The secondary CPUs' interval timers (CPU 1 of a VAX 8800, CPUs 1-3 of
-   a VAX 8820-8840): the same registers, one unit per CPU in the device
+   a VAX 8810-8840): the same registers, one unit per CPU in the device
    TMR1 (unit n-1 for CPU n); their ticks follow the host clock (no
    calibration of their own: the primary's TMR calibrates).  The state is
    kept per CPU number (index 0 unused) */
