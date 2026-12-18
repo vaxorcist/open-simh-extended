@@ -402,6 +402,16 @@ fprintf (st, "A BI device's interrupt reaches the CPU when the NBIA's interrupt 
 fprintf (st, "(CSR0<21>) and the CPU's NICTRL<7> are set; the vector comes from an IDENT\n");
 fprintf (st, "and gets the NBIA's vector offset (CSR0<14:10>).  One NBI with one VAXBI\n");
 fprintf (st, "is simulated so far.\n\n");
+fprintf (st, "The VAXBI devices are those of the VAX 8200 simulator:\n\n");
+fprintf (st, "   KDB    KDB50 disk controller (enabled, node 4)\n");
+fprintf (st, "   UBA    DWBUA VAXBI to Unibus adapter (enabled, node 1) with the\n");
+fprintf (st, "          Unibus devices (RQ, TQ, TS, RL, DZ, VH, LPT, XU, ...); its\n");
+fprintf (st, "          Unibus window is the node window at 20400000 + 40000 * node\n");
+fprintf (st, "   DMB    DMB32 multiplexer (disabled, node 5)\n");
+fprintf (st, "   TB     KLESI-B tape adapter with a TU81 (disabled, node 6)\n");
+fprintf (st, "   ET     DEBNA Ethernet adapter (disabled, node 7)\n\n");
+fprintf (st, "Each BI device has SET dev NODE=n.  The BI devices request their\n");
+fprintf (st, "interrupts from the NBIB (node 0), as VMS expects on the 8800 family.\n\n");
 fprintf (st, "SET NBI DEBUG=REG traces the register accesses, DEBUG=INT the vectors.\n\n");
 fprint_show_help (st, dptr);
 fprint_reg_help (st, dptr);

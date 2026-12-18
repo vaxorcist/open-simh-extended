@@ -927,6 +927,8 @@ fprintf (st, "   sim> BOOT KDBn{/R5:flags}            boot from disk n of the KD
 fprintf (st, "   sim> BOOT CSn{/R5:flags}             boot from console disk n (0: CSA1,\n");
 fprintf (st, "                                        1: CSA2, 2: CSA3)\n\n");
 fprintf (st, "SIMH's built-in VMB and the console's VMB.EXE both boot VMS on the VAX\n");
-fprintf (st, "8800 family.  SHOW NBI NODES lists the VAXBI nodes.\n\n");
+fprintf (st, "8800 family.  SHOW NBI NODES lists the VAXBI nodes; HELP NBI lists the\n");
+fprintf (st, "VAXBI devices (KDB50, DWBUA with its Unibus devices, DMB32, KLESI-B,\n");
+fprintf (st, "DEBNA).\n\n");
 return SCPE_OK;
 }

@@ -641,8 +641,31 @@ add_simulator(vax8800
         vax8800_nbi.c
         vax_bi.c
         vax_bi_dma.c
-        ${PDP11D}/pdp11_io_lib.c
+        vax820_uba.c
+        vax820_klesib.c
+        vax_debna.c
+        vax_dmb.c
+        vax_combo_lib.c
+        vax_dmf.c
+        vax_uw.c
+        ${PDP11D}/pdp11_rl.c
         ${PDP11D}/pdp11_rq.c
+        ${PDP11D}/pdp11_ts.c
+        ${PDP11D}/pdp11_dz.c
+        ${PDP11D}/pdp11_lp.c
+        ${PDP11D}/pdp11_tq.c
+        ${PDP11D}/pdp11_xu.c
+        ${PDP11D}/pdp11_ry.c
+        ${PDP11D}/pdp11_cr.c
+        ${PDP11D}/pdp11_hk.c
+        ${PDP11D}/pdp11_vh.c
+        ${PDP11D}/pdp11_dmc.c
+        ${PDP11D}/pdp11_td.c
+        ${PDP11D}/pdp11_tc.c
+        ${PDP11D}/pdp11_rk.c
+        ${PDP11D}/pdp11_io_lib.c
+        ${PDP11D}/pdp11_ch.c
+        ${PDP11D}/pdp11_dup.c
     INCLUDES
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${PDP11D}
