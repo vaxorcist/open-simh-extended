@@ -28,6 +28,8 @@
 
    nmi          NMI bus (the CPU's view of the system: IPRs, NMI errors)
 
+   18-Dec-2026  Ulli    Polarstar VAX 8810 (1 CPU); MODEL=8820N/8810N, the
+                        later names of the Nautilus 8800/8700
    18-Dec-2026  Ulli    VAX 8820-8840 (phase 8, docs/VAX8840_design.md):
                         MODEL=8820/8830/8840, SID type 17 with the CPU
                         number in <23:22>, up to 4 CPUs (cpu_boot_cpu),
@@ -286,7 +288,7 @@ return 0;
 }
 
 /* SID: 8800 family: type 6, left CPU bit, revision, serial number;
-   8820-8840: type 17, the CPU's number in <23:22>, revision, serial
+   8810-8840: type 17, the CPU's number in <23:22>, revision, serial
    number */
 
 int32 cpu_sid (void)
@@ -461,7 +463,7 @@ else {                                                  /* read: mchk */
     }
 }
 
-/* VAX 8820-8840: the NMI Bus Windows (NBW 0 at 3800 0000, NBW 1 at
+/* VAX 8810-8840: the NMI Bus Windows (NBW 0 at 3800 0000, NBW 1 at
    3A00 0000), as far as VMS V5.5 (SYSLOA8PS) and the console's boot
    command files (HW User's Guide, examples 2-2, 2-4, 2-5) use them:
 
@@ -565,7 +567,7 @@ int32 val;
 
 if (ADDR_IS_MCTL (pa))                                  /* memory controller? */
     return mctl_rd (pa);
-if (nbw_rd (pa, &val))                                  /* 8820-8840 NBW? */
+if (nbw_rd (pa, &val))                                  /* 8810-8840 NBW? */
     return val;
 if (nbi_is_nbia (pa))                                   /* NBIA registers? */
     return nbia_rd (pa);
@@ -597,7 +599,7 @@ if (ADDR_IS_MCTL (pa)) {                                /* memory controller? */
     mctl_wr (pa, val, lnt);
     return;
     }
-if (nbw_wr (pa, val, lnt))                              /* 8820-8840 NBW? */
+if (nbw_wr (pa, val, lnt))                              /* 8810-8840 NBW? */
     return;
 if (nbi_is_nbia (pa)) {                                 /* NBIA registers? */
     nbia_wr (pa, val, lnt);
@@ -877,16 +879,19 @@ t_stat cpu_set_model (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
 if (cptr == NULL)
     return SCPE_ARG;
-if (strcmp (cptr, "8800") == 0)
-    sys_model = MOD_8800;
+if ((strcmp (cptr, "8800") == 0) || (strcmp (cptr, "8820N") == 0))
+    sys_model = MOD_8800;                               /* 8820N: the 8800's later */
+else if (strcmp (cptr, "8810") == 0)                    /* name */
+    sys_model = MOD_8810;
 else if (strcmp (cptr, "8820") == 0)
     sys_model = MOD_8820;
 else if (strcmp (cptr, "8830") == 0)
     sys_model = MOD_8830;
 else if (strcmp (cptr, "8840") == 0)
     sys_model = MOD_8840;
-else if (strcmp (cptr, "8700") == 0)
-    sys_model = MOD_8700;
+else if ((strcmp (cptr, "8700") == 0) || (strcmp (cptr, "8810N") == 0))
+    sys_model = MOD_8700;                               /* 8810N: the 8700's later */
+                                                        /* name */
 else if (strcmp (cptr, "8550") == 0)
     sys_model = MOD_8550;
 else if (strcmp (cptr, "8500") == 0)
@@ -898,7 +903,7 @@ return SCPE_OK;
 
 t_stat cpu_print_model (FILE *st)
 {
-static const char *names[] = { "8800", "8700", "8550", "8500", "8820", "8830", "8840" };
+static const char *names[] = { "8800", "8700", "8550", "8500", "8820", "8830", "8840", "8810" };
 
 fprintf (st, "VAX %s", names[sys_model]);
 return SCPE_OK;
@@ -944,6 +949,7 @@ int32 cpu_count (void)                                  /* CPUs of the model */
 switch (sys_model) {
     case MOD_8800: case MOD_8820: return 2;
     case MOD_8830: return 3;
+    case MOD_8810: return 1;
     case MOD_8840: return 4;
     default: return 1;
     }
@@ -951,7 +957,7 @@ switch (sys_model) {
 
 int32 con_config_word (void)
 {
-if (MOD_IS_8840 (sys_model))                            /* 8820-8840: <3:0> CPUs */
+if (MOD_IS_8840 (sys_model))                            /* 8810-8840: <3:0> CPUs */
     return ((1 << cpu_count ()) - 1) |                  /* there, <7:6> the */
            (0 << CONF_V_PRIM8840);                      /* primary: CPU 0 */
 switch (sys_model) {
@@ -1049,18 +1055,23 @@ sim_debug (NMIDEB_IPR, &nmi_dev, "CPU %d halted, code %X, PC %08X\n", cpu, code,
 t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 {
 fprintf (st, "Initial memory size is 32MB.\n\n");
-fprintf (st, "The CPU is one of the VAX 8800 family (KA88) or a VAX 8820-8840, set by\n");
-fprintf (st, "SET CPU MODEL=\n\n");
-fprintf (st, "   8800        2 CPUs, SID type 6     8820   2 CPUs, SID type 17\n");
-fprintf (st, "   8700        1 CPU (the default)    8830   3 CPUs\n");
-fprintf (st, "   8550, 8500  1 CPU                  8840   4 CPUs\n\n");
-fprintf (st, "The model gives the SID (8800 family: the left CPU bit <23>; 8820-8840:\n");
+fprintf (st, "The CPU is one of the VAX 8800 family (KA88), set by SET CPU MODEL=.  Its\n");
+fprintf (st, "first generation, \"Nautilus\" (SID type 6, PRO console), and its second,\n");
+fprintf (st, "\"Polarstar\" (SID type 17, MicroVAX II console):\n\n");
+fprintf (st, "   Nautilus                             Polarstar\n");
+fprintf (st, "   8800 or 8820N  2 CPUs                8810   1 CPU\n");
+fprintf (st, "   8700 or 8810N  1 CPU (the default)   8820   2 CPUs\n");
+fprintf (st, "   8550, 8500     1 CPU                 8830   3 CPUs\n");
+fprintf (st, "                                        8840   4 CPUs\n\n");
+fprintf (st, "8820N and 8810N are the names the 8800 and the 8700 got when Polarstar\n");
+fprintf (st, "came out; they set the same models (SHOW CPU says 8800, 8700).\n\n");
+fprintf (st, "The model gives the SID (Nautilus: the left CPU bit <23>; Polarstar:\n");
 fprintf (st, "type 17 with the CPU number in <23:22>) and the configuration the console\n");
 fprintf (st, "reports to VMS.  CPU 0 is the primary; the console starts the others when\n");
 fprintf (st, "VMS asks for it (START/CPU, multiprocessing); the CPUs take turns of\n");
-fprintf (st, "QUANTUM instructions on the host.  The 8820-8840 need VMS V5 (VMS V5.5:\n");
-fprintf (st, "SYSLOA8PS), interrupt each other through the NMI Bus Window (NBW) and\n");
-fprintf (st, "have up to three NBIs with six VAXBIs.  The VAXBI: HELP NBI.\n\n");
+fprintf (st, "QUANTUM instructions on the host.  Polarstar needs VMS V5 (VMS V5.5:\n");
+fprintf (st, "SYSLOA8PS); its CPUs interrupt each other through the NMI Bus Window\n");
+fprintf (st, "(NBW), and it has up to three NBIs with six VAXBIs.  The VAXBI: HELP NBI.\n\n");
 fprintf (st, "   sim> SET CPU SERIAL=n                system serial number in the SID\n");
 fprintf (st, "                                        (decimal 0-65535)\n");
 fprintf (st, "   sim> SET CPU VMB=file                boot with this VMB.EXE (e.g. the\n");
