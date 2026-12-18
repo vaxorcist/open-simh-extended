@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/VAX8800_plan.md  v9, 2026-12-18 (v9: CS sizes (known issue 209), patch 40 v2; v8: phases 4-7: section 14 (what was built, tests, findings, decisions by Claude for review, what is still open); v7: phases 2 and 3 done, section 13: what was built, tests, findings (CSR1 decode RAM, IPR 88, EVKAA, VMB LBN length), decisions by Claude for review; v6: v6: phase 0 results, section 12: values of section 3 checked on the page images, NBIA registers, MCSTS/REVR1 conflicts, memory controller CSRs; v5: phase 1 written up in docs/VAX8800_console_design.md v1 (section 6 here updated), Ulli's multiprocessing key tape for phase 6; v4: known issue 206 (the number 186 was taken by the CI-Mulligan cases in the project copy); notes branch known issues brought up to the project's v116; v3: section 11 readiness check (material, tools, push access) and Ulli's answers on the V4.7 disk, patches and absence; v2: Ulli's decisions D-1..D-9 recorded in section 9; v1: first plan for a VAX 8800 family simulator, from the four DEC manuals, DTJ Vol. 1 No. 4 and Ulli's eight console/diagnostic RX50 images) -->
+<!-- open-simh-extended/docs/VAX8800_plan.md  v10, 2026-12-18 (v10: section 15: second VAXBI and second NBI, the DECnet pair test (blocked: no DECnet license on the V4.7 disk), integration branch, SYSLOA8PS for phase 8; v9: CS sizes (known issue 209), patch 40 v2; v8: phases 4-7: section 14 (what was built, tests, findings, decisions by Claude for review, what is still open); v7: phases 2 and 3 done, section 13: what was built, tests, findings (CSR1 decode RAM, IPR 88, EVKAA, VMB LBN length), decisions by Claude for review; v6: v6: phase 0 results, section 12: values of section 3 checked on the page images, NBIA registers, MCSTS/REVR1 conflicts, memory controller CSRs; v5: phase 1 written up in docs/VAX8800_console_design.md v1 (section 6 here updated), Ulli's multiprocessing key tape for phase 6; v4: known issue 206 (the number 186 was taken by the CI-Mulligan cases in the project copy); notes branch known issues brought up to the project's v116; v3: section 11 readiness check (material, tools, push access) and Ulli's answers on the V4.7 disk, patches and absence; v2: Ulli's decisions D-1..D-9 recorded in section 9; v1: first plan for a VAX 8800 family simulator, from the four DEC manuals, DTJ Vol. 1 No. 4 and Ulli's eight console/diagnostic RX50 images) -->
 # VAX 8800 simulator: implementation plan (v1)
 
 Plan for a new simulator of the VAX 8800 family ("Nautilus": 8500, 8550, 8700, 8800; later the "Polaris" 8820/8830/8840) in `vaxorcist/open-simh-extended`. Nothing is implemented yet. Every decision marked **D-n** is Ulli's (section 9).
@@ -234,3 +234,31 @@ NBIB device type FFFF at power-up (VMS writes 0106); a BI access to an empty nod
 - **Second NBI and second VAXBI** (NBI 1 at 2408 0000, BI 1's node space, nexus numbers above 15): not built. VMB and VMS probe NBI 1 and handle its absence; everything tested runs on one NBI with one BI. It touches the shared `vax_bi.c` (one BI per simulator) and the 8200 regressions; proposed as its own step.
 - **DECnet pair 8800 - MicroVAX II** over the DEBNA: not run (DEBNA only autoconfigured on the 8800 so far); DMB32 lines not exercised.
 - Patch files `patches/opensimh_39_bi_shared_v1.patch` (1 commit) and `patches/opensimh_40_vax8800_v2.patch` (8 commits; v2 adds commit 3d52894: SHOW CS2 "size of the attached file", DETACH restores the CS sizes, known issue 209), from `git format-patch`; they apply to `ka820-toy` with `git am --keep-cr` (CRLF sources) and give exactly the branch `vax8800`.
+
+## 15. Phase 7 completed: second VAXBI and second NBI (2026-12-18)
+
+Ulli's choice (2026-12-18): finish phase 7, then phase 8 with the 8820/8830/8840.
+
+### What was built (commit 0f7a593, patch 40 v3)
+- Four VAXBIs as VMS and the boot number them: VAXBI 0 = NBI 0 BI 0 (node space 2000 0000), 1 = NBI 0 BI 1 (2200 0000), 2 = NBI 1 BI 0 (2400 0000), 3 = NBI 1 BI 1 (2600 0000). A BI device's DIB base address is its nexus, VAXBI * 16 + node: the same number as VMB's R1 (<5:4> BI, <3:0> node) and VMS's nexus in SYSGEN SHOW/ADAPTER.
+- `SET dev BI=b` for KDB, UBA, DMB, ET, TB (`BI_MTAB_BI` in `vax_bi.h`, carried out by the device's own SET NODE routine); `SET dev NODE=n` keeps the device's VAXBI. The VAX 8200 has no BI setting (one VAXBI).
+- A VAXBI is there when a device is on it (VAXBI 0 always), NBI 1 when one of its VAXBIs is; no separate SET command (decided by Claude, for review). An address of a VAXBI or NBI that is not there gets no NMI response (NMI timeout), as before.
+- NBIA 1 at 2408 0000; NBIA CSR1 shows the VAXBIs present; NICTRL<6> enables NBI 1; the IDENT's vector gets the NBIA's offset and the VAXBI's number on its NBI in bit 9; with requests from both NBIs at one level NBI 0 is served first (decided by Claude, for review); an NBIB at node 0 of every VAXBI there; CSR1 adapter init resets that NBI only (before: all NBI state and every BI request).
+- Shared code: the configuration rules (KLESI-B, DEBNA, storage options, realism) per VAXBI; SHOW NBI NODES lists every VAXBI there; known issue 210 (a missing line end) fixed on the way.
+
+### Tests (workspace copies of Ulli's disks)
+- V4.7 boots from a KDB50 on VAXBI 0, 1 and 2 (console VMB and built-in VMB), SHUTDOWN completes.
+- V4.7, MODEL=8800, KDB50 and DMB32 on VAXBI 1, DEBNA on VAXBI 2, KLESI-B on VAXBI 3: SYSGEN SHOW/ADAPTER lists NBIB adapters at nexus 0, 16, 32, 48, KDB50 20, DMB32 21, DEBNA 39, LESI 54; AUTOCONFIGURE ALL finds DUB0, TXA0-7, ETA0, PTB0/MUB0 and the Unibus devices.
+- V5.5 SMP with the KDB50 on VAXBI 3: both CPUs RUN, SHUTDOWN completes.
+- Regressions: vax8200 vax-diag (EVKAB, EVKAC) and V4.7 boot/SHUTDOWN, MicroVAX 3900 EHKAA, VAX-11/780 diagnostics.
+
+### DECnet pair 8800 - MicroVAX II: blocked
+`tests/debna/p2_8800.sh` (with `p2_8800.ini`, `p2_mv2_8800.ini`) runs VMS V4.7 on the 8800 (DEBNA, optionally on another VAXBI) and on a MicroVAX II (DELQA) from two copies of Ulli's VMS047_1.R81, linked by UDP. DECnet starts on both sides, but `SET CIRCUIT ... STATE ON` ends with `%SYSTEM-F-NOLICENSE, operation requires software license` on both, the MicroVAX II included: this disk (the RA82 CI cluster disk) has no DECnet license. (Also found: STARTNET insists that the DECnet node name is the VAXcluster node name, VAX1 = 1.1 on this disk; the MicroVAX II copy is booted with SCSNODE MV2, SCSSYSTEMID 1026.) The 8200 DEBNA tests of November used the other disks (VMS047_1.R81 as RA81, VMS047.R81); needed from Ulli: one of those, or the DECnet license for this disk.
+
+### Integration branch
+`integration` (the default branch) carries the VAX 8800 since 2026-12-18 (all commits of `bi-shared` and `vax8800`, README v16/v17), checked there with vax8800/vax8200 boot and SHUTDOWN and the diagnostics of the 8200, 780 and 3900. Ulli asked only why it was not there; the merge was done without his asking for it.
+
+### Phase 8 (VAX 8820/8830/8840): first facts
+- VMS V5.5 has a separate SYSLOA8PS.EXE for these machines; its SYSLOA8NN is for the 8800 family with CPU$C_8NN_CPUS = 2. VMS's model codes (SYS.STB): PR$_SID_TYP8NN 6, PR$_XSID_N8800 0, N8700 1, N2 2, N3 3, N4 4, N5 5, N8550 6, N8500 7, N8NNN -1.
+- HW User's Guide: up to 3 PBIAs (2x08 0000, x = 0, 4, 8) with 6 VAXBIs, PMCL with 1-8 MAR64, 4 CPUs, a MicroVAX II console through the CIM.
+- Next: SYSLOA8PS (V5.5, facts only) for the console, the SID, the PBIA and the PMCL as VMS sees them.

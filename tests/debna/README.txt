@@ -1,4 +1,4 @@
-open-simh-extended/tests/debna/README.txt  v2 (2026-11-17; v2: VMS V5.5 test p55_8200.ini, p2.sh v3)
+open-simh-extended/tests/debna/README.txt  v3 (2026-12-18; v3: VAX 8800 pair p2_8800.*; v2: v2: VMS V5.5 test p55_8200.ini, p2.sh v3)
 
 Tests of the DEBNA VAXBI Ethernet adapter (device ET, patch 10) on the
 VAX 8200/8300 with VMS V4.7.  The 8200 boots from the KDB50 (a copy of
@@ -24,6 +24,14 @@ Files
   p55_8200.ini  P2 with VMS V5.5 on the 8200 (VMS055.R82, Ulli's RA82 image,
                 SYSTEM without a password; line/circuit BNA-0; the partner
                 addressed as 1.2 / node number 1026); known issues 74, 75
+  p2_8800.ini   the P2 test on a VAX 8800 (node VAX1 = 1.1, line BNT-0;
+                the DEBNA on VAXBI $DEBNA_BI), against
+  p2_mv2_8800.ini a MicroVAX II from another copy of the same disk
+                (SCSNODE MV2 = 1.2, line QNA-0)
+  p2_8800.sh    runs that pair: p2_8800.sh BIN VMS047_1.R81 [workdir] [VAXBI]
+                (2026-12-18: blocked, %SYSTEM-F-NOLICENSE on both sides
+                with the RA82 CI cluster disk VMS047_1.R81: no DECnet
+                license on it)
   p2.sh         runs P2, P3 or the V5.5 test: both simulators, then
                 PASS/FAIL (v3: the 8200 disk keeps its file name)
 
