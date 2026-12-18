@@ -24,6 +24,11 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   18-Dec-2026  Ulli    Several VAXBIs (VAX 8800 family: four): a BI device's
+                        DIB base address is its nexus, BI * 16 + node;
+                        SET dev BI=b; the configuration rules per VAXBI;
+                        SHOW BI NODES per VAXBI; line end after its last
+                        line (known issue 210)
    17-Dec-2026  Ulli    Moved here from vax820_bi.c (docs/VAX8800_plan.md,
                         decision D-6): the VAXBI node dispatch (register
                         read/write, the device's own vector at IDENT), the
@@ -176,15 +181,103 @@ for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {
     if ((dptr == skip) || !(dptr->flags & DEV_NEXUS) ||
         (dptr->flags & DEV_DIS) || (dibp == NULL))
         continue;
-    if ((int32) (dibp->ba & 0xF) == node)
+    if ((int32) (dibp->ba & BI_NEXUS_MASK) == node)
         return dptr;
     }
+if ((bi_host.host_node != NULL) &&                      /* the model's own node */
+    ((dptr = bi_host.host_node (node)) != NULL) && (dptr != skip))
+    return dptr;                                        /* (NBIB of VAXBI 1-3) */
 return NULL;
+}
+
+/* bi_present: a VAXBI is there if it is VAXBI 0 or an enabled device sits
+   on it (VAX 8800 family: VAXBI 1-3 come with the devices put on them,
+   SET dev BI=b) */
+
+t_bool bi_present (int32 bi)
+{
+int32 i;
+DEVICE *dptr;
+DIB *dibp;
+
+if (bi == 0)
+    return TRUE;
+for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {
+    dibp = (DIB *) dptr->ctxt;
+    if ((dptr == bi_host.mem_dev) || !(dptr->flags & DEV_NEXUS) ||
+        (dptr->flags & DEV_DIS) || (dibp == NULL))
+        continue;
+    if (BI_NEXUS_BI ((int32) (dibp->ba & BI_NEXUS_MASK)) == bi)
+        return TRUE;
+    }
+return FALSE;
+}
+
+/* bi_fprint_node: "node=n", or with several VAXBIs "BI=b, node=n" */
+
+void bi_fprint_node (FILE *st, int32 nexus)
+{
+if (BI_NUM > 1)
+    fprintf (st, "BI=%d, node=%d", BI_NEXUS_BI (nexus), BI_NEXUS_NODE (nexus));
+else
+    fprintf (st, "node=%d", nexus);
+}
+
+/* SET dev BI=b: the device's own NODE routine (its NODE entry in the MTAB)
+   is called with its present node; bi_get_node then puts the node on VAXBI
+   b (bi_target) */
+
+static int32 bi_target = -1;                            /* SET dev BI=b running */
+
+t_stat bi_set_bi (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+DEVICE *dptr = find_dev_from_unit (uptr);
+DIB *dibp;
+MTAB *mptr;
+char nbuf[8];
+int32 b;
+t_stat r;
+
+if ((dptr == NULL) || ((dibp = (DIB *) dptr->ctxt) == NULL))
+    return SCPE_IERR;
+if (!(dptr->flags & DEV_NEXUS))                         /* (an RQ sharing the */
+    return sim_messagef (SCPE_NOFNC, "%s is not a VAXBI device\n", dptr->name);  /* KDB's table) */
+if ((cptr == NULL) || (*cptr == 0))
+    return sim_messagef (SCPE_ARG, "%s: BI=b expected (VAXBI 0-%d)\n", dptr->name, BI_NUM - 1);
+b = (int32) get_uint (cptr, 10, BI_NUM - 1, &r);
+if (r != SCPE_OK)
+    return sim_messagef (SCPE_ARG, "%s: the VAXBI number is 0 to %d\n", dptr->name, BI_NUM - 1);
+for (mptr = dptr->modifiers; (mptr != NULL) && (mptr->mask != 0); mptr++) {
+    if ((mptr->mstring != NULL) && (strncmp (mptr->mstring, "NODE", 4) == 0) &&
+        (mptr->valid != NULL))
+        break;
+    }
+if ((mptr == NULL) || (mptr->mask == 0))
+    return SCPE_IERR;
+snprintf (nbuf, sizeof (nbuf), "%d", BI_NEXUS_NODE ((int32) (dibp->ba & BI_NEXUS_MASK)));
+bi_target = b;
+r = mptr->valid (uptr, mptr->match, nbuf, mptr->desc);
+bi_target = -1;
+return r;
+}
+
+t_stat bi_show_bi (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+DEVICE *dptr = find_dev_from_unit (uptr);
+DIB *dibp;
+
+if ((dptr == NULL) || ((dibp = (DIB *) dptr->ctxt) == NULL))
+    return SCPE_IERR;
+if (!(dptr->flags & DEV_NEXUS))
+    return sim_messagef (SCPE_NOFNC, "%s is not a VAXBI device\n", dptr->name);
+fprintf (st, "BI=%d\n", BI_NEXUS_BI ((int32) (dibp->ba & BI_NEXUS_MASK))); /* (named only: NMO) */
+return SCPE_OK;
 }
 
 /* bi_get_node: SET dev NODE=n (decimal 0-15, or a hex digit A-F as in
    DEC's documents); refused when an enabled device or a present memory
-   board has the node */
+   board has the node.  The node stays on the device's VAXBI (SET dev BI=b:
+   on VAXBI b); *node is the nexus, BI * 16 + node */
 
 t_stat bi_get_node (CONST char *cptr, DEVICE *dptr, int32 unit, int32 *node)
 {
@@ -202,12 +295,23 @@ if ((cptr == NULL) || (*cptr == 0))
 if ((cptr[1] == 0) && isxdigit ((unsigned char) cptr[0]) && isalpha ((unsigned char) cptr[0]))
     n = 10 + (toupper ((unsigned char) cptr[0]) - 'A');
 else {
-    n = (int32) get_uint (cptr, 10, NEXUS_NUM - 1, &r);
+    n = (int32) get_uint (cptr, 10, 15, &r);
     if (r != SCPE_OK)
         return sim_messagef (SCPE_ARG, "%s: the VAXBI node is 0 to 15 (or A to F)\n", who);
     }
+if (bi_target >= 0)                                     /* SET dev BI=b */
+    n = (bi_target << 4) | n;
+else if ((unit < 0) && (dptr->ctxt != NULL))            /* stays on its VAXBI */
+    n = (int32) (((DIB *) dptr->ctxt)->ba & BI_NEXUS_MASK & ~0xF) | n;
 owner = bi_node_owner (n, dptr, unit, &ou);
 if (owner != NULL) {
+    if (BI_NUM > 1) {
+        if (ou >= 0)
+            return sim_messagef (SCPE_ARG, "%s: node %d of VAXBI %d is in use by %s%d\n",
+                                 who, BI_NEXUS_NODE (n), BI_NEXUS_BI (n), owner->name, ou);
+        return sim_messagef (SCPE_ARG, "%s: node %d of VAXBI %d is in use by %s\n",
+                             who, BI_NEXUS_NODE (n), BI_NEXUS_BI (n), owner->name);
+        }
     if (ou >= 0)
         return sim_messagef (SCPE_ARG, "%s: VAXBI node %d is in use by %s%d\n",
                              who, n, owner->name, ou);
@@ -229,7 +333,7 @@ if ((bi_host.mem_dev != NULL) && (dptr == bi_host.mem_dev))
     return DTYPE_MS820;
 if ((dibp == NULL) || (dibp->rd == NULL))
     return -1;
-if (dibp->rd (&val, REGBASE + (node << REG_V_NEXUS) + (BI_DTYPE << 2), L_LONG) != SCPE_OK)
+if (dibp->rd (&val, NEXUS_NODEADDR (node) + (BI_DTYPE << 2), L_LONG) != SCPE_OK)
     return -1;
 return val & 0xFFFF;
 }
@@ -244,9 +348,10 @@ typedef struct {
     DEVICE      *klesi_dev, *debna_dev;
     } BI_CENSUS;
 
-/* The enabled BI devices by kind; chg (if not NULL) counts at chg_node */
+/* The enabled BI devices of VAXBI bi by kind; chg (if not NULL) counts at
+   chg_node (a nexus) */
 
-static void bi_census (DEVICE *chg, int32 chg_node, BI_CENSUS *c)
+static void bi_census (int32 bi, DEVICE *chg, int32 chg_node, BI_CENSUS *c)
 {
 int32 i, t, node;
 DEVICE *dptr;
@@ -261,8 +366,11 @@ for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {
         ((dptr->flags & DEV_DIS) && (dptr != chg)) ||   /* (the one being */
         (dibp == NULL))                                 /* changed counts) */
         continue;
-    t = bi_dtype (dptr, (int32) (dibp->ba & 0xF));
-    node = (dptr == chg) ? chg_node : (int32) (dibp->ba & 0xF);
+    t = bi_dtype (dptr, (int32) (dibp->ba & BI_NEXUS_MASK));
+    node = (dptr == chg) ? chg_node : (int32) (dibp->ba & BI_NEXUS_MASK);
+    if (BI_NEXUS_BI (node) != bi)                       /* another VAXBI */
+        continue;
+    node = BI_NEXUS_NODE (node);
     if (BI_IS_KLESIB (t)) {
         c->n_klesi++;
         if (node > c->klesi_max) {
@@ -285,18 +393,33 @@ for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {
 /* Limits of the 24-slot VAXBI configuration (DEC field service rules):
    at most 3 KLESI-B, 2 DEBNT/DEBNA, 4 storage options; 16 nodes */
 
+static const char *bi_name (int32 bi)                  /* "the VAXBI" / "VAXBI b" */
+{
+static char buf[16];
+
+if (BI_NUM == 1)
+    return "the VAXBI";
+snprintf (buf, sizeof (buf), "VAXBI %d", bi);
+return buf;
+}
+
 t_stat bi_count_rules (const char *prefix)
 {
 BI_CENSUS c;
+int32 bi;
 
-bi_census (NULL, 0, &c);
-if (c.n_klesi > 3)
-    return sim_messagef (SCPE_ARG, "%sat most 3 KLESI-B on the VAXBI (%d enabled)\n", prefix, c.n_klesi);
-if (c.n_debna > 2)
-    return sim_messagef (SCPE_ARG, "%sat most 2 DEBNT/DEBNA on the VAXBI (%d enabled)\n", prefix, c.n_debna);
-if (c.n_stor > 4)
-    return sim_messagef (SCPE_ARG, "%sat most 4 storage options (KDB50, CIBCA, CIBCI) on the VAXBI (%d enabled)\n",
-                         prefix, c.n_stor);
+for (bi = 0; bi < BI_NUM; bi++) {                       /* each VAXBI */
+    bi_census (bi, NULL, 0, &c);
+    if (c.n_klesi > 3)
+        return sim_messagef (SCPE_ARG, "%sat most 3 KLESI-B on %s (%d enabled)\n",
+                             prefix, bi_name (bi), c.n_klesi);
+    if (c.n_debna > 2)
+        return sim_messagef (SCPE_ARG, "%sat most 2 DEBNT/DEBNA on %s (%d enabled)\n",
+                             prefix, bi_name (bi), c.n_debna);
+    if (c.n_stor > 4)
+        return sim_messagef (SCPE_ARG, "%sat most 4 storage options (KDB50, CIBCA, CIBCI) on %s (%d enabled)\n",
+                             prefix, bi_name (bi), c.n_stor);
+    }
 return SCPE_OK;
 }
 
@@ -305,12 +428,15 @@ return SCPE_OK;
 t_stat bi_realism_rules (DEVICE *chg, int32 chg_node, const char *prefix)
 {
 BI_CENSUS c;
+int32 bi;
 
-bi_census (chg, chg_node, &c);
-if ((c.n_klesi > 0) && (c.n_debna > 0) && (c.debna_min <= c.klesi_max))
-    return sim_messagef (SCPE_ARG, "%sthe DEBNA %s (node %d) needs a higher VAXBI node than the "
-                         "KLESI-B %s (node %d) (realism mode)\n", prefix, c.debna_dev->name,
-                         c.debna_min, c.klesi_dev->name, c.klesi_max);
+for (bi = 0; bi < BI_NUM; bi++) {                       /* each VAXBI */
+    bi_census (bi, chg, chg_node, &c);
+    if ((c.n_klesi > 0) && (c.n_debna > 0) && (c.debna_min <= c.klesi_max))
+        return sim_messagef (SCPE_ARG, "%sthe DEBNA %s (node %d) needs a higher VAXBI node than the "
+                             "KLESI-B %s (node %d) on %s (realism mode)\n", prefix, c.debna_dev->name,
+                             c.debna_min, c.klesi_dev->name, c.klesi_max, bi_name (bi));
+    }
 return SCPE_OK;
 }
 
@@ -358,17 +484,25 @@ return (dptr->description != NULL) ? dptr->description (dptr) : "";
 
 t_stat bi_show_nodes (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
-int32 node, i, n, cnt, used = 0, t, bn;
+int32 node, i, n, cnt, used = 0, t, bn, bi;
 DEVICE *dptr, *owner;
 DIB *dibp;
 char buf[96], extra[96];
 t_stat r;
 
-fprintf (st, "VAXBI nodes:\n");
 for (node = 0; node < NEXUS_NUM; node++) {
+    bi = BI_NEXUS_BI (node);
+    if (!bi_present (bi))                               /* VAXBI not there */
+        continue;
+    if (BI_NEXUS_NODE (node) == 0) {                    /* a VAXBI's first node */
+        if (BI_NUM > 1)
+            fprintf (st, "VAXBI %d (NBI %d, BI %d) nodes:\n", bi, bi >> 1, bi & 1);
+        else
+            fprintf (st, "VAXBI nodes:\n");
+        }
     owner = bi_node_owner (node, NULL, -1, &n);
     if (owner == NULL) {
-        fprintf (st, "  %2d (%X)  -\n", node, node);
+        fprintf (st, "  %2d (%X)  -\n", BI_NEXUS_NODE (node), BI_NEXUS_NODE (node));
         continue;
         }
     used++;
@@ -395,10 +529,10 @@ for (node = 0; node < NEXUS_NUM; node++) {
             continue;
             }
         if ((dptr->flags & DEV_NEXUS) && !(dptr->flags & DEV_DIS) &&
-            (dibp != NULL) && ((int32) (dibp->ba & 0xF) == node))
+            (dibp != NULL) && ((int32) (dibp->ba & BI_NEXUS_MASK) == node))
             cnt++;
         }
-    fprintf (st, "  %2d (%X)  %-7s ", node, node, buf);
+    fprintf (st, "  %2d (%X)  %-7s ", BI_NEXUS_NODE (node), BI_NEXUS_NODE (node), buf);
     if (t >= 0)
         fprintf (st, "%04X  ", t);
     else
@@ -406,15 +540,21 @@ for (node = 0; node < NEXUS_NUM; node++) {
     fprintf (st, "%s%s%s%s\n", bi_type_name (t, owner), extra[0] ? ", " : "", extra,
              (cnt > 1) ? "  ** CONFLICT: more than one device on this node **" : "");
     }
-fprintf (st, "  %d of %d nodes in use\n", used, NEXUS_NUM);
+for (bi = n = 0; bi < BI_NUM; bi++)                    /* VAXBIs there */
+    n = n + (bi_present (bi) ? 1 : 0);
+fprintf (st, "  %d of %d nodes in use\n", used, 16 * n);
 buf[0] = 0;                                             /* disabled BI devices */
 for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {
     dibp = (DIB *) dptr->ctxt;
     if ((dptr == bi_host.mem_dev) || !(dptr->flags & DEV_NEXUS) ||
         !(dptr->flags & DEV_DIS) || (dibp == NULL))
         continue;
-    snprintf (extra, sizeof (extra), "%s%s (node %d)", buf[0] ? ", " : "",
-              dptr->name, (int32) (dibp->ba & 0xF));
+    if (BI_NUM > 1)
+        snprintf (extra, sizeof (extra), "%s%s (BI %d, node %d)", buf[0] ? ", " : "", dptr->name,
+                  BI_NEXUS_BI ((int32) (dibp->ba & BI_NEXUS_MASK)), BI_NEXUS_NODE ((int32) dibp->ba));
+    else
+        snprintf (extra, sizeof (extra), "%s%s (node %d)", buf[0] ? ", " : "",
+                  dptr->name, (int32) (dibp->ba & 0xF));
     if ((strlen (buf) + strlen (extra)) < sizeof (buf))
         strcat (buf, extra);
     }
@@ -424,7 +564,7 @@ r = bi_count_rules ("  rule broken: ");
 if ((r == SCPE_OK) && sim_sound_enabled ())
     r = bi_realism_rules (NULL, 0, "  realism rule broken: ");
 if (r == SCPE_OK)
-    fprintf (st, "  configuration rules: met%s", sim_sound_enabled () ? " (realism mode)" : "");
+    fprintf (st, "  configuration rules: met%s\n", sim_sound_enabled () ? " (realism mode)" : "");
 return SCPE_OK;
 }
 

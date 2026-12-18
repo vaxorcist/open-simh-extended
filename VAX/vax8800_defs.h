@@ -103,9 +103,14 @@ extern int32 sys_model;
 #define SCB_NBI0        0x120                           /* NBI 0 local */
 #define SCB_NBI1        0x130                           /* NBI 1 local */
 
-/* Nexus constants (no nexus on the NMI; kept for the shared I/O code) */
+/* Nexus constants: a VAXBI node is nexus BI * 16 + node (vax_bi.h), for
+   up to two NBIs with two VAXBIs each: VAXBI 0 = NBI 0 BI 0 (2000 0000),
+   1 = NBI 0 BI 1 (2200 0000), 2 = NBI 1 BI 0 (2400 0000), 3 = NBI 1 BI 1
+   (2600 0000) (Vol. 1 I-3-9) */
 
-#define NEXUS_NUM       16                              /* number of nexus */
+#define BI_NUM          4                               /* VAXBIs */
+#define NEXUS_NUM       (16 * BI_NUM)                   /* number of nexus */
+#define BI_REQ_T        t_uint64                        /* nexus_req: 64 nexus */
 #define KA_NUM          2                               /* CPUs: 0 the primary (left), */
                                                         /* 1 the secondary (right, 8800) */
 #define MCTL_NUM        1                               /* memory controllers */
@@ -242,7 +247,8 @@ extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc
 #define WINAWIDTH       18                              /* VAXBI node window width */
 #define WINSIZE         (1u << WINAWIDTH)               /* VAXBI node window length */
 #define WINBASE         0x20400000                      /* VAXBI node window base */
-#define WINADDR(n)      (WINBASE + (n << WINAWIDTH))    /* node -> window addr */
+#define WINADDR(n)      (WINBASE + (((uint32) (n) >> 4) << 25) + \
+                        (((uint32) (n) & 0xF) << WINAWIDTH)) /* nexus -> window addr */
 
 /* Unibus I/O registers: the DWBUA (vax820_uba.c) and the KLESI-B
    (vax820_klesib.c), as on the VAX 8200 (vax820_defs.h) */
@@ -284,10 +290,17 @@ extern int32 ka_node (int32 cpu);                       /* the node that takes t
 
 #define REGBASE         0x20000000
 #define ADDR_IS_REG(x)  (((uint32) (x)) >= REGBASE)
-#define REG_V_NEXUS     13                              /* nexus number */
+#define REG_V_NEXUS     13                              /* node number */
 #define REG_M_NEXUS     0xF
-#define BI_NODESPACE    (NEXUS_NUM << REG_V_NEXUS)      /* node space of one BI */
-#define NEXUS_GETNEX(x) (((x) >> REG_V_NEXUS) & REG_M_NEXUS)
+#define BI_NODESPACE    (16 << REG_V_NEXUS)             /* node space of one BI */
+#define BI_V_BI         25                              /* VAXBI number <26:25> */
+#define NEXUS_GETNEX(x) (((((uint32) (x) >> BI_V_BI) & 3) << 4) | \
+                        (((uint32) (x) >> REG_V_NEXUS) & REG_M_NEXUS))
+#define ADDR_IS_BINODE(x) ((((uint32) (x) - REGBASE) < 0x08000000) && \
+                        ((((uint32) (x)) & 0x01FFFFFF) < BI_NODESPACE))
+                                                        /* in a VAXBI's node space */
+#define NEXUS_NODEADDR(x) (REGBASE + (((uint32) (x) >> 4) << BI_V_BI) + \
+                        (((uint32) (x) & 0xF) << REG_V_NEXUS))
 #define REG_V_OFS       2                               /* register number */
 #define REG_M_OFS       0x7FF
 #define NEXUS_GETOFS(x) (((x) >> REG_V_OFS) & REG_M_OFS)
@@ -300,6 +313,8 @@ void nbia_wr (uint32 pa, int32 val, int32 lnt);
 int32 nbi_int_levels (void);                            /* BR levels requesting */
 int32 nbi_vector (int32 l);                             /* IDENT at BR(l + 4) */
 void nbi_bi_noack (uint32 pa, t_bool wr);               /* no BI node answered */
+t_bool nbi_bi_there (uint32 pa);                        /* the address's VAXBI is there */
+t_stat nbi_build_tab (void);                            /* NBIBs of VAXBI 1-3 */
 
 /* Other address spaces */
 

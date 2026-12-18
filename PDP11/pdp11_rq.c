@@ -26,6 +26,9 @@
 
    rq           MSCP disk controller
 
+   18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET KDB BI=b);
+                        the node is BI * 16 + node, its interrupt request
+                        bit BI_NODE_BIT (vax_bi.h)
    05-Dec-26    Ulli    Mapped transfers (KDB50): physical address 0 is a
                         valid map result; a write whose first word could
                         not be fetched ends with a host buffer access
@@ -1786,6 +1789,7 @@ MTAB rq_mod[] = {
 #if defined (RQ_KDB)
     { MTAB_XTD|MTAB_VDV|MTAB_VALR|MTAB_NMO, 0, "NODE", "NODE=n",
       &kdb_set_node, &kdb_show_node_nl, NULL, "KDB50: VAXBI node number (0-15, default 4)" },
+    BI_MTAB_BI                                          /* VAX 8800: SET KDB BI=b */
 #endif
     { MTAB_XTD|MTAB_VDV, 0, "VECTOR", NULL,
       NULL, &rq_show_vec, NULL, "Interrupt vector" },
@@ -5471,7 +5475,7 @@ return show_vec (st, uptr, val, desc);
 #define KOF_GPR2        0x0F8
 #define KOF_GPR3        0x0FC
 
-extern uint32 nexus_req[NEXUS_HLVL];
+extern BI_REQ_T nexus_req[NEXUS_HLVL];
 
 int32 kdb_ack (void);
 t_stat kdb_rd (int32 *val, int32 pa, int32 lnt);
@@ -5534,7 +5538,7 @@ REG kdb_reg[] = {
     { HRDATAD (INTRDES, kdb_biic.idest, 16, "BI interrupt destination") },
     { HRDATAD (BCICSR,  kdb_biic.bcic,  32, "BCI control and status") },
     { HRDATAD (UINTRCSR, kdb_biic.uiic, 32, "BI user interrupt control (vector)") },
-    { GRDATA  (NODE,    kdb_dib.ba,     DEV_RDX, 4, 0), REG_HRO },
+    { GRDATA  (NODE,    kdb_dib.ba,     DEV_RDX, 6, 0), REG_HRO },
     { NULL }
     };
 
@@ -5612,15 +5616,15 @@ return v;
 
 static int32 kdb_node (void)
 {
-return (int32) (kdb_dib.ba & 0xF);
+return (int32) (kdb_dib.ba & BI_NEXUS_MASK);         /* BI * 16 + node */
 }
 
 void kdb_update_int (void)
 {
 if (kdb_ctx.irq && !(kdb_dev.flags & DEV_DIS))
-    nexus_req[KDB_IPL - IPL_HMIN] |= (1u << kdb_node ());
+    nexus_req[KDB_IPL - IPL_HMIN] |= BI_NODE_BIT (kdb_node ());
 else
-    nexus_req[KDB_IPL - IPL_HMIN] &= ~(1u << kdb_node ());
+    nexus_req[KDB_IPL - IPL_HMIN] &= ~BI_NODE_BIT (kdb_node ());
 }
 
 int32 kdb_ack (void)
@@ -5758,7 +5762,7 @@ memset (&kdb_biic, 0, sizeof (kdb_biic));
 kdb_biic.csr = (1u << BICSR_V_IF) | BICSR_STS | (kdb_node () & BICSR_NODE);
 kdb_ctx.cnum = RQ_KDB_CIDX;
 kdb_ctx.ctype = KDB50_CTYPE;
-nexus_req[KDB_IPL - IPL_HMIN] &= ~(1u << kdb_node ());
+nexus_req[KDB_IPL - IPL_HMIN] &= ~BI_NODE_BIT (kdb_node ());
 return rq_reset (dptr);
 }
 
@@ -5773,9 +5777,9 @@ if (!RQ_IS_KDB (rq_ctxmap[uptr->cnum]))
     return SCPE_NOFNC;
 if ((r = bi_get_node (cptr, &kdb_dev, -1, &node)) != SCPE_OK)
     return r;                                           /* 0-15, free */
-nexus_req[KDB_IPL - IPL_HMIN] &= ~(1u << kdb_node ());
+nexus_req[KDB_IPL - IPL_HMIN] &= ~BI_NODE_BIT (kdb_node ());
 kdb_dib.ba = (uint32) node;
-kdb_biic.csr = (kdb_biic.csr & ~BICSR_NODE) | (uint32) node;
+kdb_biic.csr = (kdb_biic.csr & ~BICSR_NODE) | ((uint32) node & BICSR_NODE);
 kdb_update_int ();
 return SCPE_OK;
 }
@@ -5784,7 +5788,7 @@ t_stat kdb_show_node (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
 if (!RQ_IS_KDB (rq_ctxmap[uptr->cnum]))
     return SCPE_NOFNC;
-fprintf (st, "node=%d", kdb_node ());
+bi_fprint_node (st, kdb_node ());
 return SCPE_OK;
 }
 

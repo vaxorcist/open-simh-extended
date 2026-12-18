@@ -26,6 +26,9 @@
 
    tb           KLESI-B VAXBI tape adapter
 
+   18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET TB BI=b);
+                        the node is BI * 16 + node, its interrupt request
+                        bit BI_NODE_BIT (vax_bi.h)
    02-Dec-26    Ulli    Byte and word writes to the BIIC registers merged
                         with the register (before: taken as a longword)
    16-Nov-26    Ulli/Claude  First version (VAX 8200/8300)
@@ -114,7 +117,7 @@ extern int32 bua_rb (BUA_MAPF mapf, DEVICE *dptr, uint32 ba, int32 bc, uint8 *bu
 extern int32 bua_rw (BUA_MAPF mapf, DEVICE *dptr, uint32 ba, int32 bc, uint16 *buf);
 extern int32 bua_wb (BUA_MAPF mapf, DEVICE *dptr, uint32 ba, int32 bc, const uint8 *buf);
 extern int32 bua_ww (BUA_MAPF mapf, DEVICE *dptr, uint32 ba, int32 bc, const uint16 *buf);
-extern uint32 nexus_req[NEXUS_HLVL];
+extern BI_REQ_T nexus_req[NEXUS_HLVL];
 extern DEVICE tb_dev;                                   /* pdp11_tq.c */
 extern t_stat tb_rd (int32 *data, int32 PA, int32 access);
 extern t_stat tb_wr (int32 data, int32 PA, int32 access);
@@ -148,7 +151,7 @@ static t_bool kb_map_addr (uint32 ua, uint32 *ma);
 
 static int32 kb_node (void)
 {
-return (int32) (tb_dib.ba & 0xF);
+return (int32) (tb_dib.ba & BI_NEXUS_MASK);          /* BI * 16 + node */
 }
 
 /* Present the requests: the adapter interrupt at the levels in the BIIC's
@@ -160,8 +163,8 @@ int32 i, lvl, node = kb_node ();
 
 for (i = 0; i < NEXUS_HLVL; i++) {                      /* clear our requests */
     if (kb_node_req >= 0)
-        nexus_req[i] &= ~(1u << kb_node_req);
-    nexus_req[i] &= ~(1u << node);
+        nexus_req[i] &= ~BI_NODE_BIT (kb_node_req);
+    nexus_req[i] &= ~BI_NODE_BIT (node);
     }
 kb_node_req = node;
 if (tb_dev.flags & DEV_DIS)
@@ -170,10 +173,10 @@ if (kb_int) {
     lvl = (kb_biic.eicr >> BIECR_V_LVL) & BIECR_M_LVL;
     for (i = 0; i < NEXUS_HLVL; i++)
         if (lvl & (1u << i))
-            nexus_req[i] |= (1u << node);
+            nexus_req[i] |= BI_NODE_BIT (node);
     }
 if (kb_pint)
-    nexus_req[KB_IPL] |= (1u << node);
+    nexus_req[KB_IPL] |= BI_NODE_BIT (node);
 }
 
 /* Interrupt acknowledge (nexusA): the request at the highest level wins */
@@ -560,7 +563,7 @@ return kb_reset (&tb_dev);
 
 t_stat kb_show_node (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
-fprintf (st, "node=%d", kb_node ());
+bi_fprint_node (st, kb_node ());
 return SCPE_OK;
 }
 
