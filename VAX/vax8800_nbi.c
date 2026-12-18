@@ -103,6 +103,7 @@ int32 nbia_rev = 1;                                     /* NBIA module revision 
 static BIIC nbib;                                       /* NBIB's BIIC */
 
 t_stat nbi_reset (DEVICE *dptr);
+extern int32 uba_get_ubvector (int32 lvl);
 t_stat nbib_rd (int32 *val, int32 pa, int32 lnt);
 t_stat nbib_wr (int32 val, int32 pa, int32 lnt);
 const char *nbi_description (DEVICE *dptr);
@@ -184,7 +185,9 @@ int32 i, vec;
 for (i = 0; i < NEXUS_NUM; i++) {
     if ((nexus_req[l] >> i) & 1) {
         nexus_req[l] = nexus_req[l] & ~(1u << i);
-        if (bi_nexus_has_ack (i))
+        if (i == uba_node ())                           /* DWBUA: its Unibus */
+            vec = uba_get_ubvector (l);                 /* or own vector */
+        else if (bi_nexus_has_ack (i))
             vec = bi_nexus_ack (i, l + 4);
         else vec = 0;                                   /* no vector: passive */
         if ((vec != 0) && ((vec & 0x3E00) == 0))

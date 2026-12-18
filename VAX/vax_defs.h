@@ -46,6 +46,7 @@
 
 #if defined (VAX_820) || defined (VAX_8800)             /* VAX 8300, VAX 8800: the core */
 #define VAX_MP          1                               /* keeps one context per CPU */
+#define VAX_BI          1                               /* VAXBI: KDB50, KLESI-B, DMB32 */
 #endif
 
 #ifndef VM_VAX

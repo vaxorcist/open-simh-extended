@@ -446,7 +446,7 @@ t_stat tq_boot (int32 unitno, DEVICE *dptr);
 t_stat tq_show_ctrl (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat tq_show_unitq (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat tq_set_type (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
-#if defined (VAX_820)
+#if defined (VAX_BI)                                    /* VAX 8200, VAX 8800 */
 static t_bool tq_is_tb (void);
 static t_stat tb_rlz_msg (const char *prefix, int32 typ);
 #endif
@@ -714,7 +714,7 @@ DEVICE tq_dev = {
 /* Set the current controller: from a unit, a device, or directly.
    Controller 1 is the KLESI-B's port (TB, VAX 8200 only). */
 
-#if defined (VAX_820)
+#if defined (VAX_BI)                                    /* VAX 8200, VAX 8800 */
 extern UNIT tb_unit[];
 extern DEVICE tb_dev;
 TQ_CTX tq_ctx1;                                         /* the KLESI-B's port */
@@ -724,7 +724,7 @@ static void tq_ctx_init (TQ_CTX *c, DEVICE *dptr, int32 typ, t_bool unibus);
 
 static void tq_set_ctx_dev (DEVICE *dptr)
 {
-#if defined (VAX_820)
+#if defined (VAX_BI)                                    /* VAX 8200, VAX 8800 */
 if (dptr == &tb_dev) {
     tqc = &tq_ctx1;
     return;
@@ -735,7 +735,7 @@ tqc = &tq_ctx0;
 
 static void tq_set_ctx_unit (UNIT *uptr)
 {
-#if defined (VAX_820)
+#if defined (VAX_BI)                                    /* VAX 8200, VAX 8800 */
 if ((uptr >= tb_unit) && (uptr < tb_unit + TQ_NUMDR + 2)) {
     tqc = &tq_ctx1;
     return;
@@ -2493,7 +2493,7 @@ static t_stat tq_attach_body (UNIT *uptr, CONST char *cptr)
 {
 t_stat r;
 
-#if defined (VAX_820)
+#if defined (VAX_BI)                                    /* VAX 8200, VAX 8800 */
 if (tq_is_tb () && sim_sound_enabled () && (tq_typ != TQ8_TYPE))
     return tb_rlz_msg ("ATTACH: ", tq_typ);     /* realism: TU81 only */
 #endif
@@ -2892,7 +2892,7 @@ return tq_show_ctrl_body (st, uptr, val, desc);
    TU81 drives (Ulli, 2026-11-17); SIMH allows the TK50 and TK70 on TB as
    well (VMS only sees TMSCP), which the normal mode keeps. */
 
-#if defined (VAX_820)
+#if defined (VAX_BI)                                    /* VAX 8200, VAX 8800 */
 static t_bool tq_is_tb (void)
 {
 return tqc == &tq_ctx1;
@@ -2919,7 +2919,7 @@ for (i = 0; i < TQ_NUMDR; i++) {
     if (tq_unit[i].flags & UNIT_ATT)
         return SCPE_ALATT;
     }
-#if defined (VAX_820)
+#if defined (VAX_BI)                                    /* VAX 8200, VAX 8800 */
 if (tq_is_tb () && sim_sound_enabled () && (val != TQ8_TYPE))
     return tb_rlz_msg ("", val);                /* realism: TU81 only */
 #endif
@@ -3050,7 +3050,7 @@ return (UNIBUS) ? "TUK50 TMSCP magnetic tape controller" :
    KLESI adapter ever had a TK50 or TK70).  The node defaults to 8
    (SET TB NODE=n). */
 
-#if defined (VAX_820)
+#if defined (VAX_BI)                                    /* VAX 8200, VAX 8800 */
 
 extern DIB tb_dib;                                      /* vax820_klesib.c */
 extern int32 kb_rb (uint32 ba, int32 bc, uint8 *buf);

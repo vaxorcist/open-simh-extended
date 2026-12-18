@@ -50,6 +50,30 @@ extern DEVICE tti_dev, tto_dev;
 extern DEVICE cs_dev;
 extern DEVICE nbi_dev;
 extern DEVICE kdb_dev;
+extern DEVICE uba_dev;
+extern DEVICE dt_dev;
+extern DEVICE tdc_dev;
+extern DEVICE cr_dev;
+extern DEVICE lpt_dev;
+extern DEVICE rq_dev, rqb_dev, rqc_dev, rqd_dev;
+extern DEVICE rl_dev;
+extern DEVICE hk_dev;
+extern DEVICE rk_dev;
+extern DEVICE ry_dev;
+extern DEVICE ts_dev;
+extern DEVICE tq_dev;
+extern DEVICE dz_dev;
+extern DEVICE dmf_dev;
+extern DEVICE dmb_dev;
+extern DEVICE et_dev;
+extern DEVICE tb_dev;
+extern DEVICE vh_dev;
+extern DEVICE xu_dev, xub_dev;
+extern DEVICE dmc_dev;
+extern DEVICE dmp_dev;
+extern DEVICE dup_dev;
+extern DEVICE ch_dev;
+extern DEVICE uw_dev;
 extern UNIT cpu_unit;
 extern void WriteB (uint32 pa, int32 val);
 
@@ -66,6 +90,34 @@ DEVICE *sim_devices[] = {
     &cs_dev,                                    /* console disks CSA1-CSA3 */
     &nbi_dev,                                   /* NBI 0: NBIA, NBIB (BI node 0) */
     &kdb_dev,                                   /* KDB50 (VAXBI node) */
+    &dmb_dev,                                   /* DMB32 (VAXBI node) */
+    &et_dev,                                    /* DEBNA (VAXBI node) */
+    &tb_dev,                                    /* KLESI-B (VAXBI node) */
+    &uba_dev,                                   /* DWBUA (VAXBI node) and its */
+    &dt_dev,                                    /* Unibus devices */
+    &tdc_dev,
+    &dz_dev,
+    &dmf_dev,
+    &vh_dev,
+    &cr_dev,
+    &lpt_dev,
+    &rl_dev,
+    &hk_dev,
+    &rk_dev,
+    &rq_dev,
+    &rqb_dev,
+    &rqc_dev,
+    &rqd_dev,
+    &ry_dev,
+    &ts_dev,
+    &tq_dev,
+    &xu_dev,
+    &xub_dev,
+    &dmc_dev,
+    &dmp_dev,
+    &dup_dev,
+    &ch_dev,
+    &uw_dev,
     NULL
     };
 

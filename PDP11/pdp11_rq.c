@@ -180,7 +180,7 @@ extern int32 MMR2;
    interface (BIIC registers, IP/SA in the BIIC general purpose registers,
    BI interrupts, physical memory access) is at the end of this file. */
 
-#if (defined (VAX_820) || defined (VAX_8800)) && !defined (RQ_NUMCT)
+#if defined (VAX_BI) && !defined (RQ_NUMCT)             /* VAX 8200, VAX 8800 */
 #define RQ_KDB          1
 #define RQ_KDB_CIDX     4                               /* its controller index */
 #define RQ_NUMCT        5
