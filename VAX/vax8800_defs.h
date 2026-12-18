@@ -236,7 +236,16 @@ extern t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
                         { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
 extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
 
-/* Unibus I/O registers: none yet (phase 4 brings the VAXBI) */
+/* Node window space of VAXBI 0: as on the VAX 8200, 40000 (hex) bytes per
+   node from 2040 0000 (Vol. 1 I-3, the NBI's address map) */
+
+#define WINAWIDTH       18                              /* VAXBI node window width */
+#define WINSIZE         (1u << WINAWIDTH)               /* VAXBI node window length */
+#define WINBASE         0x20400000                      /* VAXBI node window base */
+#define WINADDR(n)      (WINBASE + (n << WINAWIDTH))    /* node -> window addr */
+
+/* Unibus I/O registers: the DWBUA (vax820_uba.c) and the KLESI-B
+   (vax820_klesib.c), as on the VAX 8200 (vax820_defs.h) */
 
 #define UBADDRWIDTH     18                              /* Unibus addr width */
 #define UBADDRSIZE      (1u << UBADDRWIDTH)             /* Unibus addr length */
@@ -244,10 +253,30 @@ extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc
 #define IOPAGEAWIDTH    13                              /* IO addr width */
 #define IOPAGESIZE      (1u << IOPAGEAWIDTH)            /* IO page length */
 #define IOPAGEMASK      (IOPAGESIZE - 1)                /* IO addr mask */
-#define UBADDRBASE      0x20400000                      /* (unused) */
-#define IOPAGEBASE      (UBADDRBASE + 0x3E000)
-#define ADDR_IS_IO(x)   (0)
-#define ADDR_IS_IOP(x)  (0)
+#define UBADDRBASE      WINADDR(0)                      /* Unibus addr base (canonical) */
+#define IOPAGEBASE      (UBADDRBASE + 0x3E000)          /* IO page base */
+extern uint32 uba_win_ena;                              /* DWBUA window enabled */
+extern uint32 uba_winbase;                              /* DWBUA window (its node's) */
+extern uint32 kb_winbase;                               /* KLESI-B window, 0 = none */
+#define ADDR_IS_KB(x)   ((kb_winbase != 0) && \
+                        ((((uint32) (x)) - kb_winbase) < UBADDRSIZE))
+#define ADDR_IS_IO(x)   (((uba_win_ena != 0) && \
+                        ((((uint32) (x)) - uba_winbase) < UBADDRSIZE)) || \
+                        ADDR_IS_KB (x))
+#define ADDR_IS_IOP(x)  (((uint32) (x)) >= IOPAGEBASE)
+
+/* VAXBI configuration helpers the BI devices use (vax_bi.c, vax820_uba.c,
+   vax8800_nbi.c) */
+
+extern int32 uba_node (void);                           /* the DWBUA's node */
+#define TR_UBA_DEF      1                               /* DWBUA's default node: 0 is */
+                                                        /* the NBIB's; the DWBUA wants
+                                                           a high arbitration priority
+                                                           (low node number), as on
+                                                           the VAX 8200 (decided by
+                                                           Claude, for review) */
+extern int32 ka_node (int32 cpu);                       /* the node that takes the */
+                                                        /* BI interrupts: the NBIB */
 
 /* Nexus register space: everything that is not memory goes to ReadReg;
    the node space of VAXBI 0 (NBI 0) starts at REGBASE, 2000 (hex) bytes
@@ -259,6 +288,9 @@ extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc
 #define REG_M_NEXUS     0xF
 #define BI_NODESPACE    (NEXUS_NUM << REG_V_NEXUS)      /* node space of one BI */
 #define NEXUS_GETNEX(x) (((x) >> REG_V_NEXUS) & REG_M_NEXUS)
+#define REG_V_OFS       2                               /* register number */
+#define REG_M_OFS       0x7FF
+#define NEXUS_GETOFS(x) (((x) >> REG_V_OFS) & REG_M_OFS)
 
 /* NBI (vax8800_nbi.c) */
 
@@ -543,6 +575,7 @@ extern int32 cur_cpu;                                   /* running processor */
 
 /* Function prototypes for virtual and physical memory interface (inlined) */
 
+#include "vax_bi.h"                                     /* VAXBI: BIIC, nexus */
 #include "vax_mmu.h"
 
 #endif

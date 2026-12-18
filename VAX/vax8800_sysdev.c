@@ -130,6 +130,7 @@ extern void rxcs_wr (int32 dat);
 extern void txcs_wr (int32 dat);
 extern void txdb_wr (int32 dat);
 extern int32 mctl_int;
+extern void uba_eval_int (void);
 extern t_stat mctl_reset_csrs (void);
 
 t_stat nmi_reset (DEVICE *dptr);
@@ -210,6 +211,7 @@ if (hlt_pin)                                            /* hlt pin int */
     return IPL_HLTPIN;
 if ((ipl < IPL_NMIFLT) && nmi_fault_int && (nicr_ctl & NICTRL_MEM))
     return IPL_NMIFLT;                                  /* NMI fault */
+uba_eval_int ();                                        /* DWBUA requests */
 t = nbi_int_levels ();                                  /* NBI BR4-BR7 */
 if ((ipl < 0x17) && (t & 8))
     return 0x17;
@@ -505,17 +507,8 @@ if ((pa - REGBASE) < BI_NODESPACE) {                    /* VAXBI 0 node space: *
 nmi_timeout (pa, NMIFSR_BUF_WR);                        /* no response */
 }
 
-/* ReadIO/WriteIO: no separate I/O space (ADDR_IS_IO is never true) */
-
-int32 ReadIO (uint32 pa, int32 lnt)
-{
-return ReadReg (pa, lnt);
-}
-
-void WriteIO (uint32 pa, int32 val, int32 lnt)
-{
-WriteReg (pa, val, lnt);
-}
+/* ReadIO/WriteIO: the Unibus windows of the DWBUA and the KLESI-B
+   (vax820_uba.c) */
 
 /* Machine check (Vol. 1 I-4-17)
 
@@ -737,30 +730,16 @@ fprint_reg_help (st, dptr);
 return SCPE_OK;
 }
 
-/* Unibus: none until a DWBUA is configured (phase 7).  The Unibus
-   controllers of the shared disk code (RQ-RQD in pdp11_rq.c, which also
-   holds the KDB50) are not in the device list; their Unibus transfers
-   would move nothing */
+/* The node that takes the VAXBI interrupts (the DMB32 checks its IDEST
+   against it): on the VAX 8800 family the NBIB, node 0 */
 
-int32 Map_ReadB (uint32 ba, int32 bc, uint8 *buf) { return bc; }
-int32 Map_ReadW (uint32 ba, int32 bc, uint16 *buf) { return bc; }
-int32 Map_WriteB (uint32 ba, int32 bc, const uint8 *buf) { return bc; }
-int32 Map_WriteW (uint32 ba, int32 bc, const uint16 *buf) { return bc; }
-
-/* Unibus tables of the shared I/O library (pdp11_io_lib.c, auto_config):
-   the system has no Unibus until a DWBUA is configured (phase 7, when
-   vax820_uba.c supplies them); empty tables mean "no Unibus device" */
-
-int32 autcon_enb = 1;                                   /* autoconfig enable */
-int32 int_req[IPL_HLVL] = { 0 };                        /* Unibus int requests */
-t_stat (*iodispR[IOPAGESIZE >> 1])(int32 *dat, int32 ad, int32 md);
-t_stat (*iodispW[IOPAGESIZE >> 1])(int32 dat, int32 ad, int32 md);
-DIB *iodibp[IOPAGESIZE >> 1];
-int32 (*int_ack[IPL_HLVL][32])(void);                   /* int ack routines */
-int32 int_vec[IPL_HLVL][32];                            /* int req to vector */
+int32 ka_node (int32 cpu)
+{
+return 0;
+}
 
 /* Build dib_tab from device list: the VAXBI nodes (DEV_NEXUS devices,
-   the NBIB included) */
+   the NBIB included) and the DWBUA's Unibus devices */
 
 t_stat build_dib_tab (void)
 {
@@ -770,10 +749,14 @@ DIB *dibp;
 t_stat r;
 
 init_nexus_tab ();
+init_ubus_tab ();
 for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {     /* loop thru dev */
     dibp = (DIB *) dptr->ctxt;                          /* get DIB */
-    if (dibp && !(dptr->flags & DEV_DIS) && (dptr->flags & DEV_NEXUS)) {
-        if ((r = build_nexus_tab (dptr, dibp)) != SCPE_OK)
+    if (dibp && !(dptr->flags & DEV_DIS)) {             /* defined, enabled? */
+        if (dptr->flags & DEV_NEXUS)                    /* VAXBI node */
+            r = build_nexus_tab (dptr, dibp);
+        else r = build_ubus_tab (dptr, dibp);           /* Unibus device */
+        if (r != SCPE_OK)
             return r;
         }
     }

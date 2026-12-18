@@ -67,8 +67,8 @@
    15-Nov-26    Ulli/Claude  First version (BI node, self-test, async lines)
 */
 
-#if !defined (VAX_820)
-#error "DMB32 is only supported on the VAX 8200/8300 (VAXBI)"
+#if !defined (VAX_820) && !defined (VAX_8800)
+#error "DMB32 is only supported on the VAX 8200/8300 and the VAX 8800 family (VAXBI)"
 #endif
 
 #include "vax_defs.h"
