@@ -501,11 +501,15 @@ mcsts = mcsts | MCSTS_EVMS;                             /* VMS entered */
 return cc;
 }
 
-/* Console entry - only reached if CONHALT is set (and by the console's
-   reboot request F02): the console runs DEFBOO again */
+/* Console entry - only reached if CONHALT is set: the console runs the
+   last boot command again (VMS asks for it with F02 before it halts;
+   an operator halt reboots too, as on the VAX 8200) */
+
+extern int32 con_reboot;
 
 int32 con_halt (int32 code, int32 cc)
 {
+con_reboot = 0;
 if ((cpu_boot_cmd[0] == 0) ||                           /* saved boot cmd? */
     (vax8800_boot_parse (0, cpu_boot_cmd) != SCPE_OK) || /* reparse the boot cmd */
     (reset_all (0) != SCPE_OK) ||                       /* reset the world */
