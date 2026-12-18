@@ -24,6 +24,10 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   18-Dec-2026  Ulli    VAX 8820-8840: six VAXBIs; bi_host.bi_count (the
+                        model's VAXBIs: SET dev BI=b limited, a device on
+                        a VAXBI the model lacks breaks the rules);
+                        BI_REQ_SET/CLR/TST for the interrupt requests
    18-Dec-2026  Ulli    Several VAXBIs (VAX 8800 family: four): a BI device's
                         DIB base address is its nexus, BI * 16 + node;
                         SET dev BI=b; the configuration rules per VAXBI;
@@ -194,6 +198,11 @@ return NULL;
    on it (VAX 8800 family: VAXBI 1-3 come with the devices put on them,
    SET dev BI=b) */
 
+static int32 bi_count (void)                            /* VAXBIs of the model now */
+{
+return (bi_host.bi_count != NULL) ? bi_host.bi_count () : BI_NUM;
+}
+
 t_bool bi_present (int32 bi)
 {
 int32 i;
@@ -202,6 +211,8 @@ DIB *dibp;
 
 if (bi == 0)
     return TRUE;
+if (bi >= bi_count ())                                  /* not on this model */
+    return FALSE;
 for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {
     dibp = (DIB *) dptr->ctxt;
     if ((dptr == bi_host.mem_dev) || !(dptr->flags & DEV_NEXUS) ||
@@ -244,9 +255,9 @@ if (!(dptr->flags & DEV_NEXUS))                         /* (an RQ sharing the */
     return sim_messagef (SCPE_NOFNC, "%s is not a VAXBI device\n", dptr->name);  /* KDB's table) */
 if ((cptr == NULL) || (*cptr == 0))
     return sim_messagef (SCPE_ARG, "%s: BI=b expected (VAXBI 0-%d)\n", dptr->name, BI_NUM - 1);
-b = (int32) get_uint (cptr, 10, BI_NUM - 1, &r);
+b = (int32) get_uint (cptr, 10, bi_count () - 1, &r);
 if (r != SCPE_OK)
-    return sim_messagef (SCPE_ARG, "%s: the VAXBI number is 0 to %d\n", dptr->name, BI_NUM - 1);
+    return sim_messagef (SCPE_ARG, "%s: the VAXBI number is 0 to %d on this model\n", dptr->name, bi_count () - 1);
 for (mptr = dptr->modifiers; (mptr != NULL) && (mptr->mask != 0); mptr++) {
     if ((mptr->mstring != NULL) && (strncmp (mptr->mstring, "NODE", 4) == 0) &&
         (mptr->valid != NULL))
@@ -406,8 +417,20 @@ return buf;
 t_stat bi_count_rules (const char *prefix)
 {
 BI_CENSUS c;
-int32 bi;
+int32 bi, i;
+DEVICE *dptr;
+DIB *dibp;
 
+for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {     /* on a VAXBI the model */
+    dibp = (DIB *) dptr->ctxt;                          /* has (SET CPU MODEL= */
+    if ((dptr == bi_host.mem_dev) || !(dptr->flags & DEV_NEXUS) || /* after SET dev BI=) */
+        (dptr->flags & DEV_DIS) || (dibp == NULL))
+        continue;
+    if (BI_NEXUS_BI ((int32) (dibp->ba & BI_NEXUS_MASK)) >= bi_count ())
+        return sim_messagef (SCPE_ARG, "%s%s is on VAXBI %d, which this model does not have (0-%d)\n",
+                             prefix, dptr->name, BI_NEXUS_BI ((int32) (dibp->ba & BI_NEXUS_MASK)),
+                             bi_count () - 1);
+    }
 for (bi = 0; bi < BI_NUM; bi++) {                       /* each VAXBI */
     bi_census (bi, NULL, 0, &c);
     if (c.n_klesi > 3)
@@ -492,7 +515,7 @@ t_stat r;
 
 for (node = 0; node < NEXUS_NUM; node++) {
     bi = BI_NEXUS_BI (node);
-    if (!bi_present (bi))                               /* VAXBI not there */
+    if ((bi >= bi_count ()) || !bi_present (bi))       /* VAXBI not there */
         continue;
     if (BI_NEXUS_NODE (node) == 0) {                    /* a VAXBI's first node */
         if (BI_NUM > 1)

@@ -61,7 +61,7 @@
 
    18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET DMB BI=b);
                         the node is BI * 16 + node, its interrupt request
-                        bit BI_NODE_BIT (vax_bi.h)
+                        bit BI_REQ_SET/CLR (vax_bi.h)
    01-Dec-26    Ulli/Claude  HELP: ATTACH DMB-SYNC LOOPBACK (loopback test
                              connector, known issue 151)
    28-Nov-26    Ulli/Claude  SET DMB-SYNC NOPEER (known issue 131)
@@ -439,7 +439,6 @@ static TMLN dmb_ldsc[DMB_LINES];
 static TMXR dmb_desc = { DMB_LINES, 0, 0, dmb_ldsc };
 
 extern int32 tmxr_poll;
-extern BI_REQ_T nexus_req[NEXUS_HLVL];
 
 t_stat dmb_rd (int32 *val, int32 pa, int32 lnt);
 t_stat dmb_wr (int32 val, int32 pa, int32 lnt);
@@ -613,9 +612,9 @@ for (c = CB_ARX; c <= CB_PRINT; c++) {
         }
     }
 if (dmb_req)                                    /* to the primary; see INTRDES note */
-    nexus_req[DMB_IPL - IPL_HMIN] |= BI_NODE_BIT (dmb_node ());
+    BI_REQ_SET (DMB_IPL - IPL_HMIN, dmb_node ());
 else
-    nexus_req[DMB_IPL - IPL_HMIN] &= ~BI_NODE_BIT (dmb_node ());
+    BI_REQ_CLR (DMB_IPL - IPL_HMIN, dmb_node ());
 }
 
 /* An event: interrupt now if its enable bit is set, otherwise when it is. */
@@ -1844,7 +1843,7 @@ if ((r = bi_get_node (cptr, &dmb_dev, -1, &node)) != SCPE_OK)
     return r;                                   /* 0-15, free */
 if ((r = bi_set_node_rules (&dmb_dev, node)) != SCPE_OK)
     return r;
-nexus_req[DMB_IPL - IPL_HMIN] &= ~BI_NODE_BIT (dmb_node ());
+BI_REQ_CLR (DMB_IPL - IPL_HMIN, dmb_node ());
 dmb_dib.ba = (uint32)node;
 dmb_update_int ();
 return SCPE_OK;

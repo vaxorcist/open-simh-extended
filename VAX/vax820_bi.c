@@ -113,7 +113,8 @@ static void bi820_node_text (int32 node, int32 dtype, char *buf, size_t lnt);
 
 const BI_HOST bi_host = {
     &mctl_dev, MCTL_NUM, &mctl_board_node, &mctl_board_text, &bi820_node_text,
-    NULL                                                /* the KA820 has no DIB */
+    NULL,                                               /* the KA820 has no DIB */
+    NULL                                                /* one VAXBI */
     };
 t_stat vax820_boot (int32 flag, CONST char *ptr);
 t_stat vax820_boot_parse (int32 flag, CONST char *ptr);

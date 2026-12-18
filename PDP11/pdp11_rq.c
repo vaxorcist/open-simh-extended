@@ -28,7 +28,7 @@
 
    18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET KDB BI=b);
                         the node is BI * 16 + node, its interrupt request
-                        bit BI_NODE_BIT (vax_bi.h)
+                        bit BI_REQ_SET/CLR (vax_bi.h)
    05-Dec-26    Ulli    Mapped transfers (KDB50): physical address 0 is a
                         valid map result; a write whose first word could
                         not be fetched ends with a host buffer access
@@ -5475,7 +5475,6 @@ return show_vec (st, uptr, val, desc);
 #define KOF_GPR2        0x0F8
 #define KOF_GPR3        0x0FC
 
-extern BI_REQ_T nexus_req[NEXUS_HLVL];
 
 int32 kdb_ack (void);
 t_stat kdb_rd (int32 *val, int32 pa, int32 lnt);
@@ -5622,9 +5621,9 @@ return (int32) (kdb_dib.ba & BI_NEXUS_MASK);         /* BI * 16 + node */
 void kdb_update_int (void)
 {
 if (kdb_ctx.irq && !(kdb_dev.flags & DEV_DIS))
-    nexus_req[KDB_IPL - IPL_HMIN] |= BI_NODE_BIT (kdb_node ());
+    BI_REQ_SET (KDB_IPL - IPL_HMIN, kdb_node ());
 else
-    nexus_req[KDB_IPL - IPL_HMIN] &= ~BI_NODE_BIT (kdb_node ());
+    BI_REQ_CLR (KDB_IPL - IPL_HMIN, kdb_node ());
 }
 
 int32 kdb_ack (void)
@@ -5762,7 +5761,7 @@ memset (&kdb_biic, 0, sizeof (kdb_biic));
 kdb_biic.csr = (1u << BICSR_V_IF) | BICSR_STS | (kdb_node () & BICSR_NODE);
 kdb_ctx.cnum = RQ_KDB_CIDX;
 kdb_ctx.ctype = KDB50_CTYPE;
-nexus_req[KDB_IPL - IPL_HMIN] &= ~BI_NODE_BIT (kdb_node ());
+BI_REQ_CLR (KDB_IPL - IPL_HMIN, kdb_node ());
 return rq_reset (dptr);
 }
 
@@ -5777,7 +5776,7 @@ if (!RQ_IS_KDB (rq_ctxmap[uptr->cnum]))
     return SCPE_NOFNC;
 if ((r = bi_get_node (cptr, &kdb_dev, -1, &node)) != SCPE_OK)
     return r;                                           /* 0-15, free */
-nexus_req[KDB_IPL - IPL_HMIN] &= ~BI_NODE_BIT (kdb_node ());
+BI_REQ_CLR (KDB_IPL - IPL_HMIN, kdb_node ());
 kdb_dib.ba = (uint32) node;
 kdb_biic.csr = (kdb_biic.csr & ~BICSR_NODE) | ((uint32) node & BICSR_NODE);
 kdb_update_int ();
