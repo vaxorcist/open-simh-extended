@@ -151,6 +151,7 @@ int32 conq_head = 0, conq_cnt = 0;
 int32 conq_wait = 20;                                   /* delay between words */
 int32 con_warm = 0;                                     /* warm start flag */
 int32 con_cold = 0;                                     /* cold start flag */
+int32 con_reboot = 0;                                   /* reboot requested (F02) */
 int32 con_toy_cnt = -1;                                 /* TOY bytes expected */
 uint32 con_toy_val = 0;                                 /* TOY being written */
 int32 con_unk_comm = 0;                                 /* last unknown comm code */
@@ -259,6 +260,7 @@ REG tti_reg[] = {
     { DRDATA  (QHEAD,     conq_head,        16), REG_HRO },
     { FLDATAD (WARMFLAG,   con_warm,         0, "console warm start flag") },
     { FLDATAD (COLDFLAG,   con_cold,         0, "console cold start flag") },
+    { FLDATAD (REBOOT,   con_reboot,         0, "reboot requested by the CPU (F02)") },
     { HRDATAD (UNKCOMM, con_unk_comm,        8, "last unknown comm channel code") },
     { NULL }
     };
@@ -487,6 +489,9 @@ fprintf (st, "the RXDB register, with an ID in RXDB<11:8>: terminal input (ID 0)
 fprintf (st, "answers of the console's services (time of year, configuration, console\n");
 fprintf (st, "disks) and console messages.  These words wait in a queue; the next one\n");
 fprintf (st, "appears QWAIT instructions after the program has read one.\n\n");
+fprintf (st, "VMS asks the console for a reboot (communication function F02) and then\n");
+fprintf (st, "halts; with SET CPU CONHALT the HALT boots again with the last BOOT command,\n");
+fprintf (st, "with SET CPU SIMHALT (the default) the simulator stops.\n\n");
 fprintf (st, "SET TTI DEBUG=TXDB;RXDB;COMM traces the words with an ID (not the terminal\n");
 fprintf (st, "characters) in both directions and the communication channel functions.\n\n");
 fprint_set_help (st, dptr);
@@ -572,9 +577,9 @@ switch (id) {
         case COMM_SWDN:                                 /* software done: */
             return STOP_SWDN;                           /* stop (as on the 780) */
 
-        case COMM_REBOOT:                               /* reboot this CPU: */
-            con_halt (0, 0);                            /* DEFBOO (as on the 780) */
-            break;
+        case COMM_REBOOT:                               /* reboot request: VMS halts */
+            con_reboot = 1;                             /* next; the HALT reboots */
+            break;                                      /* with SET CPU CONHALT */
 
         case COMM_CLRWS:
             con_warm = 0;
