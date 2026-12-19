@@ -32,6 +32,8 @@
    todr         time of year clock (kept by the console)
    tmr          interval timer
 
+   19-Dec-2026  Ulli    START/CPU n (comm function 14+n) starts the CPU with
+                        the number n (SET CPU PRIMARY: cpu_ctx_of)
    18-Dec-2026  Ulli    VAX 8820-8840: the secondaries' console registers
                         and interval timers per CPU (CPUs 1-3, TMR1 units
                         0-2); comm function 14 + n boots CPU n; the
@@ -627,8 +629,10 @@ switch (id) {
 
         case COMM_BOOTCPU: case COMM_BOOTCPU + 1:       /* 8810-8840: boot CPU n */
         case COMM_BOOTCPU + 2: case COMM_BOOTCPU + 3:
-            if (MOD_IS_8840 (sys_model)) {
-                cpu_boot_cpu (dat - COMM_BOOTCPU);
+            if (MOD_IS_8840 (sys_model)) {              /* n: the CPU number */
+                if ((dat - COMM_BOOTCPU) < cpu_count ())
+                    cpu_boot_cpu (cpu_ctx_of (dat - COMM_BOOTCPU));
+                else sim_debug (CONDEB_COMM, &tti_dev, "boot of CPU %d: no such CPU\n", dat - COMM_BOOTCPU);
                 break;
                 }
             con_unk_comm = dat;
@@ -1025,7 +1029,10 @@ tmr_nicr = val;
    a VAX 8810-8840): the same registers, one unit per CPU in the device
    TMR1 (unit n-1 for CPU n); their ticks follow the host clock (no
    calibration of their own: the primary's TMR calibrates).  The state is
-   kept per CPU number (index 0 unused) */
+   kept per CPU number (index 0 unused).  "CPU n" here is the simulator's
+   CPU context n (vax8800_defs.h): with SET CPU PRIMARY the secondaries
+   are the CPUs other than the primary, in increasing order of their
+   numbers */
 
 #define TMR2_UNITS      (KA_NUM - 1)                    /* CPUs 1 to KA_NUM - 1 */
 
