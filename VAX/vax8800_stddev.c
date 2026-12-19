@@ -32,6 +32,8 @@
    todr         time of year clock (kept by the console)
    tmr          interval timer
 
+   19-Dec-2026  Ulli    HELP CS and SHOW CS: on the 8810-8840 VMS uses only
+                        CSA3 (CS2), SYSGEN CONNECT CONSOLE connects only it
    19-Dec-2026  Ulli    START/CPU n (comm function 14+n) starts the CPU with
                         the number n (SET CPU PRIMARY: cpu_ctx_of)
    18-Dec-2026  Ulli    VAX 8820-8840: the secondaries' console registers
@@ -812,7 +814,11 @@ return SCPE_OK;
 }
 
 /* SHOW CSn SIZE (and in SHOW CS): the size in bytes as SCP shows fixed-size
-   units; CSA3 has no size of its own before a file is attached */
+   units; CSA3 has no size of its own before a file is attached.  On the
+   8810-8840 (Polarstar) CS0 and CS1 are marked as not used by VMS: VMS
+   V5.5's SYSGEN CONNECT CONSOLE connects one console unit there, CSA3
+   (the 8800 family: CSA1-CSA3), by the CPU type in its own table; the
+   Polarstar console (a MicroVAX II) has no pair of floppies for VMS */
 
 t_stat cs_show_size (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
@@ -820,6 +826,8 @@ if ((uptr == &cs_unit[2]) && !(uptr->flags & UNIT_ATT))
     fprintf (st, "size of the attached file");
 else
     fprintf (st, "%s", sprint_capac (&cs_dev, uptr));
+if (MOD_IS_8840 (sys_model) && (uptr != &cs_unit[2]))
+    fprintf (st, ", not used by VMS on this model");
 return SCPE_OK;
 }
 
@@ -838,6 +846,14 @@ fprintf (st, "The CPU sends a command with ID 9 (read 900/910/920, write 901/911
 fprintf (st, "for CSA1/CSA2/CSA3) and the logical block number (2 or 4 bytes, ID 9);\n");
 fprintf (st, "the console answers with a status message (ID 8) and, for a read, the\n");
 fprintf (st, "512 bytes with ID 1, 4 or 2 (CSA1, CSA2, CSA3).\n\n");
+fprintf (st, "VAX 8810-8840 (Polarstar, a MicroVAX II console): VMS uses only CSA3,\n");
+fprintf (st, "so attach the image VMS shall see to CS2; SHOW CS marks CS0 and CS1 as\n");
+fprintf (st, "not used by VMS on these models (VMS V5.5's SYSGEN CONNECT CONSOLE\n");
+fprintf (st, "connects CSA3 alone there, CSA1-CSA3 on the 8800 family).  The 8810-8840\n");
+fprintf (st, "console floppy is an ODS-2 (VMS) volume:\n\n");
+fprintf (st, "   sim> ATTACH CS2 <console floppy image>\n");
+fprintf (st, "   $ MC SYSGEN CONNECT CONSOLE\n");
+fprintf (st, "   $ MOUNT/OVERRIDE=IDENTIFICATION CSA3:\n\n");
 fprintf (st, "Boot from it with BOOT CSn (VMB boot device type 40, R3 = n + 1), e.g. a\n");
 fprintf (st, "standalone kit on a floppy image.  The console's VMB sends 2 LBN bytes, so\n");
 fprintf (st, "it reaches the first 65536 blocks (32 MB) of a unit.\n\n");
@@ -856,6 +872,7 @@ fprintf (st, "  <file> in logical block order (an RX50 floppy is 409,600 bytes).
 fprintf (st, "  -R it is read only; with -E the file must exist.  CS0 and CS1 keep\n");
 fprintf (st, "  at least the RX50 size; CS2 takes the size of <file> (the PRO's hard\n");
 fprintf (st, "  disk, or any image); VMB reaches its first 65536 blocks (32 MB).\n");
+fprintf (st, "  VAX 8810-8840: VMS uses only CS2 (CSA3); see HELP CS.\n");
 return SCPE_OK;
 }
 
