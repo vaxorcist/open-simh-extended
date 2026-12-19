@@ -28,6 +28,9 @@
 
    nmi          NMI bus (the CPU's view of the system: IPRs, NMI errors)
 
+   19-Dec-2026  Ulli    SET CPU PRIMARY: another CPU than CPU 0 (8810-8840)
+                        or the right CPU (8800) as the primary; CPU
+                        numbers vs simulator contexts (cpu_phys)
    18-Dec-2026  Ulli    Polarstar VAX 8810 (1 CPU); MODEL=8820N/8810N, the
                         later names of the Nautilus 8800/8700
    18-Dec-2026  Ulli    VAX 8820-8840 (phase 8, docs/VAX8840_design.md):
@@ -83,6 +86,9 @@ static struct boot_dev boot_tab[] = {
     };
 
 int32 sys_model = MOD_8700;                             /* system model */
+int32 sys_pri_sel = 0;                                  /* SET CPU PRIMARY: 0 = the */
+                                                        /* model's default primary */
+int32 cpu_def_primary (void);                           /* (cpu_primary) */
 int32 sys_serial = SID_DEF_SN;                          /* SID<15:0> */
 int32 sys_rev = SID_DEF_REV;                            /* SID<22:16> */
 int32 cpu_mcsts[KA_NUM] = { 0 };                        /* per CPU: MCSTS */
@@ -170,6 +176,7 @@ REG nmi_reg[] = {
     { FLDATAD (COR1,   cpu_cor[1],  0, "cache on, CPU 1") },
     { HRDATAD (REVR1,       revr1, 32, "revision register 1") },
     { HRDATAD (REVR2,       revr2, 32, "revision register 2") },
+    { DRDATAD (PRIMARY, sys_pri_sel, 2, "SET CPU PRIMARY, relative to the model's default (Polarstar: the primary's number; 8800: 0 left, 1 right)"), REG_HRO },
     { NULL }
     };
 
@@ -295,15 +302,35 @@ int32 cpu_sid (void)
 {
 int32 sid;
 
-if (MOD_IS_8840 (sys_model))
-    return VAX8840_SID | (cur_cpu << SID_V_CPUN) |
+if (MOD_IS_8840 (sys_model))                            /* the CPU's number */
+    return VAX8840_SID | (cpu_phys (cur_cpu) << SID_V_CPUN) |
            ((sys_rev & SID_M_REV8840) << SID_V_REV8840) | (sys_serial & 0xFFFF);
 sid = VAX8800_SID | ((sys_rev & SID_M_REV) << SID_V_REV) | (sys_serial & 0xFFFF);
+if (cpu_phys (cur_cpu) == 1)                            /* CPU number 1 = SID<23>: */
+    sid = sid | SID_LEFT;                               /* the left CPU (the 8700's */
+return sid;                                             /* one CPU; 8550/8500: right) */
+}
 
-if (((sys_model == MOD_8800) && (cur_cpu == 0)) ||      /* the one CPU of an 8700 */
-    (sys_model == MOD_8700))                            /* and the primary of an */
-    sid = sid | SID_LEFT;                               /* 8800 are left CPUs, */
-return sid;                                             /* the secondary right */
+/* CPU numbers of the simulator's CPU contexts (vax8800_defs.h): context 0
+   is the primary, with the number cpu_primary (); the others take the
+   remaining numbers in increasing order */
+
+int32 cpu_phys (int32 c)
+{
+int32 pri = cpu_primary ();
+
+if (c == 0)
+    return pri;
+return (c <= pri)? c - 1: c;
+}
+
+int32 cpu_ctx_of (int32 p)
+{
+int32 pri = cpu_primary ();
+
+if (p == pri)
+    return 0;
+return (p < pri)? p + 1: p;
 }
 
 /* Read 8800-specific IPR's */
@@ -538,11 +565,11 @@ for (n = 0; n < 2; n++) {
     }
 if (pa == NBW_IPI) {                                    /* interrupt CPUs */
     nbw_ipi = (uint32) val;
-    for (n = 0; n < cpu_count (); n++) {
+    for (n = 0; n < cpu_count (); n++) {                /* byte n: CPU number n */
         if ((val >> (8 * n + 7)) & 1)
-            inop_req[n] = 1;
+            inop_req[cpu_ctx_of (n)] = 1;
         }
-    sim_debug (NMIDEB_IPR, &nmi_dev, "CPU %d: interprocessor interrupt %08X\n", cur_cpu, val);
+    sim_debug (NMIDEB_IPR, &nmi_dev, "CPU %d: interprocessor interrupt %08X\n", cpu_phys (cur_cpu), val);
     return TRUE;
     }
 if (pa == NBW_X3A) {
@@ -898,6 +925,87 @@ else if (strcmp (cptr, "8500") == 0)
     sys_model = MOD_8500;
 else
     return SCPE_ARG;
+sys_pri_sel = 0;                                        /* the model's default */
+return SCPE_OK;                                         /* primary (HELP CPU) */
+}
+
+/* The primary CPU.  The default: Polarstar CPU 0; Nautilus the left CPU
+   (SID<23> = 1: the 8800's primary as the console's configuration word
+   C7 gives it, and the 8700's one CPU), the right CPU of an 8550/8500.
+   SET CPU PRIMARY=n (8820-8840: 0 to the number of CPUs - 1) or
+   PRIMARY=LEFT|RIGHT (8800) makes another CPU the primary: the console
+   then names it in the configuration word, BOOT starts VMB on it, and
+   VMS's START/CPU starts the others (decided by Claude, for review: how
+   the real consoles chose the primary - the 8800 console's "toggle next
+   primary", the Polarstar console's setting - is not modelled as a
+   console command).  Only while no secondary runs: the SID of a running
+   CPU must not change.  SET CPU MODEL sets the model's default again.
+
+   The setting is kept as the register PRIMARY (NMI device) relative to
+   the model's default - Polarstar: the primary's number; 8800: 0 left, 1
+   right; one CPU: 0 - so that SAVE/RESTORE keeps it (the model itself is
+   the CPU register MODEL) and a save file without the register gives the
+   model's default */
+
+int32 cpu_primary (void)                                /* the primary's number */
+{
+if (MOD_IS_8840 (sys_model))
+    return (sys_pri_sel < cpu_count ())? sys_pri_sel: 0;
+if (sys_model == MOD_8800)
+    return (sys_pri_sel & 1) ^ 1;                       /* 0: left (1), 1: right (0) */
+return cpu_def_primary ();
+}
+
+int32 cpu_def_primary (void)
+{
+if (MOD_IS_8840 (sys_model) || (sys_model == MOD_8550) || (sys_model == MOD_8500))
+    return 0;
+return 1;
+}
+
+t_stat cpu_set_primary (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+t_stat r;
+int32 n, p;
+
+if ((cptr == NULL) || (*cptr == 0))
+    return SCPE_ARG;
+for (n = 1; n < KA_NUM; n++) {
+    if (cpu_mp_run[n])
+        return sim_messagef (SCPE_ARG, "The primary cannot change while CPU %d runs\n", cpu_phys (n));
+    }
+if (MOD_IS_8840 (sys_model)) {
+    p = (int32) get_uint (cptr, 10, cpu_count () - 1, &r);
+    if ((r != SCPE_OK) && (cpu_count () == 1))
+        return sim_messagef (SCPE_ARG, "The VAX 8810 has one CPU, CPU 0\n");
+    if (r != SCPE_OK)
+        return sim_messagef (SCPE_ARG, "The VAX %s has CPUs 0-%d\n",
+                             (sys_model == MOD_8820)? "8820": (sys_model == MOD_8830)? "8830": "8840",
+                             cpu_count () - 1);
+    }
+else if (sys_model == MOD_8800) {
+    if (MATCH_CMD (cptr, "LEFT") == 0)
+        p = 1;
+    else if (MATCH_CMD (cptr, "RIGHT") == 0)
+        p = 0;
+    else return sim_messagef (SCPE_ARG, "The VAX 8800's primary is LEFT or RIGHT\n");
+    }
+else {                                                  /* one Nautilus CPU */
+    if (MATCH_CMD (cptr, (cpu_def_primary () == 1)? "LEFT": "RIGHT") != 0)
+        return sim_messagef (SCPE_ARG, "This model has one CPU, the %s CPU\n",
+                             (cpu_def_primary () == 1)? "left": "right");
+    p = cpu_def_primary ();
+    }
+sys_pri_sel = MOD_IS_8840 (sys_model)? p:              /* relative to the default */
+              (sys_model == MOD_8800)? (p ^ 1): 0;
+return SCPE_OK;
+}
+
+t_stat cpu_show_primary (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+if (MOD_IS_8840 (sys_model))
+    fprintf (st, "primary=CPU %d", cpu_primary ());
+else fprintf (st, "primary=%s", (cpu_primary () == 1)? "LEFT": "RIGHT");
 return SCPE_OK;
 }
 
@@ -931,7 +1039,8 @@ return SCPE_OK;
 
 /* The console's configuration word (answer to F0D, docs/VAX8800_
    console_design.md section 7): CPU availability mask (bit n = the CPU
-   with SID<23> = n), secondary enabled, single CPU, left CPU primary, bit
+   with SID<23> = n), secondary enabled, single CPU, left CPU primary (the
+   8800 with SET CPU PRIMARY=RIGHT: clear), bit
    7.  The values follow what VMS V5.5 does with them (tested, F$GETSYI
    ("HW_NAME") and SHOW CPU):
    - VMS starts a secondary only if bit 7 is set (its start-up gives the
@@ -959,11 +1068,12 @@ int32 con_config_word (void)
 {
 if (MOD_IS_8840 (sys_model))                            /* 8810-8840: <3:0> CPUs */
     return ((1 << cpu_count ()) - 1) |                  /* there, <7:6> the */
-           (0 << CONF_V_PRIM8840);                      /* primary: CPU 0 */
+           (cpu_primary () << CONF_V_PRIM8840);         /* primary's number */
 switch (sys_model) {
 
-    case MOD_8800:                                      /* C7 */
-        return CONF_CPU0 | CONF_CPU1 | CONF_2ND_ENA | CONF_LEFTPRIM | CONF_B7;
+    case MOD_8800:                                      /* C7; right primary 87 */
+        return CONF_CPU0 | CONF_CPU1 | CONF_2ND_ENA | CONF_B7 |
+               ((cpu_primary () == 1)? CONF_LEFTPRIM: 0);
 
     case MOD_8700:                                      /* 8A */
         return CONF_SINGLE | CONF_CPU1 | CONF_B7;
@@ -1017,20 +1127,20 @@ void cpu_boot_cpu (int32 n)
 {
 int32 rpb;
 
-if ((n <= 0) || (n >= cpu_count ())) {
-    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of CPU %d requested: no such CPU\n", n);
-    return;
+if ((n <= 0) || (n >= cpu_count ())) {                  /* (debug messages give */
+    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of CPU context %d requested: no such CPU\n", n);
+    return;                                             /* CPU numbers, cpu_phys) */
     }
 if (cpu_mp_run[n]) {                                    /* already running (in */
-    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of CPU %d requested: it runs\n", n);
+    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of CPU %d requested: it runs\n", cpu_phys (n));
     return;                                             /* VMS's wait loop) */
     }
 if ((rpb = cpu_find_rpb ()) < 0) {
-    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of CPU %d requested: no RPB found\n", n);
+    sim_debug (NMIDEB_IPR, &nmi_dev, "boot of CPU %d requested: no RPB found\n", cpu_phys (n));
     return;
     }
 sim_debug (NMIDEB_IPR, &nmi_dev, "starting CPU %d: RPB at %08X, entry %08X, SMP boot page %08X\n",
-           n, rpb, rpb + 0x100, ReadLP (rpb + 0xFC));
+           cpu_phys (n), rpb, rpb + 0x100, ReadLP (rpb + 0xFC));
 cpu_setreg (n, nAP, 6);                                 /* halt code: secondary boot */
 cpu_setreg (n, nSP, rpb + 0x200);                       /* FIND/RPB: SP = RPB + 200 */
 cpu_start (n, (uint32) (rpb + 0x100));                  /* mapen 0, PSL 041F0000 */
@@ -1049,7 +1159,7 @@ else sim_debug (NMIDEB_IPR, &nmi_dev, "boot of the other CPU requested: no secon
 void rxcd_halt (int32 cpu, int32 code, int32 pc)
 {
 cpu_halt_code[cpu] = code;
-sim_debug (NMIDEB_IPR, &nmi_dev, "CPU %d halted, code %X, PC %08X\n", cpu, code, pc);
+sim_debug (NMIDEB_IPR, &nmi_dev, "CPU %d halted, code %X, PC %08X\n", cpu_phys (cpu), code, pc);
 }
 
 t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
@@ -1067,11 +1177,19 @@ fprintf (st, "8820N and 8810N are the names the 8800 and the 8700 got when Polar
 fprintf (st, "came out; they set the same models (SHOW CPU says 8800, 8700).\n\n");
 fprintf (st, "The model gives the SID (Nautilus: the left CPU bit <23>; Polarstar:\n");
 fprintf (st, "type 17 with the CPU number in <23:22>) and the configuration the console\n");
-fprintf (st, "reports to VMS.  CPU 0 is the primary; the console starts the others when\n");
-fprintf (st, "VMS asks for it (START/CPU, multiprocessing); the CPUs take turns of\n");
-fprintf (st, "QUANTUM instructions on the host.  Polarstar needs VMS V5 (VMS V5.5:\n");
-fprintf (st, "SYSLOA8PS); its CPUs interrupt each other through the NMI Bus Window\n");
-fprintf (st, "(NBW), and it has up to three NBIs with six VAXBIs.  The VAXBI: HELP NBI.\n\n");
+fprintf (st, "reports to VMS.  The primary is CPU 0 (Polarstar) or the left CPU (8800)\n");
+fprintf (st, "unless SET CPU PRIMARY names another; BOOT starts VMS on the primary,\n");
+fprintf (st, "the console starts the others when VMS asks for it (START/CPU,\n");
+fprintf (st, "multiprocessing); the CPUs take turns of QUANTUM instructions on the\n");
+fprintf (st, "host.  Polarstar needs VMS V5 (VMS V5.5: SYSLOA8PS); its CPUs interrupt\n");
+fprintf (st, "each other through the NMI Bus Window (NBW), and it has up to three NBIs\n");
+fprintf (st, "with six VAXBIs.  The VAXBI: HELP NBI.\n\n");
+fprintf (st, "   sim> SET CPU PRIMARY=n               8810-8840: CPU n (0 to the number\n");
+fprintf (st, "                                        of CPUs - 1) is the primary\n");
+fprintf (st, "   sim> SET CPU PRIMARY=LEFT|RIGHT      8800: the left (default) or the\n");
+fprintf (st, "                                        right CPU is the primary\n");
+fprintf (st, "                                        (before BOOT, after SET CPU MODEL,\n");
+fprintf (st, "                                        which sets the default again)\n");
 fprintf (st, "   sim> SET CPU SERIAL=n                system serial number in the SID\n");
 fprintf (st, "                                        (decimal 0-65535)\n");
 fprintf (st, "   sim> SET CPU VMB=file                boot with this VMB.EXE (e.g. the\n");

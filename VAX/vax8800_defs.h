@@ -26,6 +26,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   19-Dec-2026  Ulli    SET CPU PRIMARY (cpu_primary, cpu_phys, cpu_ctx_of)
    18-Dec-2026  Ulli    MOD_8810 (Polarstar, 1 CPU); Nautilus/Polarstar
                         names in the comments
    18-Dec-2026  Ulli    VAX 8820-8840: models, SID type 17, KA_NUM 4,
@@ -101,6 +102,7 @@
                                                         /* Nautilus models (8500-8800)
                                                            are below MOD_8820 */
 extern int32 sys_model;
+int32 cpu_primary (void);                               /* the primary's CPU number */
 
 /* Machine check (Vol. 1 I-4-17): codes are this simulator's micro-PC
    values (the real micro-PC is not documented) */
@@ -233,7 +235,22 @@ int32 con_config_word (void);                           /* F0D answer */
                                                            primary's CPU number
                                                            (VMS V5.5 SYSLOA8PS) */
 int32 cpu_count (void);                                 /* the model's CPUs */
-void cpu_boot_cpu (int32 n);                            /* console starts CPU n */
+void cpu_boot_cpu (int32 n);                            /* console starts the CPU */
+                                                        /* of simulator context n */
+int32 cpu_phys (int32 c);                               /* CPU number of context c */
+int32 cpu_ctx_of (int32 p);                             /* context of CPU number p */
+
+/* CPU numbers and simulator contexts (SET CPU PRIMARY, vax8800_sysdev.c):
+   the simulator's CPU context 0 (cur_cpu 0: the context that runs SCP's
+   clock, the console terminal and the boot) is always the primary.  The
+   CPU number a context has for the software (Polarstar: SID<23:22>, the
+   configuration word's CPU bits and primary field, START/CPU n, the
+   interprocessor interrupt mask; Nautilus: SID<23>, 1 = left CPU) is
+   cpu_phys (c): context 0 has the primary's number cpu_primary (), contexts
+   1, 2, ... the other numbers in increasing order.  cpu_ctx_of () is the
+   inverse.  With the default primary (Polarstar CPU 0, 8800 the left CPU,
+   SID<23> = 1) context and CPU number are the same on Polarstar, and the
+   8800's context 1 is its right CPU, as before */
 
 /* Machine specific reserved operand tests (all NOPs, as on the 8200) */
 
@@ -252,10 +269,14 @@ void cpu_boot_cpu (int32 n);                            /* console starts CPU n 
 #define CPU_MODEL_MODIFIERS                                                                     \
                         { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={8800|8820N|8700|8810N|8550|8500|8810|8820|8830|8840}",         \
                               &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
+                        { MTAB_XTD|MTAB_VDV, 0, "PRIMARY", "PRIMARY={n|LEFT|RIGHT}",            \
+                              &cpu_set_primary, &cpu_show_primary, NULL, "Set/Display the primary CPU (8810-8840: 0-3; 8800: LEFT or RIGHT)" }, \
                         { MTAB_XTD|MTAB_VDV, 0, "SERIAL", "SERIAL=n",                           \
                               &cpu_set_serial, &cpu_show_serial, NULL, "Set/Display the system serial number (SID<15:0>)" }, \
                         { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \
                               &cpu_set_vmb, &cpu_show_vmb, NULL, "Set/Display the VMB used by BOOT" },
+extern t_stat cpu_set_primary (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+extern t_stat cpu_show_primary (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 extern t_stat cpu_set_serial (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 extern t_stat cpu_show_serial (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 extern t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
