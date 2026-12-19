@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/VAX8840_design.md  v3, 2026-12-18 (v3: section 6: the second generation is called Polarstar (8810-8840); MODEL=8810 with one CPU, 8820N/8810N for the Nautilus 8800/8700; v2: implemented (commit 61d6c20, patch 40 v4): section 5 with the results, decisions by Claude and what is still open; console comm function 14 + n and the configuration word from SYSLOA8PS; v1: phase 8 of docs/VAX8800_plan.md: what VMS V5.5 and the VAX 8820/8830/8840 Hardware User's Guide show of the 8820-8840 (Polarstar); the plan for the simulator; questions for Ulli) -->
+<!-- open-simh-extended/docs/VAX8840_design.md  v4, 2026-12-19 (v4: section 7: SET CPU PRIMARY, another CPU as the primary (commit b9f3c0b, patch 40 v6); v3: section 6: the second generation is called Polarstar (8810-8840); MODEL=8810 with one CPU, 8820N/8810N for the Nautilus 8800/8700; v2: implemented (commit 61d6c20, patch 40 v4): section 5 with the results, decisions by Claude and what is still open; console comm function 14 + n and the configuration word from SYSLOA8PS; v1: phase 8 of docs/VAX8800_plan.md: what VMS V5.5 and the VAX 8820/8830/8840 Hardware User's Guide show of the 8820-8840 (Polarstar); the plan for the simulator; questions for Ulli) -->
 # VAX 8810/8820/8830/8840 (Polarstar) in the vax8800 simulator (phase 8)
 
 Phase 8 of `docs/VAX8800_plan.md`, Ulli's choice of 2026-12-18. This first
@@ -111,3 +111,29 @@ Ulli asked whether the simulator distinguishes the first generation of the VAX 8
 - The machines were called Polaris here by mistake: that is the name of the Polarstar console program (HW User's Guide: "POLARIS - VAX-xxxx Console Program"); comments, HELP and these docs now say Polarstar, and "8810-8840" where the generation is meant.
 
 Tests: V5.5 on 8810 (1 CPU), 8840 (4 CPUs) and 8820N (2 CPUs, "VAX 8800"), SHUTDOWN completes; V4.7 on 8810N (= 8700) boot and SHUTDOWN; vax8200 diagnostics.
+
+## 7. Another CPU as the primary: SET CPU PRIMARY (v4, 2026-12-19)
+
+Ulli asked how to make another CPU than CPU 0 the primary. On the real machines the console chose it before the boot; VMS V5.5 cannot move the primary of a running system (`STOP/CPU` of the primary: `%SYSTEM-W-PRIMNOSTP`).
+
+### What was built (commit b9f3c0b on `vax8800`, 137d92a on `integration`, patch 40 v6)
+- `SET CPU PRIMARY=n` (8820-8840: 0 to the number of CPUs - 1) and `SET CPU PRIMARY=LEFT|RIGHT` (8800). Default: Polarstar CPU 0, Nautilus the left CPU (SID<23> = 1; the 8700's one CPU), the right CPU of an 8550/8500. One-CPU models accept only their one CPU. `SHOW CPU` shows `primary=CPU n` or `primary=LEFT|RIGHT`; `HELP CPU` and `HELP SET CPU` describe it.
+- `SET CPU MODEL` sets the model's default again (so PRIMARY comes after MODEL); no change while a secondary runs.
+- The console names the primary in the configuration word: Polarstar <7:6>, the 8800's left-primary bit 6 (C7 with the left CPU, 87 with the right one). BOOT starts VMB on the primary; VMS's `START/CPU` starts the others.
+- How: the simulator's CPU context 0 (the one that runs the clock, the console terminal and BOOT) stays the primary. `cpu_phys (c)` gives the CPU number context c has for the software: context 0 the primary's number, contexts 1, 2, ... the other numbers in increasing order; `cpu_ctx_of (p)` the inverse. It is used for the SID (Polarstar <23:22>, Nautilus <23>), START/CPU n (comm function 14 + n), the NBW interprocessor interrupt mask (byte n = CPU n) and the debug messages. With the default primary, contexts and numbers are the same as before on Polarstar, and the 8800's context 1 is its right CPU, as before. The device TMR1 (the secondaries' interval timers) counts contexts: unit k serves the (k+1)th context.
+- The setting is the NMI register `PRIMARY` (hidden), kept relative to the model's default (Polarstar: the primary's number; 8800: 0 left, 1 right), so SAVE/RESTORE keeps it (the model is the CPU register MODEL) and a save file without it gives the default. A first version kept the absolute number and restored a VAX 8840 saved with PRIMARY=2 as primary CPU 1: found in the SAVE/RESTORE check before the commit.
+
+### Tests (workspace copies of Ulli's disks)
+| Test | Result |
+|---|---|
+| SCP: SET/SHOW for each model, wrong values refused with a message, SAVE/RESTORE (8840 PRIMARY=2, 8800 RIGHT, a save file without the register) | pass |
+| VMS V5.5, 8840, PRIMARY=3 and PRIMARY=1 | CPUs 00-02 (00, 02, 03) join; `SHOW CPU`: PRIMARY CPU = 03 (01); `STOP/CPU 3` (1) refused; `STOP/CPU 0` stops CPU 0, `START/CPU 0` starts it again; SHUTDOWN stops the three secondaries and completes; PRIMARY=3 also with the `integration` build |
+| VMS V5.5, 8800, PRIMARY=RIGHT | PRIMARY CPU = 00, CPU 01 (left) joins; `STOP/CPU 1` stops it, `STOP/CPU 0` refused; SHUTDOWN completes |
+| VMS V4.7 multiprocessing, 8800, PRIMARY=RIGHT | `START/CPU`: attached processor IDLE; `STOP/CPU`, `START/CPU` again; SHUTDOWN stops the attached processor and completes |
+| Regression: V5.5 on the 8840 and the 8800 with the default primary | PRIMARY CPU = 00 (8840) and 01 (8800, the left CPU), as before; stop/start of a secondary; SHUTDOWN completes |
+| vax-diag of vax8800 | as before |
+
+### Decided by Claude, for review
+- The real consoles' ways of choosing the primary (the 8800 console's "toggle next primary", the Polarstar console's setting) are not modelled as console commands: the choice is a SIMH setting before BOOT.
+- `SET CPU MODEL` resets PRIMARY to the model's default.
+
