@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/VAX8840_design.md  v4, 2026-12-19 (v4: section 7: SET CPU PRIMARY, another CPU as the primary (commit b9f3c0b, patch 40 v6); v3: section 6: the second generation is called Polarstar (8810-8840); MODEL=8810 with one CPU, 8820N/8810N for the Nautilus 8800/8700; v2: implemented (commit 61d6c20, patch 40 v4): section 5 with the results, decisions by Claude and what is still open; console comm function 14 + n and the configuration word from SYSLOA8PS; v1: phase 8 of docs/VAX8800_plan.md: what VMS V5.5 and the VAX 8820/8830/8840 Hardware User's Guide show of the 8820-8840 (Polarstar); the plan for the simulator; questions for Ulli) -->
+<!-- open-simh-extended/docs/VAX8840_design.md  v5, 2026-12-19 (v5: section 8: console block storage on the 8810-8840 - VMS uses only CSA3 (commit d45cd0d, patch 40 v7); v4: section 7: SET CPU PRIMARY, another CPU as the primary (commit b9f3c0b, patch 40 v6); v3: section 6: the second generation is called Polarstar (8810-8840); MODEL=8810 with one CPU, 8820N/8810N for the Nautilus 8800/8700; v2: implemented (commit 61d6c20, patch 40 v4): section 5 with the results, decisions by Claude and what is still open; console comm function 14 + n and the configuration word from SYSLOA8PS; v1: phase 8 of docs/VAX8800_plan.md: what VMS V5.5 and the VAX 8820/8830/8840 Hardware User's Guide show of the 8820-8840 (Polarstar); the plan for the simulator; questions for Ulli) -->
 # VAX 8810/8820/8830/8840 (Polarstar) in the vax8800 simulator (phase 8)
 
 Phase 8 of `docs/VAX8800_plan.md`, Ulli's choice of 2026-12-18. This first
@@ -136,4 +136,13 @@ Ulli asked how to make another CPU than CPU 0 the primary. On the real machines 
 ### Decided by Claude, for review
 - The real consoles' ways of choosing the primary (the 8800 console's "toggle next primary", the Polarstar console's setting) are not modelled as console commands: the choice is a SIMH setting before BOOT.
 - `SET CPU MODEL` resets PRIMARY to the model's default.
+
+## 8. Console block storage on the 8810-8840: only CSA3 (v5, 2026-12-19)
+
+Ulli found that on the 8840 VMS shows only CSA3: after `MC SYSGEN CONNECT CONSOLE`, while SIMH has CS0-CS2.
+
+- **Cause, in VMS (not a simulator bug):** VMS V5.5's SYSGEN.EXE chooses the console units by the CPU type (a CASE on it in the CONNECT CONSOLE code): type 6 (8800 family) three units from unit 1, CSA1-CSA3; type 17 (Polarstar) one unit, unit 3, CSA3 alone. This fits the hardware: the 8800's PRO-380 has two RX50s (CSA1, CSA2) and a hard disk (CSA3); the Polarstar console is a MicroVAX II.
+- **Checked** (workspace copies of the V5.5 disk and the 8800 console floppy BL-FH41K): `MODEL=8800`: CSA1, CSA2, CSA3; `MODEL=8840`: CSA3 only. On the 8840, a floppy image attached to CS2 is read as CSA3 (MOUNT of CSA3; the CS debug shows the CSA3 read of LBN 1).
+- **Use** (Ulli: the 8810-8840 console floppy is an ODS-2 volume): `ATTACH CS2 <image>`, `MC SYSGEN CONNECT CONSOLE`, `MOUNT/OVERRIDE=IDENTIFICATION CSA3:`.
+- **Changed (commit d45cd0d on `vax8800`, on `integration`, patch 40 v7):** HELP CS says this, with the commands; `HELP CS ATTACH` points to it; SHOW CS marks CS0 and CS1 "not used by VMS on this model" on the 8810-8840. Only HELP/SHOW text changed (nothing VMS sees), so no new VMS run beyond the checks above.
 
