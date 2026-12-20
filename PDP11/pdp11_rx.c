@@ -25,6 +25,9 @@
 
    rx           RX11/RX01 floppy disk
 
+   20-Dec-26    Ulli    BOOT warns when the controller is not at the standard
+                        CSR 177170, which an RT-11 boot block uses (known
+                        issue 49; decided by Claude, for review)
    01-Dec-26    Ulli    HELP RX ATTACH (attach help routine) (HELP/SHOW audit)
    11-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): realistic
                         timing from the RX01 maintenance manual (stepping,
@@ -778,5 +781,9 @@ for (i = 0; i < BOOT_LEN; i++)
 WrMemW (BOOT_UNIT, unitno & RX_M_NUMDR);
 WrMemW (BOOT_CSR, rx_dib.ba & DMASK);
 cpu_set_boot (BOOT_ENTRY);
+if ((rx_dib.ba & 017777) != 017170)                       /* not at the standard CSR */
+    sim_printf ("Warning: %s is at %o, not at the standard CSR 177170: an RT-11 boot\n"
+                "block on the diskette uses 177170 (known issue 49)\n",
+                "RX", rx_dib.ba & DMASK);
 return SCPE_OK;
 }
