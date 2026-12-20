@@ -24,6 +24,10 @@
    in this Software without prior written authorization from the authors.
 */
 
+/* 20-Dec-26  Ulli  dh_reset runs the autoconfiguration, as the other
+                    floating devices do: after SET DH ENABLE and RESET the
+                    console reaches the DH11's registers at once (known
+                    issue 152) */
 /* 01-Dec-26  Ulli  Maintenance bit (SCR bit 9): the 16 lines are turned
                     around, a transmitted character becomes the next
                     received character of its line (the DH11 manual: the
@@ -371,7 +375,7 @@ t_stat dh_reset(DEVICE *dptr)
   memset (dh_lpr, 0, sizeof dh_lpr);
   memset (dh_car, 0, sizeof dh_car);
   memset (dh_bcr, 0, sizeof dh_bcr);
-  return SCPE_OK;
+  return auto_config (dptr->name, (dptr->flags & DEV_DIS) ? 0 : 1);  /* (issue 152) */
 }
 
 const char *dh_description (DEVICE *dptr)
