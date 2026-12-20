@@ -34,8 +34,11 @@ add_simulator(pdp8
         pdp8_td.c
         pdp8_ct.c
         pdp8_fpp.c
+        pdp8_dpy.c
     INCLUDES
         ${CMAKE_CURRENT_SOURCE_DIR}
+    FEATURE_VIDEO
+    FEATURE_DISPLAY
     LABEL PDP8
     PKG_FAMILY decpdp_family
     TEST pdp8)

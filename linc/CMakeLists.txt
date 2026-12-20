@@ -1,4 +1,4 @@
-## LINC simulator
+## linc simulator
 ##
 ## This is an automagically generated file. Do NOT EDIT.
 ## Any changes you make will be overwritten!!
@@ -25,6 +25,7 @@ add_simulator(linc
         linc_tty.c
     INCLUDES
         ${CMAKE_CURRENT_SOURCE_DIR}
+    FEATURE_VIDEO
     FEATURE_DISPLAY
     USES_AIO
     LABEL linc

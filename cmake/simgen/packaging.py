@@ -197,6 +197,10 @@ package_info["infoserver1000"] = SIMHPackaging(vax_family)
 package_info["infoserver150vxt"] = SIMHPackaging(vax_family)
 package_info["intel-mds"] = SIMHPackaging(intel_family)
 package_info["lgp"] = SIMHPackaging(lgp_family)
+## 20-Dec-26 Ulli: the LINC simulator (linc/) had no entry, so generate.py
+## stopped with KeyError 'linc' (known issue 207); default_family is the
+## family its checked-in linc/CMakeLists.txt already names.
+package_info["linc"] = SIMHPackaging(default_family)
 package_info["microvax1"] = SIMHPackaging(vax_family)
 package_info["microvax2"] = SIMHPackaging(vax_family)
 package_info["microvax2000"] = SIMHPackaging(vax_family)
