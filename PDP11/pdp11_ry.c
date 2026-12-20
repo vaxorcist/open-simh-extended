@@ -25,6 +25,17 @@
 
    ry           RX211/RXV21/RX02 floppy disk
 
+   20-Dec-26    Ulli    Known issues 43, 46, 48: Initialize reads track 1
+                        sector 1 of drive 0 in drive 0's density; Set Media
+                        Density gives the buffer the new density's size (a
+                        single-density image set to double density was
+                        written beyond its buffer) and makes DETACH write
+                        the whole image in its new size; Read Error Code
+                        word 4 <5> is the head load bit (realism mode: the
+                        drive's head; normal mode: a diskette is there);
+                        BOOT warns when the controller is not at the
+                        standard CSR 177170, which an RT-11 boot block
+                        uses (known issue 49; decided by Claude, for review)
    01-Dec-26    Ulli    HELP RY ATTACH (attach help routine) (HELP/SHOW audit)
    11-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): realistic
                         timing from the RX02 technical manual (stepping,
@@ -191,6 +202,10 @@ void ry_done (int32 esr_flags, uint8 new_ecode);
 t_stat ry_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 t_stat ry_attach (UNIT *uptr, CONST char *cptr);
 t_stat ry_detach (UNIT *uptr);
+static t_bool ry_sden_done[2];                          /* Set Media Density ran */
+                                                        /* since ATTACH (issue 46) */
+static t_stat ry_sden_buffer (UNIT *uptr, t_bool dden);
+static t_bool ry_head_loaded (UNIT *uptr);
 t_stat ry_show_drive (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static double ry_rw_us (UNIT *uptr, int32 bps);
 static double ry_init_us (void);
@@ -564,12 +579,18 @@ switch (ry_state) {                                     /* case on state */
             ry_done (0, 0110);                          /* not there (known issues 45) */
             break;
             }
+        if (ry_sden_buffer (uptr, (ry_csr & RYCS_DEN) != 0) != SCPE_OK) {
+            ry_done (0, 0110);                          /* no memory: as no diskette */
+            break;
+            }
+        fbuf = (int8 *) uptr->filebuf;                  /* (may have moved) */
         for (i = 0; i < (int32) uptr->capac; i++)
             fbuf[i] = 0;
         uptr->hwmark = (uint32) uptr->capac;
         if (ry_csr & RYCS_DEN)
             uptr->flags = uptr->flags | UNIT_DEN;
         else uptr->flags = uptr->flags & ~UNIT_DEN;
+        ry_sden_done[uptr - ry_unit] = TRUE;            /* DETACH writes it all */
         ry_done (0, 0);
         break;
 
@@ -587,9 +608,9 @@ switch (ry_state) {                                     /* case on state */
         estat[3] = (uint8)ry_unit[1].TRACK;
         estat[4] = ry_track;
         estat[5] = ry_sector;
-        estat[6] = ((ry_csr & RYCS_DRV)? 0200: 0) |
-                   ((ry_unit[1].flags & UNIT_DEN)? 0100: 0) |
-                   ((uptr->flags & UNIT_ATT)? 0040: 0) |
+        estat[6] = ((ry_csr & RYCS_DRV)? 0200: 0) |    /* <5> head load bit (RX02 */
+                   ((ry_unit[1].flags & UNIT_DEN)? 0100: 0) |  /* TM 4.3.3.8, issue */
+                   (ry_head_loaded (uptr)? 0040: 0) |   /* 48) */
                    ((ry_unit[0].flags & UNIT_DEN)? 0020: 0) |
                    ((ry_csr & RYCS_DEN)? 0001: 0);
         estat[7] = (uint8)uptr->TRACK;
@@ -621,6 +642,7 @@ switch (ry_state) {                                     /* case on state */
             ry_done (RYES_ID, 0010);                    /* init done, error */
             break;
             }
+        bps = (uptr->flags & UNIT_DEN)? RY_NUMBY: RX_NUMBY; /* in drive 0's density */
         da = CALC_DA (1, 1, bps);                       /* track 1, sector 1 */
         for (i = 0; i < bps; i++)                       /* read sector */
             rx2xb[i] = fbuf[da + i];
@@ -719,9 +741,48 @@ if ((uptr->flags & UNIT_AUTO) && (sz = sim_fsize_name (cptr))) {
     }
 uptr->capac = (uptr->flags & UNIT_DEN)? RY_SIZE: RX_SIZE;
 r = attach_unit (uptr, cptr);
-if (r == SCPE_OK)
+if (r == SCPE_OK) {
+    ry_sden_done[uptr - ry_unit] = FALSE;
     sim_floppy_insert (&ry_flp[uptr - ry_unit]);        /* realism: door closed */
+    }
 return r;
+}
+
+/* Set Media Density (known issue 46): the buffer gets the size of the new
+   density (attach_unit allocated the size of the density the image had:
+   a single-density image set to double density was written beyond it),
+   the copy kept for DETACH's comparison too */
+
+static t_stat ry_sden_buffer (UNIT *uptr, t_bool dden)
+{
+t_addr cap = dden? RY_SIZE: RX_SIZE;
+void *b, *b2;
+
+if (cap == uptr->capac)
+    return SCPE_OK;
+b = realloc (uptr->filebuf, (size_t) cap);
+if (b == NULL)
+    return SCPE_MEM;
+uptr->filebuf = b;
+if (uptr->filebuf2 != NULL) {
+    b2 = realloc (uptr->filebuf2, (size_t) cap);
+    if (b2 == NULL)
+        return SCPE_MEM;
+    uptr->filebuf2 = b2;
+    }
+uptr->capac = cap;
+return SCPE_OK;
+}
+
+/* Read Error Code word 4 <5>: the head load bit.  The realism mode knows
+   the drive's head; the normal mode has no head model and reports it
+   loaded when a diskette is there (as before) */
+
+static t_bool ry_head_loaded (UNIT *uptr)
+{
+if (RY_REAL)
+    return ry_flp[uptr - ry_unit].head_loaded;
+return (uptr->flags & UNIT_ATT) != 0;
 }
 
 /* Detach: opening the door.  A command running on the drive ends with an
@@ -730,6 +791,17 @@ return r;
 
 t_stat ry_detach (UNIT *uptr)
 {
+int32 u = (int32) (uptr - ry_unit);
+
+if ((uptr->flags & UNIT_ATT) && ry_sden_done[u] &&     /* formatted: the whole image */
+    !(uptr->flags & UNIT_RO) && (uptr->filebuf != NULL)) {  /* in its new size, so */
+    rewind (uptr->fileref);                             /* that the next ATTACH sees */
+    sim_fwrite (uptr->filebuf, 1, (size_t) uptr->capac, uptr->fileref);  /* the density */
+    sim_set_fsize (uptr->fileref, (t_addr) uptr->capac);    /* (issue 46) */
+    if (uptr->filebuf2 != NULL)                         /* written: nothing more */
+        memcpy (uptr->filebuf2, uptr->filebuf, (size_t) uptr->capac);   /* to do */
+    }
+ry_sden_done[u] = FALSE;
 if (uptr->flags & UNIT_ATT)
     sim_floppy_remove (&ry_flp[uptr - ry_unit]);
 return detach_unit (uptr);
@@ -907,6 +979,10 @@ for (i = 0; i < BOOT_LEN; i++)
 WrMemW (BOOT_UNIT, unitno & RX_M_NUMDR);
 WrMemW (BOOT_CSR, ry_dib.ba & DMASK);
 cpu_set_boot (BOOT_ENTRY);
+if ((ry_dib.ba & 017777) != 017170)                       /* not at the standard CSR */
+    sim_printf ("Warning: %s is at %o, not at the standard CSR 177170: an RT-11 boot\n"
+                "block on the diskette uses 177170 (known issue 49)\n",
+                "RY", ry_dib.ba & DMASK);
 return SCPE_OK;
 }
 
