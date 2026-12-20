@@ -1,9 +1,9 @@
-open-simh-extended/tests/ts11/README.txt  v3
+open-simh-extended/tests/ts11/README.txt  v4 (2026-12-20; v4: tstest.py v4 and broken_saveset.py v3 enable RQ0 before the RA81 in the realism mode, sp1.ini v3 RQ1, known issues 98)
 
 TS11/TSV05 tests of the realism mode (2026-11-07), see
 docs/SIMH_Sound_handover.md, "Phase D, step 1".
 
-tstest.py v1    VMS V4.7 tests with Ulli's image VMS047-1.R81 (RA81, VHD,
+tstest.py v4    VMS V4.7 tests with Ulli's image VMS047-1.R81 (RA81, VHD,
                 SYSTEM/MANAGER; not part of the repository):
                   N1  normal mode, VAX-11/750 (TS11)
                   R1  realism mode, VAX-11/750: load, BACKUP, LIST, unload,
@@ -19,5 +19,5 @@ tstest.py v1    VMS V4.7 tests with Ulli's image VMS047-1.R81 (RA81, VHD,
 s1.ini v1       panel commands, vax750, realism mode (no OS)
 p2.ini v1       panel commands, pdp11 (11/70, TS11), normal and realism mode
 sp1.ini v1      spindle regression after the SND_TIMER refactoring (vax750)
-broken_saveset.py v1  interrupted BACKUP, then BACKUP without /REWIND
+broken_saveset.py v3  interrupted BACKUP, then BACKUP without /REWIND
                 (MicroVAX II): POSITERR/DRVERR in both modes (OPI)

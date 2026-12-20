@@ -1,4 +1,4 @@
-open-simh-extended/tests/rx02/README.txt  v3
+open-simh-extended/tests/rx02/README.txt  v4 (2026-12-20; v4: sd2 expectation after the fix of known issues 46; vms1/vms3 enable RQ0 before the RA81, known issues 98)
 
 RX02 (RY device) tests for the realism mode (2026-11-11).
 
@@ -34,8 +34,9 @@ sd1.ini  pdp11      both     Set Media Density: empty drive (normal and
                              realism), new double-density diskette in drive 1
                              (15.3 s), SET REALISM DISABLED refused while
                              attached
-sd2.ini  pdp11      normal   the formatted new image stays an empty file
-                             (known issues 46)
+sd2.ini  pdp11      normal   the formatted new image gets its full size
+                             (512512 bytes; an empty file before the fix of
+                             known issues 46)
 v1.ini   vax750     realism  RY at the VAX-11/750 console: drive states,
                              power on/off
 vms2.ini vax750     normal   VMS V4.7: INITIALIZE double (DYA0) and single

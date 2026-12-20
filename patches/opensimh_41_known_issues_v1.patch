@@ -1,0 +1,1621 @@
+From 744572bad20a9f0e6afa92d5a26836efdd481098 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 20:14:41 +0100
+Subject: [PATCH 1/9] Known issues 6, 10, 12-14, 26, 29-34, 36, 50: RQ, TS, RL,
+ RB
+
+RQ: an MSCP AVAILABLE with spin-down that unloads a removable medium
+ends like a DETACH (attention pending cleared, realism state reset)
+(10); the missing "reasonable LBN" test documented as covered (12);
+HELP RQ names the controller type (13); SET RQn UNIT=p takes a number
+held only by a disabled unit, which gets the old number (26); a
+controller whose type was never set follows the PDP-11 model's bus at
+every reset (UDA50A on a Unibus CPU) (50).
+
+TS (TS11 Technical Manual EK-OTS11-TM-003, TSV05 User's Guide
+EK-TSV05-UG-003): Drive Initialize is a status update without rewind
+(29); Write Data Retry is mode 2, mode 1 illegal (30); Control mode 4
+only on the TSV05 (31); Rewind and Unload detaches through ts_detach,
+with the attention message (32); description TSV05 (33); HELP TS
+without disk options (34); debug register names (36).
+
+RL: the TBD at a seek's head switch resolved (14).  RB: the seek with
+disk address FFFFFFFF documented (6).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP11/pdp11_rl.c |  7 ++++-
+ PDP11/pdp11_rq.c | 75 +++++++++++++++++++++++++++++++++++++++---------
+ PDP11/pdp11_ts.c | 60 +++++++++++++++++++++++---------------
+ VAX/vax730_rb.c  |  9 +++++-
+ 4 files changed, 112 insertions(+), 39 deletions(-)
+
+diff --git a/PDP11/pdp11_rl.c b/PDP11/pdp11_rl.c
+index 13149761..c44d35ca 100644
+--- a/PDP11/pdp11_rl.c
++++ b/PDP11/pdp11_rl.c
+@@ -25,6 +25,8 @@
+ 
+    rl           RL11(RLV12)/RL01/RL02 cartridge disk
+ 
++   20-Dec-26    Ulli    Known issue 14: the open TBD at the head switch of a
++                        seek resolved (no sector change: see the comment)
+    01-Dec-26    Ulli    SHOW RLn OPEN and SHOW RLn LOAD end their line (shown
+                         by name only, SCP adds no line end; known issue 155)
+    07-Nov-26    Ulli    Help: seek sounds fall back to sound/default_disk
+@@ -628,7 +630,10 @@ bit is cleared by software.  If set, check for interrupts and return.
+             /* enter velocity mode? only if a different cylinder */
+             if (newc != curr)
+             uptr->STAT = (uptr->STAT & ~RLDS_M_STATE) | RLDS_SEEK; /* move the positioner */
+-/* TBD: if a head switch, sector should be RL_NUMSC/2? */
++/* A head switch does not change the angular position of the disk: TRK
++   holds only cylinder and head, and the sector under the heads keeps
++   following the rotation, so nothing is to be done here (the old TBD
++   "sector should be RL_NUMSC/2?", known issue 14) */
+             uptr->TRK = (newc << RLDA_V_CYL) |      /* put on track */
+                 ((rlda & RLDA_SK_HD)? RLDA_HD1: RLDA_HD0);
+ /*
+diff --git a/PDP11/pdp11_rq.c b/PDP11/pdp11_rq.c
+index 4fd9a749..9a195986 100644
+--- a/PDP11/pdp11_rq.c
++++ b/PDP11/pdp11_rq.c
+@@ -26,6 +26,19 @@
+ 
+    rq           MSCP disk controller
+ 
++   20-Dec-26    Ulli    Known issues 10, 12, 13: an MSCP AVAILABLE with
++                        spin-down that unloads a removable medium now
++                        ends like a DETACH (attention pending cleared,
++                        realism state reset); the LBN plausibility check
++                        documented as covered by the range checks; HELP
++                        RQ names the controller type it is set to;
++                        known issue 26: SET RQn UNIT=p takes a plug number
++                        that only a disabled unit holds (the disabled
++                        unit gets the old number in exchange); known
++                        issue 50: a controller whose type was never set
++                        follows the bus of the PDP-11 model (UDA50A on a
++                        Unibus CPU, RQDX3/RQDX1 on a Qbus CPU) at every
++                        reset instead of keeping the type of the first one
+    18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET KDB BI=b);
+                         the node is BI * 16 + node, its interrupt request
+                         bit BI_REQ_SET/CLR (vax_bi.h)
+@@ -1445,6 +1458,8 @@ t_stat kdb_show_node (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ t_stat kdb_show_node_nl (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ #endif
+ t_stat rq_set_plug (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++static t_bool rq_ctype_auto[RQ_NUMCT + 1];              /* type chosen by rq_reset */
++                                                        /* (not set by hand) */
+ t_stat rq_show_plug (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ t_stat rq_set_drives (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ t_stat rq_show_type (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+@@ -2480,8 +2495,13 @@ if ((uptr = rq_getucb (cp, lu))) {                      /* unit exist? */
+             if (rq_avl_spins_down (uptr))               /* realism: RA60, RC25 */
+                 rq_spin_down (uptr);                    /* spin down, pack stays */
+             }
+-        else
+-            sim_disk_unload (uptr);
++        else {
++            sim_disk_unload (uptr);                     /* SIMH/VHD: detaches */
++            if (!(uptr->flags & UNIT_ATT)) {            /* gone: end as rq_detach */
++                uptr->flags = uptr->flags & ~UNIT_ATP;  /* does (known issue 10) */
++                rq_rlz_detach (uptr);
++                }
++            }
+         }
+     else if ((mdf & MD_SPD) && sim_sound_enabled () &&  /* realism: fixed RA drive */
+              (rq_spindle_owner (uptr) != NULL) &&       /* or the RCF25 of an RC25 */
+@@ -2776,7 +2796,9 @@ if (bc & 1)                                             /* odd byte cnt? */
+     return (ST_HST | SB_HST_OC);
+ if (bc & 0xF0000000)                                    /* 'reasonable' bc? */
+     return (ST_CMD | I_BCNT);
+-// if (lbn & 0xF0000000) return (ST_CMD | I_LBN);       /* 'reasonable' lbn? */
++/* No separate "reasonable LBN" test (known issue 12): any LBN at or beyond
++   maxlbn is caught below (beyond the RCT copy: invalid LBN), and an LBN
++   below maxlbn plus at most 2^28 / 512 blocks cannot overflow 32 bits */
+ if (lbn >= maxlbn) {                                    /* accessing RCT? */
+     if (lbn >= (maxlbn + drv_tab[dtyp].rcts))           /* beyond copy 1? */
+         return (ST_CMD | I_LBN);                        /* lbn err */
+@@ -3637,9 +3659,10 @@ return SCPE_OK;
+ 
+ t_stat rq_set_plug (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+ {
+-int32 plug;
++int32 plug, old;
+ uint32 i;
+ t_stat r;
++UNIT *holder;
+ DEVICE *dptr = find_dev_from_unit (uptr);
+ 
+ if (cptr == NULL)
+@@ -3649,12 +3672,28 @@ if ((r != SCPE_OK) || (plug > 65534))
+     return sim_messagef (SCPE_ARG, "Invalid Unit Plug Number: %s\n", cptr);
+ if (uptr->unit_plug == plug)
+     return SCPE_OK;
+-for (i=0; i < dptr->numunits - 2; i++)
+-    if (dptr->units[i].unit_plug == plug)
++holder = NULL;
++for (i=0; i < dptr->numunits - 2; i++) {
++    if (dptr->units[i].unit_plug != plug)
++        continue;
++    if (!(dptr->units[i].flags & UNIT_DIS))             /* an enabled unit has it */
+         return sim_messagef (SCPE_ARG, "Unit Plug %d Already In Use on %s\n", plug, sim_uname (&dptr->units[i]));
+-if (sim_sound_enabled ())                               /* realism: RC25 pair numbers */
+-    return rq_rlz_set_plug (uptr, (uint32) plug);
++    holder = &dptr->units[i];                           /* a disabled unit: it gets */
++    }                                                   /* our number (issue 26) */
++old = uptr->unit_plug;
++if (holder != NULL)
++    holder->unit_plug = old;
++if (sim_sound_enabled ()) {                             /* realism: RC25 pair numbers */
++    r = rq_rlz_set_plug (uptr, (uint32) plug);
++    if ((r != SCPE_OK) && (holder != NULL))             /* refused: undo the exchange */
++        holder->unit_plug = plug;
++    if ((r == SCPE_OK) && (holder != NULL))
++        sim_printf ("%s: disabled %s takes unit plug %d\n", sim_uname (uptr), sim_uname (holder), old);
++    return r;
++    }
+ uptr->unit_plug = plug;
++if (holder != NULL)
++    sim_printf ("%s: disabled %s takes unit plug %d\n", sim_uname (uptr), sim_uname (holder), old);
+ return SCPE_OK;
+ }
+ 
+@@ -3721,9 +3760,15 @@ if (val < 0)
+     return SCPE_ARG;
+ if (RQ_IS_KDB (cp))                                     /* fixed type */
+     return sim_messagef (SCPE_NOFNC, "The KDB is a KDB50; its type cannot be changed\n");
+-if (sim_sound_enabled ())                               /* realism: units follow */
+-    return rq_rlz_set_ctype (uptr, val);
++if (sim_sound_enabled ()) {                             /* realism: units follow */
++    t_stat r = rq_rlz_set_ctype (uptr, val);
++
++    if (r == SCPE_OK)
++        rq_ctype_auto[uptr->cnum] = FALSE;              /* set by hand */
++    return r;
++    }
+ cp->ctype = val;
++rq_ctype_auto[uptr->cnum] = FALSE;                      /* set by hand */
+ return SCPE_OK;
+ }
+ 
+@@ -3808,9 +3853,11 @@ if (cidx < 0)                                           /* not found??? */
+     return SCPE_IERR;
+ cp = rq_ctxmap[cidx];                                   /* get context */
+ cp->cnum = cidx;                                        /* init index */
+-if (cp->ctype == DEFAULT_CTYPE)
+-    cp->ctype = (UNIBUS    ? UDA50A_CTYPE :
+-                 MICROVAX1 ? RQDX1_CTYPE : RQDX3_CTYPE);
++if ((cp->ctype == DEFAULT_CTYPE) || rq_ctype_auto[cidx]) {  /* never set by hand: */
++    cp->ctype = (UNIBUS    ? UDA50A_CTYPE :         /* the bus's default, at every */
++                 MICROVAX1 ? RQDX1_CTYPE : RQDX3_CTYPE);    /* reset (a PDP-11 */
++    rq_ctype_auto[cidx] = TRUE;                     /* model change can change the */
++    }                                               /* bus: known issue 50) */
+ 
+ sim_sound_register_enable_check (&rq_rlz_enable_check);/* SET REALISM ENABLED rules */
+ if (!plugs_inited ) {
+@@ -5256,7 +5303,7 @@ if (dptr == &kdb_dev) {
+ else
+ #endif
+     {
+-    fprintf (st, "UDA50A MSCP Disk Controller (%s)\n\n", dptr->name);
++    fprintf (st, "%s (%s)\n\n", rq_description (dptr), dptr->name);
+     fprintf (st, "The simulator implements four MSCP disk controllers, RQ, RQB, RQC, RQD.\n");
+     fprintf (st, "Initially, RQB, RQC, and RQD are disabled.  Each RQ controller simulates\n");
+     fprintf (st, "an MSCP disk controller with four drives.  The MSCP controller type can be\n");
+diff --git a/PDP11/pdp11_ts.c b/PDP11/pdp11_ts.c
+index 548b3473..988b9c0a 100644
+--- a/PDP11/pdp11_ts.c
++++ b/PDP11/pdp11_ts.c
+@@ -25,6 +25,17 @@
+ 
+    ts           TS11/TSV05 magtape
+ 
++   20-Dec-26    Ulli    Known issues 29-34, 36 (TS11 Technical Manual
++                        EK-OTS11-TM-003, TSV05 User's Guide EK-TSV05-UG-003):
++                        Drive Initialize is a status update (no rewind);
++                        Write Data Retry is mode 2 (space reverse, write),
++                        mode 1 is illegal; Control mode 4 (rewind with
++                        immediate interrupt) only on the TSV05; Rewind and
++                        Unload in the normal mode detaches through
++                        ts_detach (attention message when the drive goes
++                        off-line); description "TSV05"; HELP TS without
++                        the disk options; debug names TSBA/TSDB for
++                        PA<1> = 0 and TSSR for PA<1> = 1
+    07-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): TS11 and TSV05
+                         transports (operator panel, load/rewind/unload,
+                         realistic timing, physical tape position, EOT from
+@@ -537,7 +548,7 @@ switch ((PA >> 1) & 01) {                               /* decode PA<1> */
+         break;
+         }
+ 
+-sim_debug(DBG_REG, &ts_dev, "ts_rd(PA=0x%08X [%s], access=%d): 0x%04X\n", PA, ((PA >> 1) & 01) ? "TSBA" : "TSSR", access, *data);
++sim_debug(DBG_REG, &ts_dev, "ts_rd(PA=0x%08X [%s], access=%d): 0x%04X\n", PA, ((PA >> 1) & 01) ? "TSSR" : "TSBA", access, *data);
+ 
+ return SCPE_OK;
+ }
+@@ -546,7 +557,7 @@ t_stat ts_wr (int32 data, int32 PA, int32 access)
+ {
+ int32 i, t;
+ 
+-sim_debug(DBG_REG, &ts_dev, "ts_wr(PA=0x%08X [%s], access=%d): 0x%04X\n", PA, ((PA >> 1) & 01) ? "TSDB" : "TSSR", access, data);
++sim_debug(DBG_REG, &ts_dev, "ts_wr(PA=0x%08X [%s], access=%d): 0x%04X\n", PA, ((PA >> 1) & 01) ? "TSSR" : "TSDB", access, data);
+ 
+ switch ((PA >> 1) & 01) {                               /* decode PA<1> */
+ 
+@@ -931,7 +942,7 @@ static t_stat ts_svc_cmd (UNIT *uptr)
+ int32 i, t, bc, fnc, mod, st0, st1;
+ 
+ static const int32 fnc_mod[CMD_N_FNC] = {               /* max mod+1 0 ill */
+- 0, 4, 0, 0, 1, 2, 1, 0,                                /* 00 - 07 */
++ 0, 4, 0, 0, 1, 3, 1, 0,                                /* 00 - 07 */
+  5, 3, 5, 1, 0, 0, 0, 1,                                /* 10 - 17 */
+  0, 0, 0, 0, 0, 0, 0, 0,                                /* 20 - 27 */
+  0, 0, 0, 0, 0, 0, 0, 0                                 /* 30 - 37 */
+@@ -1025,15 +1036,13 @@ if (TS_REAL) {                                          /* realism: count the mo
+     }
+ switch (fnc) {                                          /* case on func */
+ 
+-    case FNC_INIT:                                      /* init */
+-        if (!sim_tape_bot (uptr))                       /* set if tape moves */
+-            msgxs0 = msgxs0 | XS0_MOT;
+-        if (TS_REAL && ts_is_online () &&               /* realism: a real rewind */
+-            (sim_reel_state (&ts_reel) == SND_REEL_READY)) {
+-            ts_pend_rew = 1;                            /* end packet at BOT */
+-            sim_reel_rewind (&ts_reel);
+-            }
+-        else sim_tape_rewind (uptr);                    /* rewind */
++    case FNC_INIT:                                      /* drive initialize: a no-op, */
++                                                        /* a message update like Get */
++                                                        /* Status (TS11 TM 5.2.2.8, */
++                                                        /* TSV05 UG 5.3.4.9; only after */
++                                                        /* microdiagnostic errors, which */
++                                                        /* SIMH has none of, would it act */
++                                                        /* as a TSSR write; issue 29) */
+     case FNC_WSSM:                                      /* write mem */
+     case FNC_GSTA:                                      /* get status */
+         ts_endcmd (TC0, 0, MSG_ACK | MSG_CEND);         /* send end packet */
+@@ -1082,11 +1091,9 @@ switch (fnc) {                                          /* case on func */
+                 sim_reel_unload (&ts_reel);
+                 break;
+                 }
+-            sim_reel_remove (&ts_reel);
+-            ts_was_onl = 0;                             /* (no attention, as before) */
+-            sim_tape_detach (uptr);                     /* unload */
+             ts_endcmd (TC0, 0, MSG_ACK | MSG_CEND);
+-            break;
++            ts_detach (uptr);                           /* unload: off-line, with the */
++            break;                                      /* attention message (issue 32) */
+ 
+         case 02:                                        /* clean */
+             if (TS_REAL && ts_is_online ()) {           /* realism: 10 in forward and */
+@@ -1100,7 +1107,11 @@ switch (fnc) {                                          /* case on func */
+             ts_endcmd (TC3, XS0_ILC, MSG_ACK | MSG_MILL | MSG_CFAIL);
+             return SCPE_OK;
+ 
+-        case 04:                                        /* rewind */
++        case 04:                                        /* rewind (immediate interrupt): */
++            if (UNIBUS) {                               /* TSV05 only, not in the TS11 */
++                ts_endcmd (TC3, XS0_ILC, MSG_ACK | MSG_MILL | MSG_CFAIL);   /* repertoire */
++                return SCPE_OK;                         /* (issue 31) */
++                }
+             if (!sim_tape_bot (uptr))                   /* if tape moves */
+                 msgxs0 = msgxs0 | XS0_MOT;
+             if (TS_REAL && ts_is_online () &&           /* realism: ends at once, the */
+@@ -1158,9 +1169,13 @@ switch (fnc) {                                          /* case on func */
+             st0 = ts_write (uptr, cmdlnt);
+             break;
+ 
+-        case 01:                                        /* rewrite */
+-            st0 = ts_spacer (uptr, 1, FALSE);
+-            st1 = ts_write (uptr, cmdlnt);
++        case 01:                                        /* undefined (issue 30) */
++            ts_endcmd (TC3, XS0_ILC, MSG_ACK | MSG_MILL | MSG_CFAIL);
++            return SCPE_OK;
++
++        case 02:                                        /* write data retry: space */
++            st0 = ts_spacer (uptr, 1, FALSE);           /* reverse, erase, write */
++            st1 = ts_write (uptr, cmdlnt);              /* (both manuals: mode 0010) */
+             break;
+             }
+         ts_cmpendcmd (st0, st1);
+@@ -1708,8 +1723,7 @@ t_stat ts_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr
+ fprintf (st, "TS11 Magnetic Tape (TS)\n\n");
+ fprint_set_help (st, dptr);
+ fprint_show_help (st, dptr);
+-fprintf (st, "\nThe type options can be used only when a unit is not attached to a file.  The\n");
+-fprintf (st, "bad block option can be used only when a unit is attached to a file.\n");
++fprintf (st, "\n");
+ #if defined (VM_PDP11)
+ fprintf (st, "The TS11 device supports the BOOT command.\n");
+ #else
+@@ -1753,5 +1767,5 @@ return SCPE_OK;
+ const char *ts_description (DEVICE *dptr)
+ {
+ return (UNIBUS) ? "TS11 magnetic tape controller" :
+-                  "TSV11/TSV05 magnetic tape controller ";
++                  "TSV05 magnetic tape controller";
+ }
+diff --git a/VAX/vax730_rb.c b/VAX/vax730_rb.c
+index b298e259..fc74d3fb 100644
+--- a/VAX/vax730_rb.c
++++ b/VAX/vax730_rb.c
+@@ -26,6 +26,8 @@
+ 
+    rb           RB730 - RB02/RB80 disk controller
+ 
++   20-Dec-2026  Ulli    Known issue 6: the seek with disk address FFFFFFFF
++                        documented (kept: no head motion)
+    07-Nov-2026  Ulli    At most one RB80 (the IDC connects one R80 and up to
+                         three RL02, EK-RB730-TD-001 figure 3-2)
+    07-Nov-2026  Ulli    Help: seek sounds fall back to sound/default_disk
+@@ -670,7 +672,12 @@ if (func == RBCS_SEEK) {                                /* seek? */
+     if (uptr->SIP == 0) {
+         sim_debug(DBG_CMD, &rb_dev, "Seek, CYL=%d, TRK=%d, SECT=%d\n", GET_CYL(rbda), GET_TRACK(rbda), GET_SECT(rbda));
+         uptr->SIP = 1;
+-        if ((uint32)rbda == 0xFFFFFFFF) swait = rb_swait;
++        if ((uint32)rbda == 0xFFFFFFFF) swait = rb_swait;   /* no head motion: VMS's */
++                                                    /* DQDRIVER issues it in error */
++                                                    /* recovery after GET STATUS and */
++                                                    /* then repeats the transfer at */
++                                                    /* the same place (seen with VMS */
++                                                    /* V3.5, known issue 6) */
+         else {
+             curr = GET_CYL (uptr->TRK);                     /* current cylinder */
+             newc = GET_CYL (rbda);                          /* offset */
+-- 
+2.43.0
+
+
+From 419747f1cc870ab7bfedf2b4a76afbf5eed0ce86 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 20:17:57 +0100
+Subject: [PATCH 2/9] Known issues 43, 46, 48, 49 and a new buffer overflow:
+ RX/RY
+
+RY (RX02 Technical Manual EK-0RX02-TM-001): Initialize reads track 1
+sector 1 of drive 0 in drive 0's density (43); Read Error Code word 4
+<5> is the head load bit - realism mode the drive's head, normal mode a
+diskette is there (48).
+
+Set Media Density gives the unit buffer the size of the new density:
+attach_unit allocated the size of the image's density, so a
+single-density image set to double density was written and read beyond
+its buffer (new finding, fixed); DETACH then writes the whole image in
+its new size, so that a freshly formatted diskette keeps its density
+(46).
+
+RX, RY: BOOT warns when the controller is not at the standard CSR
+177170 that an RT-11 boot block uses (49; decided by Claude, for
+review).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP11/pdp11_rx.c |  7 ++++
+ PDP11/pdp11_ry.c | 84 +++++++++++++++++++++++++++++++++++++++++++++---
+ 2 files changed, 87 insertions(+), 4 deletions(-)
+
+diff --git a/PDP11/pdp11_rx.c b/PDP11/pdp11_rx.c
+index a18b13d2..925fb7f0 100644
+--- a/PDP11/pdp11_rx.c
++++ b/PDP11/pdp11_rx.c
+@@ -25,6 +25,9 @@
+ 
+    rx           RX11/RX01 floppy disk
+ 
++   20-Dec-26    Ulli    BOOT warns when the controller is not at the standard
++                        CSR 177170, which an RT-11 boot block uses (known
++                        issue 49; decided by Claude, for review)
+    01-Dec-26    Ulli    HELP RX ATTACH (attach help routine) (HELP/SHOW audit)
+    11-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): realistic
+                         timing from the RX01 maintenance manual (stepping,
+@@ -778,5 +781,9 @@ for (i = 0; i < BOOT_LEN; i++)
+ WrMemW (BOOT_UNIT, unitno & RX_M_NUMDR);
+ WrMemW (BOOT_CSR, rx_dib.ba & DMASK);
+ cpu_set_boot (BOOT_ENTRY);
++if ((rx_dib.ba & 017777) != 017170)                       /* not at the standard CSR */
++    sim_printf ("Warning: %s is at %o, not at the standard CSR 177170: an RT-11 boot\n"
++                "block on the diskette uses 177170 (known issue 49)\n",
++                "RX", rx_dib.ba & DMASK);
+ return SCPE_OK;
+ }
+diff --git a/PDP11/pdp11_ry.c b/PDP11/pdp11_ry.c
+index f3b96bab..35d4329b 100644
+--- a/PDP11/pdp11_ry.c
++++ b/PDP11/pdp11_ry.c
+@@ -25,6 +25,17 @@
+ 
+    ry           RX211/RXV21/RX02 floppy disk
+ 
++   20-Dec-26    Ulli    Known issues 43, 46, 48: Initialize reads track 1
++                        sector 1 of drive 0 in drive 0's density; Set Media
++                        Density gives the buffer the new density's size (a
++                        single-density image set to double density was
++                        written beyond its buffer) and makes DETACH write
++                        the whole image in its new size; Read Error Code
++                        word 4 <5> is the head load bit (realism mode: the
++                        drive's head; normal mode: a diskette is there);
++                        BOOT warns when the controller is not at the
++                        standard CSR 177170, which an RT-11 boot block
++                        uses (known issue 49; decided by Claude, for review)
+    01-Dec-26    Ulli    HELP RY ATTACH (attach help routine) (HELP/SHOW audit)
+    11-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): realistic
+                         timing from the RX02 technical manual (stepping,
+@@ -191,6 +202,10 @@ void ry_done (int32 esr_flags, uint8 new_ecode);
+ t_stat ry_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ t_stat ry_attach (UNIT *uptr, CONST char *cptr);
+ t_stat ry_detach (UNIT *uptr);
++static t_bool ry_sden_done[2];                          /* Set Media Density ran */
++                                                        /* since ATTACH (issue 46) */
++static t_stat ry_sden_buffer (UNIT *uptr, t_bool dden);
++static t_bool ry_head_loaded (UNIT *uptr);
+ t_stat ry_show_drive (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ static double ry_rw_us (UNIT *uptr, int32 bps);
+ static double ry_init_us (void);
+@@ -564,12 +579,18 @@ switch (ry_state) {                                     /* case on state */
+             ry_done (0, 0110);                          /* not there (known issues 45) */
+             break;
+             }
++        if (ry_sden_buffer (uptr, (ry_csr & RYCS_DEN) != 0) != SCPE_OK) {
++            ry_done (0, 0110);                          /* no memory: as no diskette */
++            break;
++            }
++        fbuf = (int8 *) uptr->filebuf;                  /* (may have moved) */
+         for (i = 0; i < (int32) uptr->capac; i++)
+             fbuf[i] = 0;
+         uptr->hwmark = (uint32) uptr->capac;
+         if (ry_csr & RYCS_DEN)
+             uptr->flags = uptr->flags | UNIT_DEN;
+         else uptr->flags = uptr->flags & ~UNIT_DEN;
++        ry_sden_done[uptr - ry_unit] = TRUE;            /* DETACH writes it all */
+         ry_done (0, 0);
+         break;
+ 
+@@ -587,9 +608,9 @@ switch (ry_state) {                                     /* case on state */
+         estat[3] = (uint8)ry_unit[1].TRACK;
+         estat[4] = ry_track;
+         estat[5] = ry_sector;
+-        estat[6] = ((ry_csr & RYCS_DRV)? 0200: 0) |
+-                   ((ry_unit[1].flags & UNIT_DEN)? 0100: 0) |
+-                   ((uptr->flags & UNIT_ATT)? 0040: 0) |
++        estat[6] = ((ry_csr & RYCS_DRV)? 0200: 0) |    /* <5> head load bit (RX02 */
++                   ((ry_unit[1].flags & UNIT_DEN)? 0100: 0) |  /* TM 4.3.3.8, issue */
++                   (ry_head_loaded (uptr)? 0040: 0) |   /* 48) */
+                    ((ry_unit[0].flags & UNIT_DEN)? 0020: 0) |
+                    ((ry_csr & RYCS_DEN)? 0001: 0);
+         estat[7] = (uint8)uptr->TRACK;
+@@ -621,6 +642,7 @@ switch (ry_state) {                                     /* case on state */
+             ry_done (RYES_ID, 0010);                    /* init done, error */
+             break;
+             }
++        bps = (uptr->flags & UNIT_DEN)? RY_NUMBY: RX_NUMBY; /* in drive 0's density */
+         da = CALC_DA (1, 1, bps);                       /* track 1, sector 1 */
+         for (i = 0; i < bps; i++)                       /* read sector */
+             rx2xb[i] = fbuf[da + i];
+@@ -719,17 +741,67 @@ if ((uptr->flags & UNIT_AUTO) && (sz = sim_fsize_name (cptr))) {
+     }
+ uptr->capac = (uptr->flags & UNIT_DEN)? RY_SIZE: RX_SIZE;
+ r = attach_unit (uptr, cptr);
+-if (r == SCPE_OK)
++if (r == SCPE_OK) {
++    ry_sden_done[uptr - ry_unit] = FALSE;
+     sim_floppy_insert (&ry_flp[uptr - ry_unit]);        /* realism: door closed */
++    }
+ return r;
+ }
+ 
++/* Set Media Density (known issue 46): the buffer gets the size of the new
++   density (attach_unit allocated the size of the density the image had:
++   a single-density image set to double density was written beyond it),
++   the copy kept for DETACH's comparison too */
++
++static t_stat ry_sden_buffer (UNIT *uptr, t_bool dden)
++{
++t_addr cap = dden? RY_SIZE: RX_SIZE;
++void *b, *b2;
++
++if (cap == uptr->capac)
++    return SCPE_OK;
++b = realloc (uptr->filebuf, (size_t) cap);
++if (b == NULL)
++    return SCPE_MEM;
++uptr->filebuf = b;
++if (uptr->filebuf2 != NULL) {
++    b2 = realloc (uptr->filebuf2, (size_t) cap);
++    if (b2 == NULL)
++        return SCPE_MEM;
++    uptr->filebuf2 = b2;
++    }
++uptr->capac = cap;
++return SCPE_OK;
++}
++
++/* Read Error Code word 4 <5>: the head load bit.  The realism mode knows
++   the drive's head; the normal mode has no head model and reports it
++   loaded when a diskette is there (as before) */
++
++static t_bool ry_head_loaded (UNIT *uptr)
++{
++if (RY_REAL)
++    return ry_flp[uptr - ry_unit].head_loaded;
++return (uptr->flags & UNIT_ATT) != 0;
++}
++
+ /* Detach: opening the door.  A command running on the drive ends with an
+    error when it reaches the diskette (realism mode; known issue in the
+    normal mode: STOP_IOE). */
+ 
+ t_stat ry_detach (UNIT *uptr)
+ {
++int32 u = (int32) (uptr - ry_unit);
++
++if ((uptr->flags & UNIT_ATT) && ry_sden_done[u] &&     /* formatted: the whole image */
++    !(uptr->flags & UNIT_RO) && (uptr->filebuf != NULL)) {  /* in its new size, so */
++    rewind (uptr->fileref);                             /* that the next ATTACH sees */
++    sim_fwrite (uptr->filebuf, 1, (size_t) uptr->capac, uptr->fileref);  /* the density */
++    sim_set_fsize (uptr->fileref, (t_addr) uptr->capac);    /* (issue 46) */
++    if (uptr->filebuf2 != NULL)                         /* written: nothing more */
++        memcpy (uptr->filebuf2, uptr->filebuf, (size_t) uptr->capac);   /* to do */
++    }
++ry_sden_done[u] = FALSE;
+ if (uptr->flags & UNIT_ATT)
+     sim_floppy_remove (&ry_flp[uptr - ry_unit]);
+ return detach_unit (uptr);
+@@ -907,6 +979,10 @@ for (i = 0; i < BOOT_LEN; i++)
+ WrMemW (BOOT_UNIT, unitno & RX_M_NUMDR);
+ WrMemW (BOOT_CSR, ry_dib.ba & DMASK);
+ cpu_set_boot (BOOT_ENTRY);
++if ((ry_dib.ba & 017777) != 017170)                       /* not at the standard CSR */
++    sim_printf ("Warning: %s is at %o, not at the standard CSR 177170: an RT-11 boot\n"
++                "block on the diskette uses 177170 (known issue 49)\n",
++                "RY", ry_dib.ba & DMASK);
+ return SCPE_OK;
+ }
+ 
+-- 
+2.43.0
+
+
+From 611355281bea8bd62673830746a856b32f98b602 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 20:20:05 +0100
+Subject: [PATCH 3/9] Known issue 53 (in part): 8600 console RL02 status has
+ the RL02 bit
+
+The console RL02's drive status (MP) now has RLDS_RL02.  Volume check
+stays unreported: how the 8600 console's own status protocol reports
+and resets it is not documented.  Checked: VMS V4.7 on the vax8600
+connects, mounts, writes and reads CSA1 (DIFFERENCES: 0).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ VAX/vax860_stddev.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/VAX/vax860_stddev.c b/VAX/vax860_stddev.c
+index 03c0c233..d8d78f0c 100644
+--- a/VAX/vax860_stddev.c
++++ b/VAX/vax860_stddev.c
+@@ -30,6 +30,8 @@
+    todr         TODR clock
+    tmr          interval timer
+ 
++   20-Dec-2026  Ulli    Console RL02: the drive status has the RL02 bit (known
++                        issue 53)
+    01-Dec-2026  Ulli    HELP TODR ATTACH, HELP CS ATTACH (attach help routines) (HELP/SHOW audit)
+    26-Dec-2012  MB      First Version
+    12-Nov-2026  Ulli    Console RL02 (CS): realism mode (SET SOUND
+@@ -1402,7 +1404,8 @@ switch (rlcs_state) {
+                                                         /* brushes and heads home */
+                         rlcs_mp = RLDS_BHO | ((st == SND_SPIN_UP) ? 1 : ((st == SND_SPIN_DOWN) ? 7 : RLDS_LOAD));
+                         }
+-                    cso_buf = rlcs_mp;
++                    rlcs_mp = rlcs_mp | RLDS_RL02;      /* the console drive is an */
++                    cso_buf = rlcs_mp;                  /* RL02 (known issue 53) */
+                     rlcs_sts_reg = RL_CSR;              /* MP on next read */
+                     break;
+                 }
+-- 
+2.43.0
+
+
+From 91d591514aa1e4e206d4315ae449a61e055334ee Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 20:26:38 +0100
+Subject: [PATCH 4/9] Known issues 58, 59 and a new overflow: TU58
+
+The console TD registers of the VAX-11/730 and 750 (whose tables
+pointed every entry at one dummy variable) are pointed at the console
+controller's fields and the timing variables when the console device
+is connected, by name, with their real sizes (58).
+
+The TU58 special address mode (command modifier bit 7: the block
+number field is a 128-byte record number, User's Guide 3.2.3.1) is
+supported for Read, Write and Position; a partial write fills its
+record (59).
+
+New finding, fixed: a Read or Write that reached the end of the tape
+read or wrote beyond the unit's buffer; it now ends with partial
+operation (end of medium, status 376).
+
+Checked: VMS V4.7 on the vax750, console TU58 as CSA1: EXCHANGE
+INITIALIZE, COPY LOGINOUT.EXE there and back, DIFFERENCES 0.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP11/pdp11_td.c | 122 ++++++++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 111 insertions(+), 11 deletions(-)
+
+diff --git a/PDP11/pdp11_td.c b/PDP11/pdp11_td.c
+index 2fc5cd6d..0d2ca350 100644
+--- a/PDP11/pdp11_td.c
++++ b/PDP11/pdp11_td.c
+@@ -25,6 +25,14 @@
+ 
+    td           TU58 DECtape
+ 
++   20-Dec-26    Ulli    The console TD's registers (VAX-11/730, 750) point at
++                        the console controller and the timing variables
++                        (known issue 58); the special address mode
++                        (modifier bit 7: 128-byte record numbers, User's
++                        Guide 3.2.3.1, known issue 59); a transfer that
++                        reaches the end of the tape ends with partial
++                        operation (end of medium) instead of reading or
++                        writing beyond the unit's buffer (new finding)
+    01-Dec-26    Ulli    HELP TDC ATTACH (attach help routine) (HELP/SHOW audit)
+    26-Jun-15    MP      Initial Unibus/Qbus implemention merged from 
+                         vax730_stddev.c (done by Matt Burke) and pdp11_dl.c
+@@ -653,7 +661,7 @@ else
+ 
+ /* (macros: CTLR is defined further down) */
+ #define td_drive(c,u)   (&(c)->drv[((u) - (c)->uptr) & 1])     /* a unit's tape */
+-#define td_rec(c)       ((c)->block * 4 + (c)->offset / 128)  /* record at the offset */
++#define td_rec(c)       ((c)->block * 4 + ((c)->base + (c)->offset) / 128)  /* record at the offset */
+ 
+ static uint32 tdi_ireq = 0;
+ static uint32 tdo_ireq = 0;
+@@ -676,6 +684,9 @@ struct CTLR {
+     int32 block;                            /* current block number */
+     int32 txsize;                           /* remaining transfer size */
+     int32 offset;                           /* offset into current transfer */
++    int32 base;                             /* start in the block: special address */
++                                            /* mode, (record % 4) * 128 (issue 59) */
++    t_bool special;                         /* special address mode (modifier <7>) */
+     int32 p_state;                          /* protocol state */
+     int32 o_state;                          /* output state */
+     int32 unitno;                           /* active unit number */
+@@ -941,6 +952,26 @@ sim_debug_bits_hdr (TDDEB_RWR, &tdc_dev, tdc_regnam[(PA >> 1) & 03], td_reg_bits
+ return td_wr_regs[(PA >> 1) & 03](&td_ctlr[ctrl], data);
+ }
+ 
++/* The address of a Read, Write or Position command (TU58 User's Guide
++   3.2.3.1): normally the block number field is a 512-byte block; with
++   the special address mode (modifier bit 7) it is a 128-byte record
++   number, 0-2047 (known issue 59) */
++
++static void td_set_address (CTLR *ctlr)
++{
++int32 n = (ctlr->ibuf[11] << 8) | ctlr->ibuf[10];
++
++ctlr->special = (ctlr->ibuf[3] & 0x80) != 0;
++if (ctlr->special) {
++    ctlr->block = n / 4;                            /* (a record above 2047 gives a */
++    ctlr->base = (n % 4) * 128;                     /* block above 511: bad block) */
++    }
++else {
++    ctlr->block = n;
++    ctlr->base = 0;
++    }
++}
++
+ static void td_process_packet(CTLR *ctlr)
+ {
+ uint32 unit;
+@@ -1034,7 +1065,7 @@ switch (opcode) {
+                
+             case TD_CMDRD:
+                 ctlr->unitno = ctlr->ibuf[4];
+-                ctlr->block = ((ctlr->ibuf[11] << 8) | ctlr->ibuf[10]);
++                td_set_address (ctlr);
+                 ctlr->txsize = ((ctlr->ibuf[9] << 8) | ctlr->ibuf[8]);
+                 ctlr->p_state = TD_READ;
+                 ctlr->offset = 0;
+@@ -1043,7 +1074,7 @@ switch (opcode) {
+                
+             case TD_CMDWR:
+                 ctlr->unitno = ctlr->ibuf[4];
+-                ctlr->block = ((ctlr->ibuf[11] << 8) | ctlr->ibuf[10]);
++                td_set_address (ctlr);
+                 ctlr->txsize = ((ctlr->ibuf[9] << 8) | ctlr->ibuf[8]);
+                 ctlr->p_state = TD_WRITE;
+                 ctlr->offset = 0;
+@@ -1052,7 +1083,7 @@ switch (opcode) {
+                
+             case TD_CMDPOS:
+                 ctlr->unitno = ctlr->ibuf[4];
+-                ctlr->block = ((ctlr->ibuf[11] << 8) | ctlr->ibuf[10]);
++                td_set_address (ctlr);
+                 ctlr->txsize = 0;
+                 ctlr->p_state = TD_POSITION;
+                 ctlr->offset = 0;
+@@ -1182,8 +1213,8 @@ switch (ctlr->p_state) {                                /* case on state */
+             if (t == 0)                                 /* minimum 1 */
+                 t = 1;
+             ctlr->p_state = TD_END;                     /* set next state */
+-            if (td_rlz ()) {                            /* the tape stands at the block */
+-                double us = sim_tu58_position_us (td_drive (ctlr, uptr), ctlr->block * 4);
++            if (td_rlz ()) {                            /* the tape stands at the record */
++                double us = sim_tu58_position_us (td_drive (ctlr, uptr), td_rec (ctlr));
+ 
+                 sim_debug (TDDEB_MOT, ctlr->dptr, "%s: position to block %d: %.1f ms\n",
+                            sim_uname (uptr), ctlr->block, us / 1000.0);
+@@ -1205,11 +1236,21 @@ switch (ctlr->p_state) {                                /* case on state */
+             sim_activate (uptr, td_xtime);
+             break;
+             }
+-        da = (ctlr->block * 512) + ctlr->offset;        /* get tape address */
++        da = (ctlr->block * 512) + ctlr->base + ctlr->offset;  /* get tape address */
+         if (ctlr->txsize > 128)                         /* Packet length */
+             data_size = 128;
+         else 
+             data_size = ctlr->txsize;
++        if (da + data_size > TD_SIZE) {                 /* beyond the end of the tape: */
++            data_size = (da < TD_SIZE) ? (TD_SIZE - da) : 0;    /* partial operation */
++            ctlr->txsize = data_size;                   /* (end of medium) instead of */
++            ctlr->ecode = TD_STSPO;                     /* reading beyond the buffer */
++            if (data_size == 0) {
++                ctlr->p_state = TD_END;
++                sim_activate (uptr, td_xtime);
++                break;
++                }
++            }
+         ctlr->txsize = ctlr->txsize - data_size;
+         ctlr->offset = ctlr->offset + data_size;
+         
+@@ -1275,8 +1316,13 @@ switch (ctlr->p_state) {                                /* case on state */
+             sim_activate (uptr, td_xtime);
+             break;
+             }
+-        da = (ctlr->block * 512) + ctlr->offset;        /* get tape address */
++        da = (ctlr->block * 512) + ctlr->base + ctlr->offset;  /* get tape address */
+         ctlr->olen = ctlr->ibuf[1];
++        if (da + ctlr->olen > TD_SIZE) {                /* beyond the end of the tape: */
++            ctlr->olen = (da < TD_SIZE) ? (TD_SIZE - da) : 0;   /* partial operation */
++            ctlr->txsize = ctlr->olen;                  /* (end of medium) instead of */
++            ctlr->ecode = TD_STSPO;                     /* writing beyond the buffer */
++            }
+         for (i = 0; i < ctlr->olen; i++)                /* write data to buffer */
+             fbuf[da + i] = ctlr->ibuf[i + 2];
+         ctlr->offset += ctlr->olen;
+@@ -1286,8 +1332,11 @@ switch (ctlr->p_state) {                                /* case on state */
+             uptr->hwmark = da;
+         if (ctlr->txsize > 0)
+             ctlr->p_state = TD_WRITE1;
+-        else {                                          /* check whole number of blocks written */
+-            if ((ctlr->olen = (512 - (ctlr->offset % 512))) != 512) {
++        else {                                          /* check whole number of blocks */
++            int32 grain = ctlr->special ? 128 : 512;    /* (records: special address */
++                                                        /* mode) written */
++            if (((ctlr->olen = (grain - ((ctlr->base + ctlr->offset) % grain))) != grain) &&
++                (da + ctlr->olen <= TD_SIZE)) {
+                 for (i = 0; i < ctlr->olen; i++)
+                     fbuf[da + i] = 0;                   /* zero fill */
+                 da = da + ctlr->olen;
+@@ -1296,7 +1345,7 @@ switch (ctlr->p_state) {                                /* case on state */
+                 }
+             ctlr->p_state = TD_END;
+             if (td_rlz () && ctlr->wr_verify) {         /* write/verify: back to the */
+-                int32 first = ctlr->block * 4;          /* first record, read them all */
++                int32 first = ctlr->block * 4 + ctlr->base / 128;   /* first record, read them all */
+                 int32 n = (ctlr->offset + 127) / 128;
+                 double us = sim_tu58_records_us (td_drive (ctlr, uptr), first, n, 0.0);
+ 
+@@ -1701,6 +1750,55 @@ if (ctlr == NULL) {
+ return sim_tu58_show (st, td_drive (ctlr, uptr));
+ }
+ 
++/* The console TD's registers (VAX-11/730, 750: their td_reg tables in
++   vax7x0_stddev.c pointed every entry at one dummy variable, known issue
++   58): the entries are pointed at the console controller's fields and at
++   the timing variables here, by name, with their real sizes */
++
++static void td_console_regs (DEVICE *dptr, CTLR *ctlr)
++{
++static const struct {
++    const char *name;
++    size_t off;                                     /* CTLR field, or */
++    void *var;                                      /* a variable */
++    size_t size;
++    } map[] = {
++    { "ECODE",   offsetof (CTLR, ecode),   NULL,      sizeof (int32) },
++    { "BLOCK",   offsetof (CTLR, block),   NULL,      sizeof (int32) },
++    { "RX_CSR",  offsetof (CTLR, rx_csr),  NULL,      sizeof (uint16) },
++    { "RX_BUF",  offsetof (CTLR, rx_buf),  NULL,      sizeof (uint16) },
++    { "TX_CSR",  offsetof (CTLR, tx_csr),  NULL,      sizeof (uint16) },
++    { "TX_BUF",  offsetof (CTLR, tx_buf),  NULL,      sizeof (uint16) },
++    { "P_STATE", offsetof (CTLR, p_state), NULL,      sizeof (int32) },
++    { "O_STATE", offsetof (CTLR, o_state), NULL,      sizeof (int32) },
++    { "IBPTR",   offsetof (CTLR, ibptr),   NULL,      sizeof (int32) },
++    { "OBPTR",   offsetof (CTLR, obptr),   NULL,      sizeof (int32) },
++    { "ILEN",    offsetof (CTLR, ilen),    NULL,      sizeof (int32) },
++    { "OLEN",    offsetof (CTLR, olen),    NULL,      sizeof (int32) },
++    { "TXSIZE",  offsetof (CTLR, txsize),  NULL,      sizeof (int32) },
++    { "OFFSET",  offsetof (CTLR, offset),  NULL,      sizeof (int32) },
++    { "CTIME",   0,                        &td_ctime, sizeof (int32) },
++    { "STIME",   0,                        &td_stime, sizeof (int32) },
++    { "XTIME",   0,                        &td_xtime, sizeof (int32) },
++    { "ITIME",   0,                        &td_itime, sizeof (int32) },
++    { NULL }
++    };
++REG *rptr;
++int32 i;
++
++for (rptr = dptr->registers; (rptr != NULL) && (rptr->name != NULL); rptr++) {
++    for (i = 0; map[i].name != NULL; i++) {
++        if (strcmp (rptr->name, map[i].name) != 0)
++            continue;
++        rptr->loc = (map[i].var != NULL) ? map[i].var : (void *) (((char *) ctlr) + map[i].off);
++        rptr->obj_size = rptr->size = map[i].size;
++        rptr->width = (uint32) (8 * map[i].size);   /* (the VAX tables had 8 bits */
++                                                    /* for BLOCK, up to 511) */
++        break;
++        }
++    }
++}
++
+ t_stat td_connect_console_device (DEVICE *dptr,
+                                   void (*rx_set_int) (int32 ctlr_num, t_bool val),
+                                   void (*tx_set_int) (int32 ctlr_num, t_bool val))
+@@ -1708,6 +1806,8 @@ t_stat td_connect_console_device (DEVICE *dptr,
+ uint32 i;
+ CTLR *ctlr = &td_ctlr[TD_NUMCTLR];
+ 
++td_console_regs (dptr, ctlr);                   /* real registers (issue 58) */
++
+ for (i=0; i<dptr->numunits; i++) {
+     dptr->units[i].capac = TD_SIZE;
+     dptr->units[i].action = td_svc;
+-- 
+2.43.0
+
+
+From a59e1f23c54a14afc6302960b3ed6c4807ad543f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 20:33:48 +0100
+Subject: [PATCH 5/9] Known issues 35, 52, 83: SCP SET, new-image bad block
+ table, SEND
+
+SET <dev> of a unit-only extended modifier on a device with a single
+unit (SET TS LOCKED) applies it to that unit, as HELP <dev> SET lists
+it (35).
+
+A newly created PDP-11-style disk image (RL, RK, RP, RB, the VAX 8600
+console RL02) gets the DEC standard bad block table without the
+"Overwrite last track?" question, which ATTACH -N answered No
+(sim_disk_pdp11_bad_block_new); SET dev BADBLOCK still asks (52).
+
+SEND refuses a command longer than its buffers (CBUFSIZE) with a
+message instead of overflowing them (83).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ VAX/vax860_stddev.c |  8 +++++---
+ scp.c               | 15 +++++++++++++++
+ sim_disk.c          | 26 +++++++++++++++++++++++---
+ sim_disk.h          |  1 +
+ 4 files changed, 44 insertions(+), 6 deletions(-)
+
+diff --git a/VAX/vax860_stddev.c b/VAX/vax860_stddev.c
+index d8d78f0c..7e49da0a 100644
+--- a/VAX/vax860_stddev.c
++++ b/VAX/vax860_stddev.c
+@@ -31,7 +31,8 @@
+    tmr          interval timer
+ 
+    20-Dec-2026  Ulli    Console RL02: the drive status has the RL02 bit (known
+-                        issue 53)
++                        issue 53); a new cartridge image gets its bad block
++                        table without a question (known issue 52)
+    01-Dec-2026  Ulli    HELP TODR ATTACH, HELP CS ATTACH (attach help routines) (HELP/SHOW audit)
+    26-Dec-2012  MB      First Version
+    12-Nov-2026  Ulli    Console RL02 (CS): realism mode (SET SOUND
+@@ -43,6 +44,7 @@
+ */
+ 
+ #include "vax_defs.h"
++#include "sim_disk.h"
+ #include "sim_tmxr.h"
+ #include "sim_sound.h"
+ 
+@@ -1484,8 +1486,8 @@ else
+ if ((p = sim_fsize (uptr->fileref)) == 0) {             /* new disk image? */
+     if (uptr->flags & UNIT_RO)                          /* if ro, done */
+         return SCPE_OK;
+-    return pdp11_bad_block (uptr, RL_NUMSC, RL_NUMWD);
+-    }
++    return sim_disk_pdp11_bad_block_new (uptr, RL_NUMSC, RL_NUMWD);  /* (no question: */
++    }                                                   /* known issue 52) */
+ return SCPE_OK;
+ }
+ 
+diff --git a/scp.c b/scp.c
+index b62a8d23..cb1dfb26 100644
+--- a/scp.c
++++ b/scp.c
+@@ -23,6 +23,11 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from Robert M Supnik.
+ 
++   20-Dec-26    Ulli    SET <dev> of a unit-only extended item on a device with a
++                        single unit (SET TS LOCKED) applies it to that unit, as
++                        HELP <dev> SET lists it (known issue 35); SEND refuses
++                        a command longer than its buffers instead of overflowing
++                        them ("stack smashing detected", known issue 83)
+    01-Dec-26    Ulli    SET of an extended item that has a SET name but neither a
+                         SET routine nor a value (a display-only item such as
+                         SET DMC0 QUEUES) says "Non-settable parameter" instead of
+@@ -5491,6 +5496,10 @@ t_bool after_set = FALSE;
+ t_stat r;
+ SEND *snd;
+ 
++if ((cptr != NULL) && (strlen (cptr) >= CBUFSIZE))      /* the glyphs are copied into */
++    return sim_messagef (SCPE_ARG, "SEND string too long (%d characters, at most %d): "
++                         "split it into several SENDs\n",   /* buffers of CBUFSIZE */
++                         (int) strlen (cptr), CBUFSIZE - 1); /* (known issue 83) */
+ GET_SWITCHES (cptr);                                    /* get switches */
+ tptr = get_glyph (cptr, gbuf, ',');
+ if (sim_isalpha(gbuf[0]) && (strchr (gbuf, ':'))) {
+@@ -6118,6 +6127,12 @@ while (*cptr != 0) {                                    /* do all mods */
+         if ((mptr->mstring) &&                          /* match string */
+             (MATCH_CMD (gbuf, mptr->mstring) == 0)) {   /* matches option? */
+             if (mptr->mask & MTAB_XTD) {                /* extended? */
++                if ((((lvl & mptr->mask) & ~MTAB_XTD) == 0) &&  /* a unit item named */
++                    (lvl == MTAB_VDV) && (mptr->mask & MTAB_VUN) && /* at a device of */
++                    (dptr->numunits == 1)) {            /* one unit: for that unit, */
++                    lvl = MTAB_VUN;                     /* as HELP lists it (known */
++                    uptr = dptr->units;                 /* issue 35) */
++                    }
+                 if (((lvl & mptr->mask) & ~MTAB_XTD) == 0)
+                     return SCPE_ARG;
+                 if ((lvl == MTAB_VUN) && (uptr->flags & UNIT_DIS))
+diff --git a/sim_disk.c b/sim_disk.c
+index 4997835b..25ba0873 100644
+--- a/sim_disk.c
++++ b/sim_disk.c
+@@ -29,6 +29,10 @@
+    as well as OS-specific direct hardware access.
+ 
+    25-Jan-11    MP      Initial Implementation
++   20-Dec-26    Ulli    A newly created image gets the DEC standard bad block
++                        table without the "Overwrite last track?" question,
++                        which ATTACH -N answered No (known issue 52):
++                        sim_disk_pdp11_bad_block_new
+ 
+ Public routines:
+ 
+@@ -3085,8 +3089,8 @@ if ((created) && (!copied)) {
+         sim_messagef (SCPE_OK, "%s: Initialized To Sector Address %u sectors.  100%% complete.       \n", sim_uname (uptr), (uint32)total_sectors);
+         free (init_buf);
+         }
+-    if (pdp11tracksize)
+-        sim_disk_pdp11_bad_block (uptr, pdp11tracksize, sector_size/sizeof(uint16));
++    if (pdp11tracksize)                                 /* a new image: no question */
++        sim_disk_pdp11_bad_block_new (uptr, pdp11tracksize, sector_size/sizeof(uint16));
+     }
+ if (sim_switches & SWMASK ('K')) {
+     t_stat r = SCPE_OK;
+@@ -3685,6 +3689,22 @@ return SCPE_OK;
+         sta     =       status code
+ */
+ 
++static t_bool sim_disk_bb_new = FALSE;                  /* a new image: no question */
++
++/* The bad block table of an image this run has just created (known issue
++   52): there is nothing on the last track to overwrite, so no question
++   (which a -N switch, meaning "new file" to ATTACH, answered No) */
++
++t_stat sim_disk_pdp11_bad_block_new (UNIT *uptr, int32 sec, int32 wds)
++{
++t_stat r;
++
++sim_disk_bb_new = TRUE;
++r = sim_disk_pdp11_bad_block (uptr, sec, wds);
++sim_disk_bb_new = FALSE;
++return r;
++}
++
+ t_stat sim_disk_pdp11_bad_block (UNIT *uptr, int32 sec, int32 wds)
+ {
+ struct disk_context *ctx = (struct disk_context *)uptr->disk_ctx;
+@@ -3704,7 +3724,7 @@ if ((dptr = find_dev_from_unit (uptr)) == NULL)
+     return SCPE_NOATT;
+ if (uptr->flags & UNIT_RO)
+     return SCPE_RO;
+-if (!get_yn ("Overwrite last track? [N]", FALSE))
++if (!sim_disk_bb_new && !get_yn ("Overwrite last track? [N]", FALSE))
+     return SCPE_OK;
+ if ((buf = (uint16 *) malloc (wds * sizeof (uint16))) == NULL)
+     return SCPE_MEM;
+diff --git a/sim_disk.h b/sim_disk.h
+index 90d26e16..624f1218 100644
+--- a/sim_disk.h
++++ b/sim_disk.h
+@@ -123,6 +123,7 @@ t_bool sim_disk_isavailable (UNIT *uptr);
+ t_bool sim_disk_isavailable_a (UNIT *uptr, DISK_PCALLBACK callback);
+ t_bool sim_disk_wrp (UNIT *uptr);
+ t_stat sim_disk_pdp11_bad_block (UNIT *uptr, int32 sec, int32 wds);
++t_stat sim_disk_pdp11_bad_block_new (UNIT *uptr, int32 sec, int32 wds);   /* new image */
+ t_offset sim_disk_size (UNIT *uptr);
+ t_bool sim_disk_vhd_support (void);
+ t_bool sim_disk_raw_support (void);
+-- 
+2.43.0
+
+
+From 34dca9f7407ed353bfef2747a2676db92e780cd4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 20:37:47 +0100
+Subject: [PATCH 6/9] Known issues 133, 197, 199: diag test ports, remote
+ console throttle, sampling dither
+
+The VAX diagnostic test tries the Telnet ports 65432-65439 in turn for
+its quiet console, so that the tests of a parallel build do not lose
+their port to each other (133; two at once checked: both pass).
+
+A master Remote Console's BOOT or RUN (setup only) queues the throttle
+and the periodic buffer flush again, which sim_run_boot_prep had
+removed: a throttled simulator under a frontpanel program ran
+unthrottled after BOOT (197; the same code as cimulligan patch 5,
+tested there).
+
+Register sampling: the DITHER percentage of a COLLECT setup is stored
+and dithers the interval around its value; the first sample comes after
+the new interval (199).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ VAX/tests/vax-diag_test.ini | 13 ++++++++++++-
+ scp.c                       | 20 ++++++++++++++++++--
+ sim_console.c               | 15 +++++++++++----
+ 3 files changed, 41 insertions(+), 7 deletions(-)
+
+diff --git a/VAX/tests/vax-diag_test.ini b/VAX/tests/vax-diag_test.ini
+index bcbbba4a..f5f37993 100644
+--- a/VAX/tests/vax-diag_test.ini
++++ b/VAX/tests/vax-diag_test.ini
+@@ -25,7 +25,18 @@ on runtime echof "\r\n*** Test Runtime Limit %SIM_RUNLIMIT% %SIM_RUNLIMIT_UNITS%
+ 
+ set env DIAG_QUIET_MODE=0
+ if ("%1" == "-v") set console notelnet
+-else set -qu console telnet=localhost:65432,telnet=buffered; set env -a DIAG_QUIET_MODE=1
++else set env -a DIAG_QUIET_MODE=1
++:: Quiet mode: the console goes to a buffered Telnet port nobody reads.  In a
++:: parallel build several simulators run this test at once: the next port is
++:: tried while the previous one is taken (open-simh-extended known issue 133)
++if "%DIAG_QUIET_MODE%" == "1" set -qu console telnet=localhost:65432,telnet=buffered
++if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65433,telnet=buffered
++if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65434,telnet=buffered
++if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65435,telnet=buffered
++if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65436,telnet=buffered
++if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65437,telnet=buffered
++if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65438,telnet=buffered
++if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65439,telnet=buffered
+ goto DIAG_%SIM_BIN_NAME%
+ 
+ :DIAG_MICROVAX2
+diff --git a/scp.c b/scp.c
+index cb1dfb26..4df80a07 100644
+--- a/scp.c
++++ b/scp.c
+@@ -27,7 +27,9 @@
+                         single unit (SET TS LOCKED) applies it to that unit, as
+                         HELP <dev> SET lists it (known issue 35); SEND refuses
+                         a command longer than its buffers instead of overflowing
+-                        them ("stack smashing detected", known issue 83)
++                        them ("stack smashing detected", known issue 83); a
++                        master Remote Console's BOOT or RUN queues the
++                        throttle and the buffer flush again (known issue 197)
+    01-Dec-26    Ulli    SET of an extended item that has a SET name but neither a
+                         SET routine nor a value (a display-only item such as
+                         SET DMC0 QUEUES) says "Non-settable parameter" instead of
+@@ -9441,8 +9443,22 @@ else
+         if (*cptr != 0)                                 /* should be end (no arguments allowed) */
+             return sim_messagef (SCPE_2MARG, "CONTINUE command takes no arguments\n");
+ 
+-if (sim_switches & SIM_SW_HIDE)                         /* Setup only for Remote Console Mode */
++if (sim_switches & SIM_SW_HIDE) {                       /* Setup only for Remote Console Mode */
++    /* A master Remote Console (a frontpanel program) runs BOOT and RUN as
++       this setup only, then resumes the run it paused for the command
++       (sim_console.c, sim_rem_con_poll), so the code below, which starts
++       the run-time events, is not reached.  But sim_run_boot_prep emptied
++       the event queue, which removed the throttle and the periodic buffer
++       flush: queue them again here (BOOT and RUN only: GO and CONTINUE
++       leave the queue alone), or a throttled simulator runs unthrottled
++       after a Remote Console BOOT or RUN (known issue 197; the same as
++       cimulligan patch 5) */
++    if ((flag == RU_RUN) || (flag == RU_BOOT)) {        /* only these reset the queue */
++        sim_activate_after (&sim_flush_unit, sim_flush_interval * 1000000);/* periodic buffer flushing */
++        sim_throt_sched ();                             /* set throttle */
++        }
+     return SCPE_OK;
++    }
+ 
+ /* Sound: RUN and BOOT switch the system power on (starting sound, then the
+    running loop).  GO, CONTINUE, STEP and NEXT never change the power state,
+diff --git a/sim_console.c b/sim_console.c
+index 1c0e82d4..8a65f7d4 100644
+--- a/sim_console.c
++++ b/sim_console.c
+@@ -23,6 +23,11 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from Robert M Supnik.
+ 
++   20-Dec-26    Ulli    Register sampling: the DITHER percentage of a COLLECT
++                        setup is stored and dithers the interval around its
++                        value (it was never stored, and the formula gave the
++                        variation alone), and the first sample comes after
++                        the new interval, not the old one (known issue 199)
+    30-Nov-22    RMS     Made definitions of sim_os_fd_isatty consistent (Dave Bryan)
+    27-Sep-22    RMS     Removed MacOS "Classic" and OS/2 support
+                         Added sim_ttisatty
+@@ -1196,6 +1201,8 @@ else {
+     tptr = strcpy (gbuf, "STOP");                   /* Start from a clean slate */
+     sim_rem_collect_cmd_setup (rem->line, &tptr);
+     rem->smp_sample_interval = cycles;
++    rem->smp_sample_dither_pct = dither_pct;        /* (known issue 199) */
++    event_time = cycles;                            /* the new interval */
+     rem->smp_reg_count = 0;
+     while (cptr && *cptr) {
+         const char *comma = strchr (cptr, ',');
+@@ -1286,8 +1293,8 @@ else {
+         sim_rem_collect_cmd_setup (line, &cptr);/* Cleanup mess */
+         return stat;
+         }
+-    if (rem->smp_sample_dither_pct)
+-        event_time = (((rand() % (2 * rem->smp_sample_dither_pct)) - rem->smp_sample_dither_pct) * event_time) / 100;
++    if (rem->smp_sample_dither_pct)                 /* interval +/- dither % */
++        event_time = event_time + (((rand() % (2 * rem->smp_sample_dither_pct + 1)) - rem->smp_sample_dither_pct) * event_time) / 100;
+     sim_activate (&rem_con_smp_smpl_units[rem->line], event_time);
+     }
+ *iptr = cptr;
+@@ -1369,8 +1376,8 @@ sim_debug (DBG_SAM, &sim_remote_console, "sim_rem_con_smp_collect_svc(line=%" SI
+ if (rem->smp_sample_interval && (rem->smp_reg_count != 0)) {
+     int32 event_time = rem->smp_sample_interval;
+ 
+-    if (rem->smp_sample_dither_pct)
+-        event_time = (((rand() % (2 * rem->smp_sample_dither_pct)) - rem->smp_sample_dither_pct) * event_time) / 100;
++    if (rem->smp_sample_dither_pct)                 /* interval +/- dither % */
++        event_time = event_time + (((rand() % (2 * rem->smp_sample_dither_pct + 1)) - rem->smp_sample_dither_pct) * event_time) / 100;
+     sim_rem_collect_registers (rem);
+     sim_activate (uptr, event_time);                    /* reschedule */
+     }
+-- 
+2.43.0
+
+
+From dff239e3c2f4dc884c640c53a1b5c34712e67f86 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 20:41:00 +0100
+Subject: [PATCH 7/9] Known issues 104, 152: ROM odd size, DH11
+ autoconfiguration
+
+ROM: ATTACH refuses an image of odd size, whose last word was read a
+byte beyond the buffer; the byte order needs no change (attach_unit
+reads 16-bit items with sim_fread, little-endian on any host) (104).
+
+DH11: dh_reset runs the autoconfiguration like the other floating
+devices, so after SET DH ENABLE and RESET the console reaches the
+registers at once (152; checked against the old build: "Address space
+exceeded" before, 000000 now).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP11/pdp11_dh.c  |  6 +++++-
+ PDP11/pdp11_rom.c | 10 ++++++++++
+ 2 files changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/PDP11/pdp11_dh.c b/PDP11/pdp11_dh.c
+index aa1e9a85..1d205977 100644
+--- a/PDP11/pdp11_dh.c
++++ b/PDP11/pdp11_dh.c
+@@ -24,6 +24,10 @@
+    in this Software without prior written authorization from the authors.
+ */
+ 
++/* 20-Dec-26  Ulli  dh_reset runs the autoconfiguration, as the other
++                    floating devices do: after SET DH ENABLE and RESET the
++                    console reaches the DH11's registers at once (known
++                    issue 152) */
+ /* 01-Dec-26  Ulli  Maintenance bit (SCR bit 9): the 16 lines are turned
+                     around, a transmitted character becomes the next
+                     received character of its line (the DH11 manual: the
+@@ -371,7 +375,7 @@ t_stat dh_reset(DEVICE *dptr)
+   memset (dh_lpr, 0, sizeof dh_lpr);
+   memset (dh_car, 0, sizeof dh_car);
+   memset (dh_bcr, 0, sizeof dh_bcr);
+-  return SCPE_OK;
++  return auto_config (dptr->name, (dptr->flags & DEV_DIS) ? 0 : 1);  /* (issue 152) */
+ }
+ 
+ const char *dh_description (DEVICE *dptr)
+diff --git a/PDP11/pdp11_rom.c b/PDP11/pdp11_rom.c
+index 8b81e4a6..111a5082 100644
+--- a/PDP11/pdp11_rom.c
++++ b/PDP11/pdp11_rom.c
+@@ -20,6 +20,12 @@
+    CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+ 
++/* 20-Dec-26  Ulli  ATTACH refuses an image of odd size, whose last word
++                    was read a byte beyond the buffer (known issue 104).
++                    The byte order needs no change: attach_unit reads the
++                    image with sim_fread in 16-bit items, which takes them
++                    as little-endian words on any host */
++
+ #include "pdp11_defs.h"
+ 
+ t_stat rom_ex (t_value *vptr, t_addr addr, UNIT *uptr, int32 sw);
+@@ -171,6 +177,10 @@ sim_switches |= SWMASK ('Q');
+ uptr->capac = sim_fsize_name (cptr);
+ if (uptr->capac == 0)
+     return SCPE_OPENERR;
++if (uptr->capac & 1)                            /* words: the buffer would end a */
++    return sim_messagef (SCPE_ARG,              /* byte short of the last word */
++                         "ROM image size must be even (%u bytes)\n",  /* (issue 104) */
++                         (uint32) uptr->capac);
+ r = attach_unit (uptr, cptr);
+ if (r != SCPE_OK)
+     return r;
+-- 
+2.43.0
+
+
+From 6292ae14b5a1b83543b72d3309ffd39bf1637979 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 20:42:52 +0100
+Subject: [PATCH 8/9] Known issue 207: cmake/generate.py runs again; CMake
+ files regenerated
+
+packaging.py gets the missing package_info entry for linc
+(default_family, as linc/CMakeLists.txt already named), so generate.py
+no longer stops with KeyError 'linc'; no further entry was missing.
+
+Regenerated files, compared with the checked-in ones:
+- VAX, PDP11: only the order of blocks/sources changes (sorted
+  contents equal);
+- PDP8: pdp8_dpy.c and FEATURE_VIDEO/FEATURE_DISPLAY, as the makefile's
+  PDP8 list and PDP8_OPT name them;
+- linc: FEATURE_VIDEO, title line;
+- simh-packaging.cmake: linc in the default family's list.
+simh-packaging.cmake and simh-simulators.cmake keep their CRLF line
+ends (the generator writes LF). CMake configure plus build of pdp8,
+linc, pdp11 and vax8800 succeed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP11/CMakeLists.txt        |  2 +-
+ PDP8/CMakeLists.txt         |  3 ++
+ VAX/CMakeLists.txt          | 60 ++++++++++++++++++-------------------
+ cmake/simgen/packaging.py   |  4 +++
+ cmake/simh-packaging.cmake  |  2 +-
+ cmake/simh-simulators.cmake |  4 +--
+ linc/CMakeLists.txt         |  3 +-
+ 7 files changed, 43 insertions(+), 35 deletions(-)
+
+diff --git a/PDP11/CMakeLists.txt b/PDP11/CMakeLists.txt
+index 1436438e..b120d36b 100644
+--- a/PDP11/CMakeLists.txt
++++ b/PDP11/CMakeLists.txt
+@@ -52,9 +52,9 @@ add_simulator(pdp11
+         pdp11_ke.c
+         pdp11_dc.c
+         pdp11_dmc.c
++        pdp11_duv.c
+         pdp11_kmc.c
+         pdp11_dup.c
+-        pdp11_duv.c
+         pdp11_rs.c
+         pdp11_vt.c
+         pdp11_td.c
+diff --git a/PDP8/CMakeLists.txt b/PDP8/CMakeLists.txt
+index 780e141a..8554dfb0 100644
+--- a/PDP8/CMakeLists.txt
++++ b/PDP8/CMakeLists.txt
+@@ -34,8 +34,11 @@ add_simulator(pdp8
+         pdp8_td.c
+         pdp8_ct.c
+         pdp8_fpp.c
++        pdp8_dpy.c
+     INCLUDES
+         ${CMAKE_CURRENT_SOURCE_DIR}
++    FEATURE_VIDEO
++    FEATURE_DISPLAY
+     LABEL PDP8
+     PKG_FAMILY decpdp_family
+     TEST pdp8)
+diff --git a/VAX/CMakeLists.txt b/VAX/CMakeLists.txt
+index 769d4287..04e4779b 100644
+--- a/VAX/CMakeLists.txt
++++ b/VAX/CMakeLists.txt
+@@ -586,8 +586,8 @@ add_simulator(vax8200
+         vax_uw.c
+         vax820_syslist.c
+         vax_dmf.c
+-        vax_combo_lib.c
+         vax_dmb.c
++        vax_combo_lib.c
+         vax_bi_dma.c
+         vax_debna.c
+         vax820_klesib.c
+@@ -623,7 +623,7 @@ add_simulator(vax8200
+     PKG_FAMILY vax_family
+     TEST vax-diag)
+ 
+-add_simulator(vax8800
++add_simulator(vax8600
+     SOURCES
+         vax_cpu.c
+         vax_cpu1.c
+@@ -634,20 +634,15 @@ add_simulator(vax8800
+         vax_mmu.c
+         vax_sys.c
+         vax_syscm.c
+-        vax8800_stddev.c
+-        vax8800_sysdev.c
+-        vax8800_mem.c
+-        vax8800_syslist.c
+-        vax8800_nbi.c
+-        vax_bi.c
+-        vax_bi_dma.c
+-        vax820_uba.c
+-        vax820_klesib.c
+-        vax_debna.c
+-        vax_dmb.c
+-        vax_combo_lib.c
+-        vax_dmf.c
++        vax860_stddev.c
++        vax860_sbia.c
++        vax860_abus.c
++        vax780_uba.c
++        vax7x0_mba.c
+         vax_uw.c
++        vax860_syslist.c
++        vax_dmf.c
++        vax_combo_lib.c
+         ${PDP11D}/pdp11_rl.c
+         ${PDP11D}/pdp11_rq.c
+         ${PDP11D}/pdp11_ts.c
+@@ -657,21 +652,23 @@ add_simulator(vax8800
+         ${PDP11D}/pdp11_xu.c
+         ${PDP11D}/pdp11_ry.c
+         ${PDP11D}/pdp11_cr.c
++        ${PDP11D}/pdp11_rp.c
++        ${PDP11D}/pdp11_tu.c
+         ${PDP11D}/pdp11_hk.c
+         ${PDP11D}/pdp11_vh.c
+         ${PDP11D}/pdp11_dmc.c
++        ${PDP11D}/pdp11_dup.c
+         ${PDP11D}/pdp11_td.c
+         ${PDP11D}/pdp11_tc.c
+         ${PDP11D}/pdp11_rk.c
+         ${PDP11D}/pdp11_io_lib.c
+         ${PDP11D}/pdp11_ch.c
+-        ${PDP11D}/pdp11_dup.c
+     INCLUDES
+         ${CMAKE_CURRENT_SOURCE_DIR}
+         ${PDP11D}
+     DEFINES
+         VM_VAX
+-        VAX_8800
++        VAX_860
+     FEATURE_FULL64
+     USES_AIO
+     BUILDROMS
+@@ -679,7 +676,7 @@ add_simulator(vax8800
+     PKG_FAMILY vax_family
+     TEST vax-diag)
+ 
+-add_simulator(vax8600
++add_simulator(vax8800
+     SOURCES
+         vax_cpu.c
+         vax_cpu1.c
+@@ -690,15 +687,20 @@ add_simulator(vax8600
+         vax_mmu.c
+         vax_sys.c
+         vax_syscm.c
+-        vax860_stddev.c
+-        vax860_sbia.c
+-        vax860_abus.c
+-        vax780_uba.c
+-        vax7x0_mba.c
+-        vax_uw.c
+-        vax860_syslist.c
+-        vax_dmf.c
++        vax8800_stddev.c
++        vax8800_sysdev.c
++        vax8800_mem.c
++        vax8800_syslist.c
++        vax8800_nbi.c
++        vax_bi.c
++        vax_bi_dma.c
++        vax820_uba.c
++        vax820_klesib.c
++        vax_debna.c
++        vax_dmb.c
+         vax_combo_lib.c
++        vax_dmf.c
++        vax_uw.c
+         ${PDP11D}/pdp11_rl.c
+         ${PDP11D}/pdp11_rq.c
+         ${PDP11D}/pdp11_ts.c
+@@ -708,23 +710,21 @@ add_simulator(vax8600
+         ${PDP11D}/pdp11_xu.c
+         ${PDP11D}/pdp11_ry.c
+         ${PDP11D}/pdp11_cr.c
+-        ${PDP11D}/pdp11_rp.c
+-        ${PDP11D}/pdp11_tu.c
+         ${PDP11D}/pdp11_hk.c
+         ${PDP11D}/pdp11_vh.c
+         ${PDP11D}/pdp11_dmc.c
+-        ${PDP11D}/pdp11_dup.c
+         ${PDP11D}/pdp11_td.c
+         ${PDP11D}/pdp11_tc.c
+         ${PDP11D}/pdp11_rk.c
+         ${PDP11D}/pdp11_io_lib.c
+         ${PDP11D}/pdp11_ch.c
++        ${PDP11D}/pdp11_dup.c
+     INCLUDES
+         ${CMAKE_CURRENT_SOURCE_DIR}
+         ${PDP11D}
+     DEFINES
+         VM_VAX
+-        VAX_860
++        VAX_8800
+     FEATURE_FULL64
+     USES_AIO
+     BUILDROMS
+diff --git a/cmake/simgen/packaging.py b/cmake/simgen/packaging.py
+index 523b594e..cbbcc6b3 100644
+--- a/cmake/simgen/packaging.py
++++ b/cmake/simgen/packaging.py
+@@ -197,6 +197,10 @@ package_info["infoserver1000"] = SIMHPackaging(vax_family)
+ package_info["infoserver150vxt"] = SIMHPackaging(vax_family)
+ package_info["intel-mds"] = SIMHPackaging(intel_family)
+ package_info["lgp"] = SIMHPackaging(lgp_family)
++## 20-Dec-26 Ulli: the LINC simulator (linc/) had no entry, so generate.py
++## stopped with KeyError 'linc' (known issue 207); default_family is the
++## family its checked-in linc/CMakeLists.txt already names.
++package_info["linc"] = SIMHPackaging(default_family)
+ package_info["microvax1"] = SIMHPackaging(vax_family)
+ package_info["microvax2"] = SIMHPackaging(vax_family)
+ package_info["microvax2000"] = SIMHPackaging(vax_family)
+diff --git a/cmake/simh-packaging.cmake b/cmake/simh-packaging.cmake
+index ef0a857c..39dd953e 100644
+--- a/cmake/simh-packaging.cmake
++++ b/cmake/simh-packaging.cmake
+@@ -31,7 +31,7 @@ cpack_add_component(decpdp_family
+ cpack_add_component(default_family
+     DISPLAY_NAME "Default SIMH simulator family."
+     DESCRIPTION "The SIMH simulator collection of historical processors and computing systems that do not belong to
+-any other simulated system family. Simulators: altair, besm6, ssem, tt2500, tx-0"
++any other simulated system family. Simulators: altair, besm6, linc, ssem, tt2500, tx-0"
+ )
+ cpack_add_component(dgnova_family
+     DISPLAY_NAME "DG Nova and Eclipse"
+diff --git a/cmake/simh-simulators.cmake b/cmake/simh-simulators.cmake
+index 27e0c64a..c12597df 100644
+--- a/cmake/simh-simulators.cmake
++++ b/cmake/simh-simulators.cmake
+@@ -34,8 +34,8 @@ set(KA10D      "${CMAKE_SOURCE_DIR}/PDP10")
+ set(KI10D      "${CMAKE_SOURCE_DIR}/PDP10")
+ set(KL10D      "${CMAKE_SOURCE_DIR}/PDP10")
+ set(KS10D      "${CMAKE_SOURCE_DIR}/PDP10")
+-set(LINCD      "${CMAKE_SOURCE_DIR}/linc")
+ set(LGPD       "${CMAKE_SOURCE_DIR}/LGP")
++set(LINCD      "${CMAKE_SOURCE_DIR}/linc")
+ set(ND100D     "${CMAKE_SOURCE_DIR}/ND100")
+ set(NOVAD      "${CMAKE_SOURCE_DIR}/NOVA")
+ set(PDP10D     "${CMAKE_SOURCE_DIR}/PDP10")
+@@ -101,7 +101,6 @@ add_subdirectory(Ibm1130)
+ add_subdirectory(Intel-Systems/Intel-MDS)
+ add_subdirectory(Intel-Systems/scelbi)
+ add_subdirectory(Interdata)
+-add_subdirectory(linc)
+ add_subdirectory(LGP)
+ add_subdirectory(ND100)
+ add_subdirectory(NOVA)
+@@ -120,6 +119,7 @@ add_subdirectory(TX-0)
+ add_subdirectory(VAX)
+ add_subdirectory(alpha)
+ add_subdirectory(imlac)
++add_subdirectory(linc)
+ add_subdirectory(sigma)
+ add_subdirectory(swtp6800/swtp6800)
+ add_subdirectory(tt2500)
+diff --git a/linc/CMakeLists.txt b/linc/CMakeLists.txt
+index bce48ea8..f1e2756a 100644
+--- a/linc/CMakeLists.txt
++++ b/linc/CMakeLists.txt
+@@ -1,4 +1,4 @@
+-## LINC simulator
++## linc simulator
+ ##
+ ## This is an automagically generated file. Do NOT EDIT.
+ ## Any changes you make will be overwritten!!
+@@ -25,6 +25,7 @@ add_simulator(linc
+         linc_tty.c
+     INCLUDES
+         ${CMAKE_CURRENT_SOURCE_DIR}
++    FEATURE_VIDEO
+     FEATURE_DISPLAY
+     USES_AIO
+     LABEL linc
+-- 
+2.43.0
+
+
+From 5b3a6c709ed3425afa5aef723a72f1688fec1ede Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 21:13:22 +0100
+Subject: [PATCH 9/9] Known issue 133 (correction): the diag test's port tries
+ work
+
+The first version gave an IF as the command of an IF, which SCP refuses
+("IF/ELSE nesting not allowed"), so only port 65432 was ever tried.
+Now each try is followed by IF ... GOTO, under SET NOON: with ON ERROR
+IGNORE active %STATUS% reads 0 after a failed SET CONSOLE.  The ON
+RUNTIME action stays defined (checked).
+
+Checked with 65432 and 65433 held by another program: vax780 and
+vax8600 run at once, take 65434 and 65435, both PASSED.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ VAX/tests/vax-diag_test.ini | 31 +++++++++++++++++++++++--------
+ 1 file changed, 23 insertions(+), 8 deletions(-)
+
+diff --git a/VAX/tests/vax-diag_test.ini b/VAX/tests/vax-diag_test.ini
+index f5f37993..c54bc817 100644
+--- a/VAX/tests/vax-diag_test.ini
++++ b/VAX/tests/vax-diag_test.ini
+@@ -29,14 +29,29 @@ else set env -a DIAG_QUIET_MODE=1
+ :: Quiet mode: the console goes to a buffered Telnet port nobody reads.  In a
+ :: parallel build several simulators run this test at once: the next port is
+ :: tried while the previous one is taken (open-simh-extended known issue 133)
+-if "%DIAG_QUIET_MODE%" == "1" set -qu console telnet=localhost:65432,telnet=buffered
+-if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65433,telnet=buffered
+-if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65434,telnet=buffered
+-if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65435,telnet=buffered
+-if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65436,telnet=buffered
+-if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65437,telnet=buffered
+-if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65438,telnet=buffered
+-if "%DIAG_QUIET_MODE%" == "1" if "%STATUS%" != "00000000" set -qu console telnet=localhost:65439,telnet=buffered
++:: (GOTO after each try: SCP does not allow an IF as the command of an IF.  SET
++:: NOON while trying: with ON ERROR IGNORE active, %STATUS% would read 0 after
++:: a failed SET CONSOLE; the ON RUNTIME action stays defined.)
++if "%DIAG_QUIET_MODE%" != "1" goto DIAG_PORT_DONE
++set noon
++set -qu console telnet=localhost:65432,telnet=buffered
++if "%STATUS%" == "00000000" goto DIAG_PORT_DONE
++set -qu console telnet=localhost:65433,telnet=buffered
++if "%STATUS%" == "00000000" goto DIAG_PORT_DONE
++set -qu console telnet=localhost:65434,telnet=buffered
++if "%STATUS%" == "00000000" goto DIAG_PORT_DONE
++set -qu console telnet=localhost:65435,telnet=buffered
++if "%STATUS%" == "00000000" goto DIAG_PORT_DONE
++set -qu console telnet=localhost:65436,telnet=buffered
++if "%STATUS%" == "00000000" goto DIAG_PORT_DONE
++set -qu console telnet=localhost:65437,telnet=buffered
++if "%STATUS%" == "00000000" goto DIAG_PORT_DONE
++set -qu console telnet=localhost:65438,telnet=buffered
++if "%STATUS%" == "00000000" goto DIAG_PORT_DONE
++set -qu console telnet=localhost:65439,telnet=buffered
++if "%STATUS%" == "00000000" goto DIAG_PORT_DONE
++:DIAG_PORT_DONE
++set on
+ goto DIAG_%SIM_BIN_NAME%
+ 
+ :DIAG_MICROVAX2
+-- 
+2.43.0
+

@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/SIMH_known_issues.md  v121 (v121: case 210 (SHOW BI NODES / SHOW NBI NODES ended without a line end) FIXED in the vax8800 branch, commit 0f7a593, patch 40 v3; v120: case 209 (VAX 8800 CS units kept the size of the last attached file after DETACH; SHOW CS2 showed "0MB" without a file) FIXED in the vax8800 branch, commit 3d52894, patch 40 v2; v119: case 208 (VAX 8800: the secondary CPU was started at the RPB restart address, not at RPB+100: START/CPU of VMS V4.7 multiprocessing ended in the bug check HALT on the secondary) FIXED in the vax8800 branch, commit 19e4306; v118: case 207 (cmake/generate.py stops with KeyError 'linc': the CMake files cannot be regenerated from the makefiles), found when adding vax8800; v117: case 206 (tools/rx50/f11dir.py: garbage entries from unused headers, stop on BL-FH67K, no large disks) FIXED in f11dir.py v3; v116: cases 199-205 - register-sampling dither code (Open SIMH), the HSC70 stall at a concurrent VAX boot made likely by the panel's sampling, the K.ci passing a host's port reset/start to the HSC software, the cache-clear packet after HOSTSHUT, a SYSBOOT machine check under host CPU load, the lowercase node name, REMOVE_NODE on VMS V5.5-2H4 (not a simulator bug); v115: case 198: the HSC console shows "VC closed ... due to request from K.ci" only when the HSC error level allows it (SET ERROR INFO; level FATAL suppresses it), Ulli; patch 6 v2; v114: case 198 (the HSC70 kept the circuit to a host that had gone away: the K.ci path polling was not emulated; origin CI-Mulligan; FIXED by cimulligan patch 6); v113: case 197 (a master Remote Console's BOOT or RUN loses the throttle: simulator runs unthrottled; origin Open SIMH; fixed in CI-Mulligan by cimulligan patch 5, open in our fork); v112: case 195 (SET PIO INIT left the Fault switch pressed for the rest of the run; FIXED by cimulligan patch 4) and 196 (the simulated HSC70 reports soft fault code 10, P.ioj cache failure, at every boot), origin CI-Mulligan; case 194: patch 4 renames the unmarked lamps and adds the STATE LED; v111: case 194 FIXED (SHOW PIO LAMPS, CI-Mulligan commit d2d769c, cimulligan_3_pio_lamps_v1.patch); the FAULT lamp is lit after every HSC70 start-up (a stored fault code), noted in case 194; v110: cases 193 (make pdp11 fails: PDP11_OPT lacks -I DEC for dec_uqssp.h) and 194 (HSC70 OCP lamps written by the HSC software not displayed; the Online switch's handling in CIMGR analysed), origin CI-Mulligan, Ulli; v109: case 192 (HSC70 tape requestor K.sti not functional: service start, units 1-3, start-up check, data path), origin CI-Mulligan, from code reading, Ulli; v108: case 191 (SET KS KSI8 leaves the K.si 8-port data channel with 4 units: type code K_SI8_MICRO set, K_SI8 tested), origin CI-Mulligan, Ulli; v107: cases 186-190 from checking the list against pocketprobe/open-simh branch CI-Mulligan (10287f2) on 2026-12-11: RF Compare Host Data disabled, HELP RF is the RQ text, hsc70 SHOW CPU repeats a phrase, HELP CI SET NODE/GROUP without text, ks_read_rbn empty; new origin CI-Mulligan; v106: case 97: the VMS code that misses the completion traced (lost wake-up in MMG paging code around EXE$BLDPKTSWPR/MMG$RESRCWAIT), and a frozen system revived from sim>; v105: case 185 (VAX 8200/8300 asked for the date at every boot: battery-backed watch chip) FIXED in patch 38; v104: case 184 (VMS SHUTDOWN hung at OPCCRASH with the system disk on the KDB50: mapped transfer from physical address 0) FIXED in patch 37; v103: case 183 (SET KAn EEPROM=WRITE|NOWRITE: Invalid argument) FIXED in patch 36 v3; v102: cases 178 and 179 FIXED in patch 36 v2 (Ulli: fix both); case 180 (console RCX50: identification register, interrupts, ERROR bit, status registers; EBKAX tests 33/34 with a real EEPROM) FIXED, case 181 (RCX50 parts not modelled) OPEN; case 182 (ATTACH -R CSn refused) FIXED; v101: cases 178 (ATTACH -R KAn refused) and 179 (KA820 DTYPE revision not taken from the attached EEPROM), OPEN, found with the saved EEPROM images EEPROM.IMA of Ulli's VAX 8200/8300 utility floppies; v100: v100: cases 159-177 from the VAX Diagnostic Supervisor on the VAX 8200 (EVSBA, EBKAX; Ulli's SYSMAINT-APR-86.RK07): FIXED in patch 36 except 172 (derived MS820 ECC), 174 (EBKAX test 47 MAR/PC), 175 (timing note), 176 (writes to nonexistent VAXBI addresses); v99: case 158 FIXED in patch 35 v2 (Ulli: option 1, in SCP: "Non-settable parameter", HELP SET no longer lists such items; also MicroVAX I SET MCTL ADDRESS and rows of other simulator families); v98: v98: cases 153-157 FIXED in patch 35 (branch help-show, Ulli's decisions of 2026-12-01 on the HELP/SHOW audit); case 158 (SET DMCn/DMPn/DMVn QUEUES and DDCMP accepted, doing nothing) OPEN; v97: v97: HELP/SHOW audit of all PDP-11 and VAX simulators (docs/HELP_SHOW_audit.md): case 153 affects exactly DMC, DMP, DMV, DUP, DPV, DU, DUV; case 154 confirmed; new cases 155 (SHOW RLn OPEN/LOAD no line end), 156 (SHOW CPU AUTOBOOT/NOAUTOBOOT no line end), 157 (HELP VH offers DHV mode on the Unibus VAXen); v96: v96: cases 153 (HELP dev SET omits every unit setting when only unit 0 is enabled) and 154 (DMC/DMP/DMV CORRUPTION: SHOW name, plain SHOW, line end), Ulli; v95: cases 146-151 FIXED in patch 34 (branch loopback, Ulli: fix all loopback issues); case 152 (DH11 registers out of the console's reach after SET DH ENABLE) OPEN; v94: case 151: LOOPBACK needs a PEER on the DMC/DMR and is refused without one on the DMP/DMV; v93: case 151, ATTACH ... LOOPBACK of the sync devices undocumented (Ulli); cases 146 and 149 say so; v92: cases 146-150, software loopback connectors (ATTACH ... LOOPBACK) and maintenance loopback modes, found with NCP LOOP CIRCUIT on RSX-11M-PLUS DECnet (tests/rsx_decnet/loopconn.py); v91: cases 142-145 from configuring DECnet-RSX (RSX-11M-PLUS V4.6, PDP-11/94) for every SIMH synchronous device (patch 33, fixed): KMC11 DIB vector count, DMP/DMV shared DIB sized by the disabled sibling, KMC11 kill report, DU11/DUV11 receive preamble; v90: case 141, HELP DU/DUV named the board after the CPU's bus (patch 32 v2, fixed); v89: cases 134-140 from the DU11/DUV11 work (patch 32): DUP11 W3 clear option, SET DUP ADDRESS modulus, DUP description, HELP DUP SET PEER, stray prototypes (fixed), macro11 .INCLUDE delimiters (open), mopctl.py NameError (fixed); case 130: TERDUV on a PDP-11/73 with 256 KB too; v88: summary table: new column Origin for every case; v87: case 131: patch 30 v2, HELP DMC/DMP/DMV Configuration Set Peer names NOPEER; the Chaosnet devices' PEER left as is; case 133 (VAX diagnostic tests of a parallel build share console port 65432) OPEN; v86: case 132 (a listening port could not be attached again for a minute after a simulator exited) FIXED in patch 31; v85: case 131 (a PEER could not be cleared) FIXED in patch 30 (SET ... NOPEER); v84: case 129 (BOOT DUPn too slow for VMS over a DMF32) FIXED in patch 29 v4, case 130 (TERDUP on an 11/84 with 64 KB) OPEN; v83: case 128 FIXED in patch 29 v3: the DMP/DMV reported a maintenance message received while starting or running as "while halted" (014 instead of 012), so VMS never served a Request Program from the PDP-11, point-to-point and multipoint; v82: case 127 (a booting DMV11 ignored Enter MOP Mode: no load over a multipoint tributary line), FIXED in patch 29; case 128 (VMS does not answer a tributary's own Request Program), OPEN; v81: case 124 FIXED in patch 28 (tested with DEC's SECDUP/TERDUP and VMS V4.7); cases 125 (DUP trace crash) and 126 (DUP TXDBUF byte write kept TSOM) found and FIXED in patch 28; v80: case 124, SIMH's DUP11 ignores PARCSR CRC inhibit (found in DEC's SECDUP.SYS, not tested); v79: cases 121 and 123 FIXED in patch 27 v2/v3 (Ulli); v78: case 122 corrected: not VMS, a SIMH bug (case 123: a DELQA/DEQNA software reset kept the stale address filter, so the DELQA boot ROM never received the load host's memory loads); v77: cases 121 (DELQA system ID with source address 0 during the boot ROM's self-test) and 122 (VMS V4.7 cannot load a DELQA or DELQA-T client: MOP device types 37 and 75 unknown); v76: cases 118, 119, 120 FIXED in patch 27 (Ulli: fix all); v75: cases 119 (sim_ether writer thread: a write request freed twice at DETACH/EXIT) and 120 (BOOT XQ with TYPE=DEQNA halts in the boot ROM's self-test); case 118: device types per board type; v74: case 118, BOOT XQB uses the wrong CSR; v73: case 117, the realism mode's waits at the prompt could not be interrupted, FIXED in patch 26; v72: case 116 FIXED in patch 25 (sim_tmxr.c: closed incoming connections discarded at once), case 93 probably the same cause; v71: case 116 newly analysed: crossing PEER connections, not the receive path; v70: cases 115 (DMC transmit buffer too many crashed SIMH, FIXED in patch 24) and 116, found with BOOT DMCn; v69: case 109, patch 23 v2 adds SIMH's BOOT XU and a HELP XU Booting topic; v68: case 109 FIXED (patch 23, DEUNA/DELUA BOOT), cases 111-114 (XU STOP/START, counter length, load server address, SET XU MAC), found with DEC's TERUNA and fixed in patch 23; v67: case 109, option 1 decided, UNA loaders found, design doc; v66: case 109, the manuals' description of BOOT; v65: cases 106, 107, 108 and 110 FIXED (patch 22, Ulli's decisions), case 109 waits for the DEUNA/DELUA manuals (uploaded), what the manuals say about BOOT; v64: cases 106-110 (11/60-70 hit/miss register, console DL11 maintenance loopback, console character lost at RESET, DEUNA/DELUA BOOT port command, TTI debug of a NUL aborts), found running DEC's M9312 console/diagnostic and boot ROMs (tests/m9312_roms); heading of case 103 corrected to FIXED; v63: case 103 FIXED (Ulli: keep DTR at master clear), case 105 (maintenance mode request started DDCMP on a connected line, fixed with it); v62: cases 101-104 (HELP BOOT DMP description, DMC connection poll starved by RESET, master clear drops DTR, ROM device byte order), found while booting DEC's M9312 DECnet ROM; v61: case 99 FIXED (patch 21 v2, DMC11 switch packs from the line unit manuals and the DMC11 diagnostics), case 100: DMC11 INIT; v60: case 90 FIXED (patch 21), cases 99 and 100, DMP11/DMR11/DMC11 switches and boot; v59: case 97 FIXED (patch 19, RQ XTIME 1000), case 98; v58: case 97 cause found: a disk read that completes too fast; v57: case 97: no hang with SET CPU IDLE=VMS, also when node B boots after A has logged in; v56: case 95 effect seen with remwrt running (patch 18 v3); v55: case 97, two MicroVAX II booting VMS V4.7 at once sometimes hang after the date; case 94 may be related; v54: cases 92-96, VMS V4.7 as load host for a PDP-11 over the DMV11 (patch 18 v2); v53: cases 88-91, DMV11 switch packs and MOP boot work (patch 18); v52: case 87, TS realism mode ON-LINE switch not visible (patch 17); v51: case 86, circuit fault when DMB-0 is turned off (SIDRIVER, V5.5 and the V4.7 backport); summary rows 84 and 85 in number order; v50: case 85, the fix done the AUTOGEN way (Ulli); v49: case 85, TMSCPLOAD SERVE_ERR at VMS V5.5 startup (VMS parameters, not SIMH), remark in case 72 corrected; v48: case 84 FIXED, DMB32 sync line CTS follows RTS (patch 16); v47: case 83, SEND string overflow; case 84, DMB32 sync line as DDCMP tributary under VMS V5.5; v46: cases 81 and 82, KA820 clock IPL and IPIR (patch 15); v45: cases 78-80, VAXBI configuration and memory boards (patch 14); v44: cases 76 and 77, realism mode checks and the KLESI-B TU81 rule; the realism mode is now switched with SET REALISM ENABLED/DISABLED (SET SOUND ENABLED/DISABLED, named in the older cases, still works); v43: cases 74 and 75, DEBNA with VMS V5.5; v42: case 73, KDB50 per its microcode listing; v41: case 72 answered by the KDB50 microcode listing; v40: case 72 open question, tests; v39: case 9 FIXED, cases 71 and 72, VMS V5.5 boot from the KDB50; v38: case 70, KLESI-B work; v37: case 69 stays open (Ulli); v36: case 69, VMS V4.7's VMB.EXE has no DEBNA driver either; v35: case 69, no network boot on the VAX 8200 (DEBNA); v34: case 68 FIXED (patch 9 v2), SDI rule in the realism mode; v33: case 68, SDI controllers accept non-SDI drives in the realism mode; v32: cases 66 and 67 (fixed in patch 8, DMB32 work); v31: case 65 DONE, the second KA820 runs (patch 7); v30: case 65, VAX 8200 second CPU (KA1) never runs; v29: case 64 (fixed), BOOT CS unit on the VAX-11/780; v28: case 63 (fixed), realism throttle measurement and VMS delay loops; v27: case 62 checked by Ulli; v26: case 62 (fixed), BOOT CS on the VAX 8200; v25: cases 55-61, TU58 realism work; v24: case 54 (fixed), VAX 8200 console floppy physical track 0; v23: cases 51 (fixed), 52 and 53, VAX 8600 console RL02; v22: case 50, PDP-11 RQ controller type after SET CPU; v21: case 49, RY boot with the RX enabled; v20: case 47 (fixed), VMS MOUNT of a double density RX02 diskette, and case 48; v19: cases 45 (fixed) and 46, RX02 Set Media Density; v18: cases 43 and 44, RX/RY Initialize; summary rows 41-42 added; v17: case 42, RX18 tracks per group; v16: case 41 DONE, SIMH is right; v15: case 41, RA80 capacity; v14: case 38 widened, cases 39 and 40; v13: case 38, TQ position beyond the recorded data stops the simulator; v12: case 37, asynchronous tape I/O and sim_activate; v11: cases 29-36, TS11/TSV05; v10: case 28; v9: case 27; v8: cases 18, 23, 24 done, 22 narrowed down, case 26; v7: case 25; v6: cases 22-24, case 18 confirmed by the RC25 User Guide) -->
+<!-- open-simh-extended/docs/SIMH_known_issues.md  v122 (v122: known-issue work of 2026-12-20 (branch issues, patch 41): FIXED 9 (heading), 10, 13, 26, 29-36, 43, 46, 48-50, 52, 58, 59, 83, 98, 104, 133, 152, 197, 199, 207; DONE 6, 12, 14, 25, 61, 95, 96, 139, 174; 53 in part; attempts noted on 11, 17, 22, 42, 44, 60, 69, 70, 79, 86, 89, 91, 93, 94, 100, 130, 172, 175, 176, 181; new cases 211 and 212 (buffer overflows, FIXED); v121: case 210 (SHOW BI NODES / SHOW NBI NODES ended without a line end) FIXED in the vax8800 branch, commit 0f7a593, patch 40 v3; v120: case 209 (VAX 8800 CS units kept the size of the last attached file after DETACH; SHOW CS2 showed "0MB" without a file) FIXED in the vax8800 branch, commit 3d52894, patch 40 v2; v119: case 208 (VAX 8800: the secondary CPU was started at the RPB restart address, not at RPB+100: START/CPU of VMS V4.7 multiprocessing ended in the bug check HALT on the secondary) FIXED in the vax8800 branch, commit 19e4306; v118: case 207 (cmake/generate.py stops with KeyError 'linc': the CMake files cannot be regenerated from the makefiles), found when adding vax8800; v117: case 206 (tools/rx50/f11dir.py: garbage entries from unused headers, stop on BL-FH67K, no large disks) FIXED in f11dir.py v3; v116: cases 199-205 - register-sampling dither code (Open SIMH), the HSC70 stall at a concurrent VAX boot made likely by the panel's sampling, the K.ci passing a host's port reset/start to the HSC software, the cache-clear packet after HOSTSHUT, a SYSBOOT machine check under host CPU load, the lowercase node name, REMOVE_NODE on VMS V5.5-2H4 (not a simulator bug); v115: case 198: the HSC console shows "VC closed ... due to request from K.ci" only when the HSC error level allows it (SET ERROR INFO; level FATAL suppresses it), Ulli; patch 6 v2; v114: case 198 (the HSC70 kept the circuit to a host that had gone away: the K.ci path polling was not emulated; origin CI-Mulligan; FIXED by cimulligan patch 6); v113: case 197 (a master Remote Console's BOOT or RUN loses the throttle: simulator runs unthrottled; origin Open SIMH; fixed in CI-Mulligan by cimulligan patch 5, open in our fork); v112: case 195 (SET PIO INIT left the Fault switch pressed for the rest of the run; FIXED by cimulligan patch 4) and 196 (the simulated HSC70 reports soft fault code 10, P.ioj cache failure, at every boot), origin CI-Mulligan; case 194: patch 4 renames the unmarked lamps and adds the STATE LED; v111: case 194 FIXED (SHOW PIO LAMPS, CI-Mulligan commit d2d769c, cimulligan_3_pio_lamps_v1.patch); the FAULT lamp is lit after every HSC70 start-up (a stored fault code), noted in case 194; v110: cases 193 (make pdp11 fails: PDP11_OPT lacks -I DEC for dec_uqssp.h) and 194 (HSC70 OCP lamps written by the HSC software not displayed; the Online switch's handling in CIMGR analysed), origin CI-Mulligan, Ulli; v109: case 192 (HSC70 tape requestor K.sti not functional: service start, units 1-3, start-up check, data path), origin CI-Mulligan, from code reading, Ulli; v108: case 191 (SET KS KSI8 leaves the K.si 8-port data channel with 4 units: type code K_SI8_MICRO set, K_SI8 tested), origin CI-Mulligan, Ulli; v107: cases 186-190 from checking the list against pocketprobe/open-simh branch CI-Mulligan (10287f2) on 2026-12-11: RF Compare Host Data disabled, HELP RF is the RQ text, hsc70 SHOW CPU repeats a phrase, HELP CI SET NODE/GROUP without text, ks_read_rbn empty; new origin CI-Mulligan; v106: case 97: the VMS code that misses the completion traced (lost wake-up in MMG paging code around EXE$BLDPKTSWPR/MMG$RESRCWAIT), and a frozen system revived from sim>; v105: case 185 (VAX 8200/8300 asked for the date at every boot: battery-backed watch chip) FIXED in patch 38; v104: case 184 (VMS SHUTDOWN hung at OPCCRASH with the system disk on the KDB50: mapped transfer from physical address 0) FIXED in patch 37; v103: case 183 (SET KAn EEPROM=WRITE|NOWRITE: Invalid argument) FIXED in patch 36 v3; v102: cases 178 and 179 FIXED in patch 36 v2 (Ulli: fix both); case 180 (console RCX50: identification register, interrupts, ERROR bit, status registers; EBKAX tests 33/34 with a real EEPROM) FIXED, case 181 (RCX50 parts not modelled) OPEN; case 182 (ATTACH -R CSn refused) FIXED; v101: cases 178 (ATTACH -R KAn refused) and 179 (KA820 DTYPE revision not taken from the attached EEPROM), OPEN, found with the saved EEPROM images EEPROM.IMA of Ulli's VAX 8200/8300 utility floppies; v100: v100: cases 159-177 from the VAX Diagnostic Supervisor on the VAX 8200 (EVSBA, EBKAX; Ulli's SYSMAINT-APR-86.RK07): FIXED in patch 36 except 172 (derived MS820 ECC), 174 (EBKAX test 47 MAR/PC), 175 (timing note), 176 (writes to nonexistent VAXBI addresses); v99: case 158 FIXED in patch 35 v2 (Ulli: option 1, in SCP: "Non-settable parameter", HELP SET no longer lists such items; also MicroVAX I SET MCTL ADDRESS and rows of other simulator families); v98: v98: cases 153-157 FIXED in patch 35 (branch help-show, Ulli's decisions of 2026-12-01 on the HELP/SHOW audit); case 158 (SET DMCn/DMPn/DMVn QUEUES and DDCMP accepted, doing nothing) OPEN; v97: v97: HELP/SHOW audit of all PDP-11 and VAX simulators (docs/HELP_SHOW_audit.md): case 153 affects exactly DMC, DMP, DMV, DUP, DPV, DU, DUV; case 154 confirmed; new cases 155 (SHOW RLn OPEN/LOAD no line end), 156 (SHOW CPU AUTOBOOT/NOAUTOBOOT no line end), 157 (HELP VH offers DHV mode on the Unibus VAXen); v96: v96: cases 153 (HELP dev SET omits every unit setting when only unit 0 is enabled) and 154 (DMC/DMP/DMV CORRUPTION: SHOW name, plain SHOW, line end), Ulli; v95: cases 146-151 FIXED in patch 34 (branch loopback, Ulli: fix all loopback issues); case 152 (DH11 registers out of the console's reach after SET DH ENABLE) OPEN; v94: case 151: LOOPBACK needs a PEER on the DMC/DMR and is refused without one on the DMP/DMV; v93: case 151, ATTACH ... LOOPBACK of the sync devices undocumented (Ulli); cases 146 and 149 say so; v92: cases 146-150, software loopback connectors (ATTACH ... LOOPBACK) and maintenance loopback modes, found with NCP LOOP CIRCUIT on RSX-11M-PLUS DECnet (tests/rsx_decnet/loopconn.py); v91: cases 142-145 from configuring DECnet-RSX (RSX-11M-PLUS V4.6, PDP-11/94) for every SIMH synchronous device (patch 33, fixed): KMC11 DIB vector count, DMP/DMV shared DIB sized by the disabled sibling, KMC11 kill report, DU11/DUV11 receive preamble; v90: case 141, HELP DU/DUV named the board after the CPU's bus (patch 32 v2, fixed); v89: cases 134-140 from the DU11/DUV11 work (patch 32): DUP11 W3 clear option, SET DUP ADDRESS modulus, DUP description, HELP DUP SET PEER, stray prototypes (fixed), macro11 .INCLUDE delimiters (open), mopctl.py NameError (fixed); case 130: TERDUV on a PDP-11/73 with 256 KB too; v88: summary table: new column Origin for every case; v87: case 131: patch 30 v2, HELP DMC/DMP/DMV Configuration Set Peer names NOPEER; the Chaosnet devices' PEER left as is; case 133 (VAX diagnostic tests of a parallel build share console port 65432) OPEN; v86: case 132 (a listening port could not be attached again for a minute after a simulator exited) FIXED in patch 31; v85: case 131 (a PEER could not be cleared) FIXED in patch 30 (SET ... NOPEER); v84: case 129 (BOOT DUPn too slow for VMS over a DMF32) FIXED in patch 29 v4, case 130 (TERDUP on an 11/84 with 64 KB) OPEN; v83: case 128 FIXED in patch 29 v3: the DMP/DMV reported a maintenance message received while starting or running as "while halted" (014 instead of 012), so VMS never served a Request Program from the PDP-11, point-to-point and multipoint; v82: case 127 (a booting DMV11 ignored Enter MOP Mode: no load over a multipoint tributary line), FIXED in patch 29; case 128 (VMS does not answer a tributary's own Request Program), OPEN; v81: case 124 FIXED in patch 28 (tested with DEC's SECDUP/TERDUP and VMS V4.7); cases 125 (DUP trace crash) and 126 (DUP TXDBUF byte write kept TSOM) found and FIXED in patch 28; v80: case 124, SIMH's DUP11 ignores PARCSR CRC inhibit (found in DEC's SECDUP.SYS, not tested); v79: cases 121 and 123 FIXED in patch 27 v2/v3 (Ulli); v78: case 122 corrected: not VMS, a SIMH bug (case 123: a DELQA/DEQNA software reset kept the stale address filter, so the DELQA boot ROM never received the load host's memory loads); v77: cases 121 (DELQA system ID with source address 0 during the boot ROM's self-test) and 122 (VMS V4.7 cannot load a DELQA or DELQA-T client: MOP device types 37 and 75 unknown); v76: cases 118, 119, 120 FIXED in patch 27 (Ulli: fix all); v75: cases 119 (sim_ether writer thread: a write request freed twice at DETACH/EXIT) and 120 (BOOT XQ with TYPE=DEQNA halts in the boot ROM's self-test); case 118: device types per board type; v74: case 118, BOOT XQB uses the wrong CSR; v73: case 117, the realism mode's waits at the prompt could not be interrupted, FIXED in patch 26; v72: case 116 FIXED in patch 25 (sim_tmxr.c: closed incoming connections discarded at once), case 93 probably the same cause; v71: case 116 newly analysed: crossing PEER connections, not the receive path; v70: cases 115 (DMC transmit buffer too many crashed SIMH, FIXED in patch 24) and 116, found with BOOT DMCn; v69: case 109, patch 23 v2 adds SIMH's BOOT XU and a HELP XU Booting topic; v68: case 109 FIXED (patch 23, DEUNA/DELUA BOOT), cases 111-114 (XU STOP/START, counter length, load server address, SET XU MAC), found with DEC's TERUNA and fixed in patch 23; v67: case 109, option 1 decided, UNA loaders found, design doc; v66: case 109, the manuals' description of BOOT; v65: cases 106, 107, 108 and 110 FIXED (patch 22, Ulli's decisions), case 109 waits for the DEUNA/DELUA manuals (uploaded), what the manuals say about BOOT; v64: cases 106-110 (11/60-70 hit/miss register, console DL11 maintenance loopback, console character lost at RESET, DEUNA/DELUA BOOT port command, TTI debug of a NUL aborts), found running DEC's M9312 console/diagnostic and boot ROMs (tests/m9312_roms); heading of case 103 corrected to FIXED; v63: case 103 FIXED (Ulli: keep DTR at master clear), case 105 (maintenance mode request started DDCMP on a connected line, fixed with it); v62: cases 101-104 (HELP BOOT DMP description, DMC connection poll starved by RESET, master clear drops DTR, ROM device byte order), found while booting DEC's M9312 DECnet ROM; v61: case 99 FIXED (patch 21 v2, DMC11 switch packs from the line unit manuals and the DMC11 diagnostics), case 100: DMC11 INIT; v60: case 90 FIXED (patch 21), cases 99 and 100, DMP11/DMR11/DMC11 switches and boot; v59: case 97 FIXED (patch 19, RQ XTIME 1000), case 98; v58: case 97 cause found: a disk read that completes too fast; v57: case 97: no hang with SET CPU IDLE=VMS, also when node B boots after A has logged in; v56: case 95 effect seen with remwrt running (patch 18 v3); v55: case 97, two MicroVAX II booting VMS V4.7 at once sometimes hang after the date; case 94 may be related; v54: cases 92-96, VMS V4.7 as load host for a PDP-11 over the DMV11 (patch 18 v2); v53: cases 88-91, DMV11 switch packs and MOP boot work (patch 18); v52: case 87, TS realism mode ON-LINE switch not visible (patch 17); v51: case 86, circuit fault when DMB-0 is turned off (SIDRIVER, V5.5 and the V4.7 backport); summary rows 84 and 85 in number order; v50: case 85, the fix done the AUTOGEN way (Ulli); v49: case 85, TMSCPLOAD SERVE_ERR at VMS V5.5 startup (VMS parameters, not SIMH), remark in case 72 corrected; v48: case 84 FIXED, DMB32 sync line CTS follows RTS (patch 16); v47: case 83, SEND string overflow; case 84, DMB32 sync line as DDCMP tributary under VMS V5.5; v46: cases 81 and 82, KA820 clock IPL and IPIR (patch 15); v45: cases 78-80, VAXBI configuration and memory boards (patch 14); v44: cases 76 and 77, realism mode checks and the KLESI-B TU81 rule; the realism mode is now switched with SET REALISM ENABLED/DISABLED (SET SOUND ENABLED/DISABLED, named in the older cases, still works); v43: cases 74 and 75, DEBNA with VMS V5.5; v42: case 73, KDB50 per its microcode listing; v41: case 72 answered by the KDB50 microcode listing; v40: case 72 open question, tests; v39: case 9 FIXED, cases 71 and 72, VMS V5.5 boot from the KDB50; v38: case 70, KLESI-B work; v37: case 69 stays open (Ulli); v36: case 69, VMS V4.7's VMB.EXE has no DEBNA driver either; v35: case 69, no network boot on the VAX 8200 (DEBNA); v34: case 68 FIXED (patch 9 v2), SDI rule in the realism mode; v33: case 68, SDI controllers accept non-SDI drives in the realism mode; v32: cases 66 and 67 (fixed in patch 8, DMB32 work); v31: case 65 DONE, the second KA820 runs (patch 7); v30: case 65, VAX 8200 second CPU (KA1) never runs; v29: case 64 (fixed), BOOT CS unit on the VAX-11/780; v28: case 63 (fixed), realism throttle measurement and VMS delay loops; v27: case 62 checked by Ulli; v26: case 62 (fixed), BOOT CS on the VAX 8200; v25: cases 55-61, TU58 realism work; v24: case 54 (fixed), VAX 8200 console floppy physical track 0; v23: cases 51 (fixed), 52 and 53, VAX 8600 console RL02; v22: case 50, PDP-11 RQ controller type after SET CPU; v21: case 49, RY boot with the RX enabled; v20: case 47 (fixed), VMS MOUNT of a double density RX02 diskette, and case 48; v19: cases 45 (fixed) and 46, RX02 Set Media Density; v18: cases 43 and 44, RX/RY Initialize; summary rows 41-42 added; v17: case 42, RX18 tracks per group; v16: case 41 DONE, SIMH is right; v15: case 41, RA80 capacity; v14: case 38 widened, cases 39 and 40; v13: case 38, TQ position beyond the recorded data stops the simulator; v12: case 37, asynchronous tape I/O and sim_activate; v11: cases 29-36, TS11/TSV05; v10: case 28; v9: case 27; v8: cases 18, 23, 24 done, 22 narrowed down, case 26; v7: case 25; v6: cases 22-24, case 18 confirmed by the RC25 User Guide) -->
 # Open SIMH: known bugs and suspicious code
 
 Started 2026-11-04 for Ulli (vaxorcist).
@@ -37,15 +37,15 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 | 3 | DONE | Open SIMH | Suspicious | `VAX/vax730_rb.c` `rb_rd32`, `rb_wr32` | Drive ready set although no cartridge is loaded |
 | 4 | DONE | Open SIMH | Bug (confirmed) | `VAX/vax730_rb.c` `GET_DA` | RB image layout head-major, not DEC logical block order: RB02 images are not binary copies of a cartridge and not interchangeable with RL02 images |
 | 5 | DONE | Open SIMH | Suspicious | `VAX/vax730_rb.c` `rb_svc` | No cylinder range check on seeks and transfers |
-| 6 | OPEN | Open SIMH | Suspicious | `VAX/vax730_rb.c` `rb_svc` (SEEK) | Undocumented seek with disk address 0xFFFFFFFF |
+| 6 | DONE | Open SIMH | Suspicious | `VAX/vax730_rb.c` `rb_svc` (SEEK) | Undocumented seek with disk address 0xFFFFFFFF |
 | 7 | DONE | Open SIMH | Limitation | `VAX/vax730_rb.c` | RB730 does not use SIMH's disk library (sim_disk): no VHD, no FORMAT/autosize/metadata |
 | 8 | DONE | ours | Bug | `VAX/vax730_rb.c` / `sim_sound.c` | SET SOUND ENABLED/DISABLED allowed while an RB drive is attached |
 | 9 | FIXED | Open SIMH | Bug | `PDP11/pdp11_rq.c` `rq_svc` (COMPARE) | Wrong bus address stored after a memory error during Compare |
-| 10 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_rq.c` `rq_avl` | AVAILABLE with spin-down detaches bypassing `rq_detach` |
+| 10 | FIXED | Open SIMH | Suspicious | `PDP11/pdp11_rq.c` `rq_avl` | AVAILABLE with spin-down detaches bypassing `rq_detach`. Fixed in commit 744572ba (patch 41) |
 | 11 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_rq.c` / `sim_disk.c` | After an unload, the container was reported as RAW format at the next ATTACH (not verified) |
-| 12 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_rq.c` `rq_rw_valid` | LBN plausibility check commented out |
-| 13 | OPEN | Open SIMH | Minor | `PDP11/pdp11_rq.c` `rq_help` | HELP RQ always says "UDA50A", whatever the controller type |
-| 14 | OPEN | Open SIMH | Minor | `PDP11/pdp11_rl.c` RL seek | Open TBD: head switch sector position |
+| 12 | DONE | Open SIMH | Suspicious | `PDP11/pdp11_rq.c` `rq_rw_valid` | LBN plausibility check commented out |
+| 13 | FIXED | Open SIMH | Minor | `PDP11/pdp11_rq.c` `rq_help` | HELP RQ always says "UDA50A", whatever the controller type. Fixed in commit 744572ba (patch 41) |
+| 14 | DONE | Open SIMH | Minor | `PDP11/pdp11_rl.c` RL seek | Open TBD: head switch sector position |
 | 15 | DONE | ours | Bug | `PDP11/pdp11_rl.c` `rl_show_spindle` | SHOW RLn SPINDLE printed no line end |
 | 16 | DONE | Open SIMH, latent | Bug | `sim_timer.c` `sim_throt_svc` | Throttle started with a stale start time when THROT_DELAY is 0 |
 | 17 | OPEN | Open SIMH | Suspicious | `sim_timer.c` `sim_activate_after` | During a throttled boot, events can be tied to a much later timer tick |
@@ -56,43 +56,43 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 | 22 | OPEN | Open SIMH | Suspicious | MicroVAX 3900 (KA655) console / SIMH timing, **not the RQ** | Self-test error `?53 2 xx` at BOOT CPU after a failed VMB boot (also on plain Open SIMH with nothing attached) |
 | 23 | DONE | ours | Bug | `sim_sound.c` `sim_spindle_init` | More than 32 spindles failed silently; the drive then never became ready (now no fixed limit) |
 | 24 | DONE (realism mode) | Open SIMH | Minor | `PDP11/pdp11_rq.c` RC25 | RC25/RCF25 accepted on every MSCP controller type; KLESI specifics not simulated |
-| 25 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_rq.c` `rq_avl` (normal mode) | DISMOUNT/UNLOAD of an RC25 cartridge detaches it while the fixed platter on the same spindle keeps running |
-| 26 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_rq.c` `rq_set_plug` | A unit number is "in use" while a disabled unit holds it: on the VAX, `SET RQ0 UNIT=8` is refused because of the disabled RQ8 |
+| 25 | DONE | Open SIMH | Suspicious | `PDP11/pdp11_rq.c` `rq_avl` (normal mode) | DISMOUNT/UNLOAD of an RC25 cartridge detaches it while the fixed platter on the same spindle keeps running |
+| 26 | FIXED | Open SIMH | Suspicious | `PDP11/pdp11_rq.c` `rq_set_plug` | A unit number is "in use" while a disabled unit holds it: on the VAX, `SET RQ0 UNIT=8` is refused because of the disabled RQ8. Fixed in commit 744572ba (patch 41) |
 | 27 | DONE | ours | Bug | `sim_sound.c` unit loops, run hooks | Fixed tables of 64 unit loops and 8 run hooks: a unit loop beyond 64 got no power-on restore |
 | 28 | DONE | ours | Bug | Visual Studio `MicroVAX2.vcxproj`, `VAX.vcxproj` (+ `.filters`) | The DMV11 patch added `pdp11_dmc.c` only to the old `.vcproj` files: a Visual Studio 2010+ build of the MicroVAX II and 3900 could not link `dmv_dev` |
-| 29 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_ts.c` `ts_svc` (FNC_INIT) | The Initialize command rewinds the tape; both manuals say it is a no-op (a status update) unless microdiagnostic errors are shown |
-| 30 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_ts.c` `ts_svc` (FNC_WRIT), `fnc_mod` | Write Data Retry is mode 2 (0010) in both manuals; SIMH runs it as mode 1 and rejects mode 2 as an illegal command |
-| 31 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_ts.c` `ts_svc` (FNC_CTL mode 4) | Control mode 4 is the TSV05's "rewind with immediate interrupt" (not in the TS11 repertoire); SIMH accepts it on the Unibus TS11 too |
-| 32 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_ts.c` `ts_svc` (FNC_CTL mode 1) | Rewind and Unload calls `sim_tape_detach` directly, bypassing `ts_detach`: no attention message when the drive goes off-line (normal mode) |
-| 33 | OPEN | Open SIMH | Minor | `PDP11/pdp11_ts.c` `ts_description` | The Qbus description says "TSV11/TSV05"; there is no TSV11 |
-| 34 | OPEN | Open SIMH | Minor | `PDP11/pdp11_ts.c` `ts_help` | HELP TS mentions "type options" and a "bad block option" that the TS device does not have (copied from a disk driver) |
-| 35 | OPEN | Open SIMH | Suspicious | `scp.c` SET (and help listing) | For a single-unit device, HELP lists unit-only modifiers as `SET dev ...` (e.g. `set TS LOCKED`), but SET at device level refuses them ("Invalid argument"); `SET TS0 LOCKED` works |
-| 36 | OPEN | Open SIMH | Minor | `PDP11/pdp11_ts.c` `ts_rd`, `ts_wr` debug | The REG debug lines name the registers the wrong way round (the base address, TSBA/TSDB, is shown as TSSR and vice versa) |
+| 29 | FIXED | Open SIMH | Suspicious | `PDP11/pdp11_ts.c` `ts_svc` (FNC_INIT) | The Initialize command rewinds the tape; both manuals say it is a no-op (a status update) unless microdiagnostic errors are shown. Fixed in commit 744572ba (patch 41) |
+| 30 | FIXED | Open SIMH | Suspicious | `PDP11/pdp11_ts.c` `ts_svc` (FNC_WRIT), `fnc_mod` | Write Data Retry is mode 2 (0010) in both manuals; SIMH runs it as mode 1 and rejects mode 2 as an illegal command. Fixed in commit 744572ba (patch 41) |
+| 31 | FIXED | Open SIMH | Suspicious | `PDP11/pdp11_ts.c` `ts_svc` (FNC_CTL mode 4) | Control mode 4 is the TSV05's "rewind with immediate interrupt" (not in the TS11 repertoire); SIMH accepts it on the Unibus TS11 too. Fixed in commit 744572ba (patch 41) |
+| 32 | FIXED | Open SIMH | Suspicious | `PDP11/pdp11_ts.c` `ts_svc` (FNC_CTL mode 1) | Rewind and Unload calls `sim_tape_detach` directly, bypassing `ts_detach`: no attention message when the drive goes off-line (normal mode). Fixed in commit 744572ba (patch 41) |
+| 33 | FIXED | Open SIMH | Minor | `PDP11/pdp11_ts.c` `ts_description` | The Qbus description says "TSV11/TSV05"; there is no TSV11. Fixed in commit 744572ba (patch 41) |
+| 34 | FIXED | Open SIMH | Minor | `PDP11/pdp11_ts.c` `ts_help` | HELP TS mentions "type options" and a "bad block option" that the TS device does not have (copied from a disk driver). Fixed in commit 744572ba (patch 41) |
+| 35 | FIXED | Open SIMH | Suspicious | `scp.c` SET (and help listing) | For a single-unit device, HELP lists unit-only modifiers as `SET dev ...` (e.g. `set TS LOCKED`), but SET at device level refuses them ("Invalid argument"); `SET TS0 LOCKED` works. Fixed in commit a59e1f23 (patch 41) |
+| 36 | FIXED | Open SIMH | Minor | `PDP11/pdp11_ts.c` `ts_rd`, `ts_wr` debug | The REG debug lines name the registers the wrong way round (the base address, TSBA/TSDB, is shown as TSSR and vice versa). Fixed in commit 744572ba (patch 41) |
 | 37 | FIXED (patch 5) | Open SIMH, latent | Pitfall | `scp.c` AIO migration, `sim_sound_activate_us` | SCP activates a unit before calling its asynchronous I/O completion callback, so `sim_activate` in the callback is ignored; `sim_activate_abs` replaces the activation |
 | 38 | FIXED (patch 5) | Open SIMH | Bug | `PDP11/pdp11_tq.c` `tq_svc`, OP_POS | Spacing beyond the last record (end of medium) or into an invalid record (invalid record length, format error) returns SCPE_IOERR and stops the simulator, e.g. a VMS DIRECTORY of a tape with an interrupted BACKUP |
 | 39 | FIXED (patch 5) | Open SIMH | Bug | `sim_tape.c` `sim_tape_rdlntf` | After an invalid record length the position is set 2 GB too far back when the bad record marker has bit 31 set; the attach scan reports "2149429608 bytes of unexamined data" for a 2 MB image |
 | 40 | FIXED (patch 5) | Open SIMH, latent | Bug | `sim_timer.c` `sim_throt_svc` | Throttle without warm-up (THROT_DELAY 0, set by the sound realism mode): a 10 ms measurement while idling or starting up disables the throttle ("Host CPU is too slow"); the too-fast recalibration loops forever without a measured peak rate |
 | 41 | DONE (no change) | not SIMH | Question | `PDP11/pdp11_rq.c` `RA80_LBN` | RA80 capacity 237,212 blocks in SIMH, 236,964 in the User Guide: SIMH matches a real RA80 |
 | 42 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_rq.c` `RX18_TPG` | RX18 "tracks per group" is `RD33_SURF` (7), a copy/paste slip |
-| 43 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_ry.c` `ry_svc` (INIT_COMPLETE) | Initialize reads track 1 sector 1 of drive 0 with single-density size and offset, also from a double-density diskette |
+| 43 | FIXED | Open SIMH | Suspicious | `PDP11/pdp11_ry.c` `ry_svc` (INIT_COMPLETE) | Initialize reads track 1 sector 1 of drive 0 with single-density size and offset, also from a double-density diskette. Fixed in commit 419747f1 (patch 41) |
 | 44 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_rx.c`, `pdp11_ry.c` Initialize | A drive without a diskette is reported as "failed to see home" (codes 0010/0020); the RX01 without a diskette in drive 0 also does not set Initialize Done |
 | 45 | FIXED (patch 5) | Open SIMH | Bug | `PDP11/pdp11_ry.c` `ry_svc` (SDXFR) | Set Media Density on a drive without a diskette writes through a NULL buffer: SIMH crashes (segmentation fault) |
-| 46 | OPEN | Open SIMH | Limitation | `scp.c` `detach_unit` with `PDP11/pdp11_ry.c` | A new RX02 image formatted with Set Media Density stays an empty file (the zeroed buffer equals the original, so nothing is written); its density is not recorded |
+| 46 | FIXED | Open SIMH | Limitation | `scp.c` `detach_unit` with `PDP11/pdp11_ry.c` | A new RX02 image formatted with Set Media Density stays an empty file (the zeroed buffer equals the original, so nothing is written); its density is not recorded. Fixed in commit 419747f1 (patch 41) |
 | 47 | FIXED (patch 5) | Open SIMH | Bug | `PDP11/pdp11_ry.c` Read Status, `ry_done` | Read Status never sets the density error, so VMS DYDRIVER reads a double density diskette in single density: MOUNT fails with %MOUNT-F-DRVERR; error bits left in RX2ES by an earlier function also set RX2CS Error on the next Read Status/Read Error Code |
-| 48 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_ry.c` `ry_svc` (ESXFR) | Extended status word 4 bit 5 (0040) is set when the drive has a diskette; the RX02 manual defines it as the head load bit |
-| 49 | OPEN | Open SIMH | Pitfall | `PDP11/pdp11_io_lib.c` autoconfig, `pdp11_ry.c` `ry_boot`, RT-11 boot block | With RX and RY both enabled the RX gets CSR 177170 and the RY a floating CSR (160270); BOOT RY0 loads the RT-11 boot block, which hardcodes 177170 and so talks to the empty RX: the simulator stops with "Unexpected I/O error … RX0 - Unit not attached" (vanilla 87eb7d5 the same) |
-| 50 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_rq.c` `rq_reset` (DEFAULT_CTYPE), PDP-11 `SET CPU` | The default MSCP controller type is resolved at the first reset with the default CPU (11/73, Qbus): after `SET CPU 11/70` the RQ stays an RQDX3, a Qbus controller on a Unibus machine (plain Open SIMH too) |
+| 48 | FIXED | Open SIMH | Suspicious | `PDP11/pdp11_ry.c` `ry_svc` (ESXFR) | Extended status word 4 bit 5 (0040) is set when the drive has a diskette; the RX02 manual defines it as the head load bit. Fixed in commit 419747f1 (patch 41) |
+| 49 | FIXED | Open SIMH | Pitfall | `PDP11/pdp11_io_lib.c` autoconfig, `pdp11_ry.c` `ry_boot`, RT-11 boot block | With RX and RY both enabled the RX gets CSR 177170 and the RY a floating CSR (160270); BOOT RY0 loads the RT-11 boot block, which hardcodes 177170 and so talks to the empty RX: the simulator stops with "Unexpected I/O error … RX0 - Unit not attached" (vanilla 87eb7d5 the same). Fixed in commit 419747f1 (patch 41) |
+| 50 | FIXED | Open SIMH | Suspicious | `PDP11/pdp11_rq.c` `rq_reset` (DEFAULT_CTYPE), PDP-11 `SET CPU` | The default MSCP controller type is resolved at the first reset with the default CPU (11/73, Qbus): after `SET CPU 11/70` the RQ stays an RQDX3, a Qbus controller on a Unibus machine (plain Open SIMH too). Fixed in commit 744572ba (patch 41) |
 | 51 | FIXED (patch 5) | Open SIMH | Bug | `sim_disk.c` `sim_disk_pdp11_bad_block` (path without a sim_disk context), `VAX/vax860_stddev.c` `rlcs_attach` | A new VAX 8600 console RL02 image created with ATTACH -Y gets its bad block table in the middle of the pack (byte 5,237,760 of 10,485,760; the ten copies overlap): the capacity in 16-bit words is used as a byte offset |
-| 52 | OPEN | Open SIMH | Pitfall | `scp.c` `get_yn` with `pdp11_bad_block` / `sim_disk_attach` | `ATTACH -N` (new file) also answers the "Overwrite last track?" question with No (switch N), so a new RL/RK/RP/console RL02 image never gets a bad block table that way; ATTACH -Y or an interactive Y does |
+| 52 | FIXED | Open SIMH | Pitfall | `scp.c` `get_yn` with `pdp11_bad_block` / `sim_disk_attach` | `ATTACH -N` (new file) also answers the "Overwrite last track?" question with No (switch N), so a new RL/RK/RP/console RL02 image never gets a bad block table that way; ATTACH -Y or an interactive Y does. Fixed in commit a59e1f23 (patch 41) |
 | 53 | OPEN | Open SIMH | Suspicious | `VAX/vax860_stddev.c` `rlcs_svc` (RL_STATUS, RL_MP) | The console RL02's drive status never has the RL02 bit (0200) nor the volume check bit (kept in `STAT` but not reported) |
 | 54 | FIXED (patch 5) | Open SIMH | Bug | `VAX/vax820_stddev.c` `CALC_SC`, `CALC_DA` | VAX 8200 console RX50: a Read/Write Sector of physical track 0 (the last logical track, blocks 790-799) computes a negative disk address and SIMH dies with a segmentation fault (VMS @SYS$UPDATE:STABACKIT CSA1:, Ulli) |
 | 55 | FIXED (patch 5) | ours | Bug | `sim_sound.c` `sim_sound_rt_us` | The realism clock divided all instructions since the last start by the current rate estimate: on unthrottled simulators it jumped by seconds after a long run (TU58 records taken as passed: 13-20 s searches) |
 | 56 | FIXED (patch 5) | Open SIMH | Bug | `PDP11/pdp11_td.c` `td_process_packet` | A TU58 command for a unit number the controller does not have (2-255) schedules `ctlr->uptr + unitno`: another controller's unit, or memory outside the unit array of the VAX console TD (1 unit) |
 | 57 | FIXED (patch 5) | Open SIMH | Suspicious | `PDP11/pdp11_td.c` `td_svc` (READ1, WRITE2) | A cartridge removed (DETACH) during a TU58 transfer leaves `filebuf` NULL; the next data packet is built from / written to the NULL buffer |
-| 58 | OPEN | Open SIMH | Bug | `VAX/vax730_stddev.c`, `vax750_stddev.c` `td_reg` | Every register of the console TD points to the same dummy `td_regval`: EXAMINE shows nothing real, DEPOSIT (e.g. CTIME, XTIME) changes nothing |
-| 59 | OPEN | Open SIMH | Limitation | `PDP11/pdp11_td.c` `td_process_packet` | The TU58 command modifier byte is ignored: the special address mode (record numbers 0-2047 instead of blocks) is not supported, write/verify only gets its time in the realism mode |
+| 58 | FIXED | Open SIMH | Bug | `VAX/vax730_stddev.c`, `vax750_stddev.c` `td_reg` | Every register of the console TD points to the same dummy `td_regval`: EXAMINE shows nothing real, DEPOSIT (e.g. CTIME, XTIME) changes nothing. Fixed in commit 91d59151 (patch 41) |
+| 59 | FIXED | Open SIMH | Limitation | `PDP11/pdp11_td.c` `td_process_packet` | The TU58 command modifier byte is ignored: the special address mode (record numbers 0-2047 instead of blocks) is not supported, write/verify only gets its time in the realism mode. Fixed in commit 91d59151 (patch 41) |
 | 60 | OPEN | Open SIMH | Limitation | `VAX/vax730_sys.c` BOOT TD with the internal VMB | A VAX-11/730 console cartridge (RT-11 volume, e.g. the diagnostic supervisor) cannot be booted: VMB looks for a standalone boot file, `%BOOT-F-Unable to locate BOOT file` |
-| 61 | OPEN | not SIMH | Pitfall | RT-11 V5.7 with the PDP-11 TDC | RT-11 V5.7 installs the serial printer handler LS at CSR 176500, the TDC's default address |
+| 61 | DONE | not SIMH | Pitfall | RT-11 V5.7 with the PDP-11 TDC | RT-11 V5.7 installs the serial printer handler LS at CSR 176500, the TDC's default address |
 | 62 | FIXED (patch 3) | Open SIMH | Bug | `VAX/vax820_bi.c` `vax820_boot_parse` | BOOT CS0 on the VAX 8200 fails with "Invalid argument": the parser rejects devices without a DIB, although CS is in the boot table |
 | 63 | FIXED (patch 5) | ours | Bug | `sim_timer.c` `sim_throt_svc` (INIT, no warm-up) | The realism throttle measured the host by running the guest at full speed; VMS calibrated its delay loops meanwhile: TIMEWAIT 10-100 times too long (SYSGEN CONNECT CONSOLE on the 750 hung for minutes) |
 | 64 | FIXED (patch 5) | Open SIMH | Bug | `VAX/vax780_sbi.c` `vax780_boot_parse` | BOOT CS passes unit 0 in R3; the VMS console floppy driver takes its console ID from it: standalone VMS writes floppy commands with ID 8 and data to the terminal (garbage after the banner, loops) |
@@ -114,7 +114,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 | 80 | DONE (warning) | not SIMH | Pitfall | VMS V4.7/V5.5 with more than 8 MS820 boards | VMS uses at most 8 memory boards; with 12 x MS820-CA V5.5 counted 128MB and its SHOW MEMORY broke |
 | 81 | FIXED | Open SIMH | Bug | `VAX/vax820_defs.h` `IPL_CLKINT`, `vax820_bi.c` (VAX 8200/8300) | KA820 interval timer at IPL 18 instead of 16: VMS V5.5 SMP on the 8300 crashes (SPLRELERR, or "Exception in interrupt or exception") with THROTTLE 400K / realism mode |
 | 82 | FIXED | ours | Bug | `VAX/vax820_bi.c` `WriteIPR` (IPIR) | A write of IPIR replaced the pending inter-processor interrupt requests of both processors instead of adding to them |
-| 83 | OPEN | Open SIMH | Bug | `scp.c` `send_cmd` | A SEND (also as an EXPECT action) with a quoted string longer than CBUFSIZE (about 4.2 KB on Linux) overflows stack buffers: "stack smashing detected", SIMH dies |
+| 83 | FIXED | Open SIMH | Bug | `scp.c` `send_cmd` | A SEND (also as an EXPECT action) with a quoted string longer than CBUFSIZE (about 4.2 KB on Linux) overflows stack buffers: "stack smashing detected", SIMH dies. Fixed in commit a59e1f23 (patch 41) |
 | 84 | FIXED | ours | Bug | `VAX/vax_dmb.c` sync line (DMB-SYNC), VMS V5.5 SIDRIVER | As a DDCMP multipoint tributary the DMB-0 circuit stayed in -starting: CTS did not follow RTS, so SIDRIVER waited for CTS off after its first transmission. Fixed in patch 16 |
 | 85 | DONE (no SIMH change) | not SIMH | Pitfall | VMS V5.5 parameters TMSCP_LOAD / VAXCLUSTER | `%TMSCPLOAD-E-SERVE_ERR, error serving device MUAn:, R0 status = 00000084` at every startup: TMSCP_LOAD 1 on a node with VAXCLUSTER 0; the TMSCP server is cluster code and is not loaded, CONFIGURE still tries to serve the tapes |
 | 86 | OPEN | ours | Suspicious | `VAX/vax_dmb.c` sync line, VMS SIDRIVER | Turning the DMB-0 circuit off logs "circuit down, circuit fault, Line synchronization lost" instead of an operator stop; VMS V5.5 and the V4.7 backport alike |
@@ -126,16 +126,16 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 | 92 | FIXED | Open SIMH | Bug (also upstream) | `PDP11/pdp11_dmc.c` `dmc_complete_transmit` (patch 18 v2) | DMC/DMR/DMP/DMV: a sent DDCMP maintenance (MOP) message stayed on the ack-wait queue and was never returned to the host; VMS NCP `LOAD NODE`/`TRIGGER NODE` hung after Enter MOP Mode |
 | 93 | OPEN | unsettled | Suspicious | `sim_tmxr.c` peer connections, DMV11 pair | With `PEER` on both DMV11s (MicroVAX II and PDP-11), the TCP line kept connecting and closing (crossing connections, "aborting outgoing line connection attempt"); with `PEER` on one side only the line is stable |
 | 94 | OPEN | unsettled | Suspicious | VMS V4.7 STARTNET with the DMV11, `PDP11/pdp11_dmc.c` | Once in five runs `SET LINE DMP-0` failed with "Operation failure, fatal hardware error"; the debug log shows only the master clear; not reproduced with REG/CMD debug |
-| 95 | OPEN | not SIMH | Finding (not SIMH) | `remwrt.mac` (Lee Gleason, from Ulli) | `mov #^X8000,b.eol` lacks `(r5)` and writes 100000 into location 14 (BPT vector); `crlf` is `.byte 13,15` in octal, i.e. VT CR, not LF CR |
-| 96 | OPEN | not SIMH | Finding (not SIMH) | `macro11` v0.3 (github.com/shattered/macro11) | 5-digit local labels (`10000$`) give "Bad branch target" unless `-ysl 8`; `^X0FF` (hex starting with a digit) is read as a global symbol; `.ASCIZ <15><12>/TEXT/` is read as 12 divided by TEXT |
+| 95 | DONE | not SIMH | Finding (not SIMH) | `remwrt.mac` (Lee Gleason, from Ulli) | `mov #^X8000,b.eol` lacks `(r5)` and writes 100000 into location 14 (BPT vector); `crlf` is `.byte 13,15` in octal, i.e. VT CR, not LF CR |
+| 96 | DONE | not SIMH | Finding (not SIMH) | `macro11` v0.3 (github.com/shattered/macro11) | 5-digit local labels (`10000$`) give "Bad branch target" unless `-ysl 8`; `^X0FF` (hex starting with a digit) is read as a global symbol; `.ASCIZ <15><12>/TEXT/` is read as 12 divided by TEXT |
 | 97 | FIXED | Open SIMH | Bug | `PDP11/pdp11_rq.c` `RQ_XTIME` (VAX), VMS V4.7 boot (patch 19) | VMS froze after the date (SYSINIT in RWAST) when its 60 KB read of F11BXQP.EXE completed within a few hundred instructions (SIMH's XTIME 200; always with SET NOASYNCH, sometimes on a fully loaded host; also plain Open SIMH); XTIME now 1000. Traced 2026-12-09: lost wake-up in VMS MMG paging code (completion AST queued before the process enters MWAIT); a frozen system can be revived by calling SCH$RAVAIL from sim> |
-| 98 | OPEN | not SIMH | Test script | `tests/ra/ratest.py` (realism tests R1, U1, T1) | The VMS realism tests predate the SDI rule (case 68): the RA units are disabled ("Unit disabled: RQ0", "RQ1") and VMB fails; the same with the build before patch 19; N1 (normal mode) passes |
+| 98 | FIXED | not SIMH | Test script | `tests/ra/ratest.py` (realism tests R1, U1, T1) | The VMS realism tests predate the SDI rule (case 68): the RA units are disabled ("Unit disabled: RQ0", "RQ1") and VMB fails; the same with the build before patch 19; N1 (normal mode) passes. Fixed in notes (ratest.py v4 and 23 more scripts) |
 | 99 | FIXED | ours | Limitation | `PDP11/pdp11_dmc.c` DMC11 (TYPE=DMC) (patch 21 v2) | The DMC11's line unit switch packs 2 and 3 (password, boot ROM offset) and its remote load detect were not simulated; now pack 2 (register 15) is the password, pack 3 (register 16) the boot ROM word offset; ROM or own load as on the DMR11 |
 | 100 | OPEN | ours | Limitation | `PDP11/pdp11_dmc.c` DMC11/DMR11/DMP11 boot (patch 21) | Not modelled: the DMR11's answers to an invalid Enter MOP Mode (guide Table 3-8), its rule that only the first two units can bootstrap, the BSEL1 lockout switch (M8207 E85 SW1, M8200 E76 SW9), the Unibus INIT of the DMC11's own load, and which DMC11 switch setting selects ROM or own load |
 | 101 | FIXED | ours | Bug (cosmetic) | `PDP11/pdp11_dmc.c` `dmp_description` (patch 21 v3) | The DMP/DMV description depended on the CPU's bus, not on the device: `HELP BOOT` on a Qbus CPU listed the DMP device as "DMV11 Synchronous network controller" (Ulli) |
 | 102 | FIXED | Open SIMH | Bug | `PDP11/pdp11_dmc.c` `dmc_reset` (patch 21 v3) | Every reset restarted the 2-second connection poll: a program that executes RESET more often (DEC's M9312 DECnet boot ROM retrying) starved it, so a dropped line was never connected again |
 | 103 | FIXED | Open SIMH | Suspicious | `PDP11/pdp11_dmc.c` `dmc_process_master_clear` (also upstream; patch 21 v4) | A master clear (also the bus INIT of a RESET instruction) dropped DTR, which closes the TCP line; the DMC11 manual says the board keeps DTR and asserts it again at master clear. Now DTR is kept (Ulli's decision) |
-| 104 | OPEN | Open SIMH | Suspicious | `PDP11/pdp11_rom.c` `rom_rd`, `rom_attach` (upstream) | The ROM image is read as host-order 16-bit words (wrong on a big-endian host); a file of odd size makes the last word read one byte past the buffer |
+| 104 | FIXED | Open SIMH | Suspicious | `PDP11/pdp11_rom.c` `rom_rd`, `rom_attach` (upstream) | The ROM image is read as host-order 16-bit words (wrong on a big-endian host); a file of odd size makes the last word read one byte past the buffer. Fixed in commit dff239e3 (patch 41) |
 | 105 | FIXED | Open SIMH | Bug | `PDP11/pdp11_dmc.c` `ddcmp_UserStartup` (patch 21 v4) | On a connected line a maintenance mode request (CONTROL IN with MAINT, DMP key MAINT) started DDCMP (rule 1 before rule 2); maintenance mode came only with the peer's MOP message |
 | 106 | FIXED | Open SIMH | Limitation | `PDP11/pdp11_cpumod.c` `HITMISS` (upstream; patch 22) | The 11/60 and 11/70 hit/miss register always reads 0 (no cache model): DEC's M9312 diagnostic ROM 23-616F1 halts in its cache test at 165554 (CONTINUE goes on with the cache off) |
 | 107 | FIXED | Open SIMH | Limitation | `PDP11/pdp11_stddev.c` `tto_wr` (upstream; patch 22) | The console DL11 has no maintenance loopback (XCSR bit 2 not writable, no loopback): DEC's 11/24 diagnostic ROM 23-774F1 waits for ever in its console test |
@@ -164,13 +164,13 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 | 130 | OPEN | unsettled | Suspicious | DEC's TERDUP.SYS / TERDUV.SYS on a 22-bit PDP-11 with little memory | SECDUP and TERDUP load on an 11/84 with 64 KB, SECDUV and TERDUV on an 11/73 with 256 KB, then the PDP-11 stops with "Trap vector fetch abort" (PC 125434/125436) during the system load; 384 KB and more work, an 11/34 with 64 KB works |
 | 131 | FIXED | both | Missing command | `PDP11/pdp11_dmc.c`, `VAX/vax_dmf.c`, `VAX/vax_dmb.c` (upstream DMC/DMP/DMV and ours; patch 30) | A PEER, once set, could not be cleared: `SET <unit> PEER=` with no value is refused. New: `SET DMCn/DMPn/DMVn NOPEER`, `SET DMF-SYNC NOPEER`, `SET DMB-SYNC NOPEER` |
 | 132 | FIXED | Open SIMH | Bug (also upstream) | `sim_sock.c` `sim_master_sock_ex` (patch 31) | After a simulator that had connections on a listening port exited, the port could not be attached again for about a minute ("Sockets: bind error 98 - Address already in use"); ATTACH -U helped only when the earlier simulator had used -U too. Listening sockets now always get SO_REUSEADDR, except on Windows |
-| 133 | OPEN | Open SIMH | Pitfall (also upstream) | `VAX/tests/vax-diag_test.ini` with `make -j` | The diagnostic test of every VAX simulator sets its console Telnet port to localhost:65432; in a parallel build several run at once and all but one print "Sockets: bind error 98 - Address already in use" (the tests still pass) |
+| 133 | FIXED | Open SIMH | Pitfall (also upstream) | `VAX/tests/vax-diag_test.ini` with `make -j` | The diagnostic test of every VAX simulator sets its console Telnet port to localhost:65432; in a parallel build several run at once and all but one print "Sockets: bind error 98 - Address already in use" (the tests still pass). Fixed in commits 34dca9f7 and 5b3a6c70 (patch 41) |
 | 134 | FIXED | Open SIMH | Bug (also upstream) | `PDP11/pdp11_dup.c` `dup_clear`, `dup_reset` (patch 32) | With the DUP11's jumper W3 removed (`SET DUPn NOW3`) a device reset cleared DTR and RTS and kept every other RXCSR bit, the reverse of the manual (W3 removed: DTR, RTS, SEC XMIT are not cleared, the rest is); BUS INIT ignored W3 |
 | 135 | FIXED | Open SIMH | Bug (also upstream) | `PDP11/pdp11_dup.c` (DUP, DPV) `SET ADDRESS` (patch 32) | `SET DUP ADDRESS` required a 16-byte boundary: the DUP11's own factory and floating addresses such as 760010 were "Invalid argument" (8-byte devices) |
 | 136 | FIXED | Open SIMH | Bug (also upstream) | `PDP11/pdp11_dup.c` `dup_description` (patch 32) | The description of DUP and DPV followed the current bus, so HELP BOOT on a Qbus CPU called the Unibus DUP "DPV11 bit synchronous interface" |
 | 137 | FIXED | Open SIMH | Documentation (also upstream) | `PDP11/pdp11_dup.c` HELP DUP (patch 32) | HELP DUP Configuration described `SET DUPn PEER=host:port` and `SET DUPn CONNECTPOLL=n`, which do not exist (the peer is given in ATTACH ...,CONNECT=) |
 | 138 | FIXED | Open SIMH | Suspicious (also upstream) | `PDP11/pdp11_dup.c` (patch 32) | Prototypes of `dup_update_rcvi` and `dup_update_xmti`, functions that do not exist ("declared static but never defined" with -Wall) |
-| 139 | OPEN | not SIMH | Tool deviation | macro11 v0.3 (github.com/shattered/macro11) | `.INCLUDE` takes the file name only between `<...>` or `^/.../`, not DEC's `/file/` ("Unable to open .INCLUDE file /x/"); the shared MOP bootstrap part is included as `<pdp11_mop_boot.mac>` |
+| 139 | DONE | not SIMH | Tool deviation | macro11 v0.3 (github.com/shattered/macro11) | `.INCLUDE` takes the file name only between `<...>` or `^/.../`, not DEC's `/file/` ("Unable to open .INCLUDE file /x/"); the shared MOP bootstrap part is included as `<pdp11_mop_boot.mac>` |
 | 140 | FIXED | ours | Bug | `tests/dmv11_boot/mopctl.py` (v12) | After "PASS: program loaded and started" mopctl.py ended with NameError (`s.close()` of an undefined name), exit code 1; run_tests.sh looks at the PASS line, so no test result was wrong |
 | 141 | FIXED | ours | Bug | `PDP11/pdp11_duv.c` `duv_help` (patch 32 v2) | HELP DU/DUV named the board and bus after the CPU's bus, not the device: `HELP DU` on the default PDP-11/73 described "the DUV11 ... of the Qbus" |
 | 142 | FIXED | Open SIMH | Bug (also upstream) | `PDP11/pdp11_kmc.c` `kmc_setDeviceCount`, DIB (patch 33) | `SET KDP DEVICES=n` set the DIB's vector count to 2n, which the I/O library multiplies by the number of KMCs again: with two KMCs 8 vectors were claimed, so the device whose vectors follow (the DMP11) was refused at RESET/BOOT/GO ("interrupt vector conflict with KDP"), and the slot loop put vectors into the interrupt bits after the KMC's |
@@ -183,7 +183,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 | 149 | FIXED | ours | Limitation | `PDP11/pdp11_dmc.c` `dmc_attach` (DMP/DMV without PEER, patch 1; fixed in patch 34) | A DMP11/DMV11 without a PEER attaches as a listening hub with up to 32 drop lines, so `ATTACH DMPn LOOPBACK` is refused ("Ambiguous Loopback specification"); with a PEER it is accepted (then case 146 applies) |
 | 150 | FIXED | Open SIMH | Suspicious / Limitation (also upstream) | `sim_tmxr.c` `tmxr_set_get_modem_bits` (loopback lines); `PDP11/pdp11_dz.c`, `pdp11_dl.c`, `pdp11_dh.c`, `pdp11_vh.c` (patch 34) | Loopback connector and maintenance modes for DEC diagnostics: (a) a looped line reports DSR and carrier with DTR on and CTS with RTS, but ring only while DTR is off (an H325 connector wires ring to DTR); (b) not modelled: the DZ11/DZV11 maintenance bit (CSR 3, must be zero in SIMH), the DLI lines' DL11 maintenance bit (XCSR 2, stored only), the DH11 maintenance bit, the DHU/DHV auto echo and remote loopback modes (local loopback is) |
 | 151 | FIXED | both | Documentation (also upstream) | HELP DMC/DMP/DMV, DUP/DPV (upstream), DU/DUV (ours, patch 32), DMF, DMB (patch 34) | `ATTACH <unit> LOOPBACK` is accepted by these devices only because they pass the attach text on to the multiplexer library, which knows the option; none of their HELP texts names it (only the multiplexer devices' attach help, e.g. HELP DZ ATTACH, describes `Line=n,Loopback`) |
-| 152 | OPEN | Open SIMH | Bug (also upstream) | `PDP11/pdp11_dh.c` `dh_reset` | After `SET DH ENABLE` and `RESET` the console cannot reach the DH11's registers (EXAMINE/DEPOSIT 17760020: "Address space exceeded") until the CPU has run: `dh_reset` does not call `auto_config`, so the I/O page dispatch is built before the DH gets its floating address (SHOW CPU IOSPACE already shows it) |
+| 152 | FIXED | Open SIMH | Bug (also upstream) | `PDP11/pdp11_dh.c` `dh_reset` | After `SET DH ENABLE` and `RESET` the console cannot reach the DH11's registers (EXAMINE/DEPOSIT 17760020: "Address space exceeded") until the CPU has run: `dh_reset` does not call `auto_config`, so the I/O page dispatch is built before the DH gets its floating address (SHOW CPU IOSPACE already shows it). Fixed in commit dff239e3 (patch 41) |
 | 153 | FIXED | Open SIMH | Documentation bug (also upstream) | `scp.c` `fprint_set_help_ex` | `HELP <dev> SET` lists no unit setting (`set DMCn PEER=`, `SPEED=`, `CORRUPTION=`, `TYPE=` ...) when a multi-unit device has only its unit 0 enabled, the usual case of DMC, DMP, DMV, DUP, DPV, DU, DUV with LINES=1 (the audit of 2026-12-01 found no other device with this pattern): the device part skips unit-only settings because the device has several units, the unit part skips them because only unit 0 is enabled. With `SET DMC LINES=2` they appear as `set DMCn ...` |
 | 154 | FIXED | Open SIMH | Bug (also upstream) | `PDP11/pdp11_dmc.c` CORRUPTION modifiers, `dmc_showcorrupt` | DMC/DMR/DMP/DMV corruption factor: on the DMC the SHOW name is `CORRUPT` while SET takes `CORRUPTION` (`SHOW DMC0 CORRUPTION`: "Non-existent parameter"); the setting is `MTAB_NMO`, so plain `SHOW DMC0`/`SHOW DMP0` never shows it; `dmc_showcorrupt` prints no line end, so the next output or prompt follows on the same line. The DUP/DPV and DU/DUV show it in plain SHOW ("No Corruption") |
 | 155 | FIXED | Open SIMH | Bug (also upstream) | `PDP11/pdp11_rl.c` OPEN and LOAD modifiers | `SHOW RLn OPEN` ("cover closed") and `SHOW RLn LOAD` ("load reset") print no line end, so the prompt follows on the same line (PDP-11 and every VAX with an RL); both are `MTAB_NMO`, for which SCP adds none (cf. case 15) |
@@ -205,7 +205,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 | 171 | FIXED | Open SIMH | Limitation (also upstream) | `VAX/vax820_bi.c` CADR, CACHEX | CADR and CACHEX do nothing: disabling the cache changes no timing, forced wrong cache parity (PCntl CSR WWPE/WWPO) gives no machine check (EBKAX tests 45, 47) |
 | 172 | OPEN | Open SIMH | Limitation | `VAX/vax820_mem.c` (patch 36) | MS820 ECC diagnostic mode: modelled from EBKAX tests 29/30 (code columns, address parity term 49, CSR2 positions); the MS820 technical manual would confirm it |
 | 173 | FIXED | Open SIMH | Bug (also upstream) | `VAX/vax820_stddev.c` `fl_rd` | RCX50 (console floppy) registers at addresses with bit <1> set (RX5CS1, CS3, CS5) read as 0 with MOVB/MOVW: the byte is not in the address's lane |
-| 174 | OPEN | not SIMH | Limitation | `VAX/vax820_ka.c` cache model | EBKAX test 47 (forced cache parity): code, VA, VA' and status right, but EBKAX expects MAR and PC at failure = 6009 0668 for every subtest, and one subtest's odd-byte read an error too (KA820 prefetch and microcode timing; Ulli: leave it, documented) |
+| 174 | DONE | not SIMH | Limitation | `VAX/vax820_ka.c` cache model | EBKAX test 47 (forced cache parity): code, VA, VA' and status right, but EBKAX expects MAR and PC at failure = 6009 0668 for every subtest, and one subtest's odd-byte read an error too (KA820 prefetch and microcode timing; Ulli: leave it, documented) |
 | 175 | OPEN | Open SIMH, latent | Limitation | `sim_timer.c` catch-up ticks | Diagnostics that time with the interval clock see extra catch-up ticks (EBKAX 41, 49 failed): run them with `SET CLOCK NOCATCHUP`; EBKAX test 45 needs a real KA820's speed (`SET THROTTLE 400K`) |
 | 176 | OPEN | Open SIMH | Suspicious (also upstream) | `VAX/vax820_bi.c` `WriteReg` | A write to a nonexistent VAXBI address is ignored; a real KA820 gets NO ACK and a machine check |
 | 177 | FIXED | both | Bug | `VAX/vax820_uba.c` `uba_wrreg` (upstream), `VAX/vax820_klesib.c` `kb_wrreg` (ours) | Byte and word writes to the DWBUA's and KLESI-B's BIIC registers land as longwords (as case 166) |
@@ -228,19 +228,21 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 | 194 | FIXED | CI-Mulligan | Limitation | `HSC/hsc70_pio.c` switch/display register (170042), SHOW PIO (fixed: SHOW PIO LAMPS, cimulligan patch 3) | The OCP lamps the HSC software writes into the switch/display register (Online indicator among them) are not displayed anywhere; `SHOW PIO STATUS` shows only the Online switch position |
 | 195 | FIXED | CI-Mulligan | Bug | `HSC/hsc70_pio.c` `pio_reset`, `pio_wr` (SDR) | `SET PIO INIT` ORed the Fault switch into SDR <11> at reset, where no write cleared it, so the switch stayed pressed for the rest of the run (and an SDR write cleared only the unit flag); fixed by cimulligan patch 4 (switch held in register OCPSW until SET PIO NOINIT or a front panel releases it) |
 | 196 | OPEN | CI-Mulligan | Bug | HSC70 simulator, J-11 instruction cache (HSC software's P.ioj cache test) | The simulated HSC70 reports OCP soft fault code 10 (P.ioj cache failure: the J-11 instruction cache failed its test during subsystem initialisation, the cache is disabled) at every boot: the FAULT lamp is lit after each start-up |
-| 197 | OPEN (fixed in CI-Mulligan: cimulligan patch 5) | Open SIMH | Bug | `scp.c` `run_cmd` setup-only path (`SIM_SW_HIDE`), `sim_console.c` `sim_rem_con_poll` | After a BOOT or RUN from a master Remote Console (e.g. a SIMH frontpanel API program) the simulator runs unthrottled, whatever SET THROTTLE says: `sim_run_boot_prep` empties the event queue (throttle event included) and the setup-only `run_cmd` returns before `sim_throt_sched`; the console then resumes the paused run without scheduling the throttle |
+| 197 | FIXED | Open SIMH | Bug | `scp.c` `run_cmd` setup-only path (`SIM_SW_HIDE`), `sim_console.c` `sim_rem_con_poll` | After a BOOT or RUN from a master Remote Console (e.g. a SIMH frontpanel API program) the simulator runs unthrottled, whatever SET THROTTLE says: `sim_run_boot_prep` empties the event queue (throttle event included) and the setup-only `run_cmd` returns before `sim_throt_sched`; the console then resumes the paused run without scheduling the throttle. Fixed in commit 34dca9f7 (patch 41) |
 | 198 | FIXED | CI-Mulligan | Bug | `HSC/hsc_kh.c` `kh_set_vc`, announcer `kh_announce_tick` | The HSC70 kept the virtual circuit to a host that had gone away (its simulator stopped or exited) forever - SHOW VIRT still listed it with both paths, the ONLINE lamp stayed lit: the K.ci path polling (ID requests to every node, unanswered path goes bad, both bad -> "VC closed ... due to request from K.ci") was not emulated, the port always reported both paths good; fixed by cimulligan patch 6 (path poller, SET KH POLL/NOPOLL, SHOW KH PATHS) |
-| 199 | OPEN | Open SIMH | Suspicious | `sim_console.c` register sampling (`sim_rem_collect_cmd_setup`, `sim_rem_con_smp_collect_svc`) | The DITHER percentage of a remote-console COLLECT/sampling setup is parsed and range-checked but never stored (`smp_sample_dither_pct` is only read), so dither never applies; if it were stored, the formula computes only the +/- variation (`((rand() % (2*pct)) - pct) * interval / 100`) instead of interval +/- variation, giving delays around zero or negative; and the first sample is scheduled with the interval from before the setup (0 the first time) |
+| 199 | FIXED | Open SIMH | Suspicious | `sim_console.c` register sampling (`sim_rem_collect_cmd_setup`, `sim_rem_con_smp_collect_svc`) | The DITHER percentage of a remote-console COLLECT/sampling setup is parsed and range-checked but never stored (`smp_sample_dither_pct` is only read), so dither never applies; if it were stored, the formula computes only the +/- variation (`((rand() % (2*pct)) - pct) * interval / 100`) instead of interval +/- variation, giving delays around zero or negative; and the first sample is scheduled with the interval from before the setup (0 the first time). Fixed in commit 34dca9f7 (patch 41) |
 | 200 | OPEN | CI-Mulligan | Bug | HSC70 simulator (disk path; exact place unknown) | When two VAXen boot concurrently from one HSC70, the HSC can stop answering their disk requests (both VAXen hang in the VMS idle loop); a timing race: the SIMH register sampling hscpanel uses (every 20000 instructions) makes it likely - on Ulli's machine every time, here 2 of 11 runs; with `hscpanel -s 0,0` or hsc70 run directly it did not occur; every form of tracing so far made it disappear |
 | 201 | OPEN | CI-Mulligan | Bug | `HSC/hsc_kh.c` `kh_receive` | The simulated K.ci hands a host's port reset (RST) and port start (STRT) packets to the HSC software as ordinary received messages; the HSC software finds no valid SCS op code and closes that host's circuit ("VC closed ... due to invalid SCS op code"); on a real HSC "a host sending a reset causes the K.pli to generate the HOST INIT signal", which reboots the P.ioj (HSC50/70 Hardware Technical Manual EK-HS571-TM-001, p. 2-23); VMS sends RST+STRT about every 4 min to an HSC that stops answering (case 200) |
 | 202 | OPEN | CI-Mulligan | Suspicious | `VAX/vax_ci.c` / `DEC/dec_ci.c` (closed-circuit packet handling) | In a REMOVE_NODE shutdown, the cache-clear packet (PPD with the cache-clear bit) VAXCI1 sent to the leaving VAXCI3 after its HOSTSHUT, on an already closed circuit, went by multicast and was not received or logged by VAXCI3 (which did log a START 1.4 s later); whether a real CI780 discards it is not checked |
 | 203 | OPEN | CI-Mulligan | Finding | VAX-11/780 BOOT CI from the HSC70 under host CPU load | Seen once: with one host CPU kept busy (`yes > /dev/null`, 2 cores, hsc70 + 2 vax780 + hscpanel), VAXCI3 stopped in its boot with "%SYSBOOT-F-Unexpected Machine Check"; not analysed |
 | 204 | OPEN | CI-Mulligan | Finding | HSC software V8.30 CIMGR poller (010570-010612) | The HSC software writes a host's stored node name in lowercase ("vaxci1") after its poller saw a change in the path state of an open circuit; seen before "VC closed ... due to START received" without any path message being logged before it; why the poller saw a change is not found |
 | 205 | OPEN | CI-Mulligan | Finding (not SIMH) | VMS V5.5-2H4 SHUTDOWN option REMOVE_NODE | Shutting down one of two VAXen (1 vote each) with REMOVE_NODE did not lower the quorum: the remaining VAX lost quorum and blocked; traced: every packet between the VAXen arrived unchanged and in order, the quorum stayed 2 after the REMOVE_NODE state transition - VMS's own behaviour (REMOVE_NODE said to work only from VMS V6.2); workaround SET CLUSTER/EXPECTED_VOTES=1 before the shutdown, or IPC Q (DEPOSIT SISR 1000 on the 780) |
-| 207 | OPEN | ours (fork) | Bug | `cmake/generate.py`, `cmake/simgen/packaging.py` | The CMake generator stops with `KeyError: 'linc'`: the makefile builds simulators (linc, tt2500, ...) that `packaging.py` has no entry for, so `VAX/CMakeLists.txt` and the other generated CMake files cannot be regenerated from the makefiles |
+| 207 | FIXED | ours (fork) | Bug | `cmake/generate.py`, `cmake/simgen/packaging.py` | The CMake generator stops with `KeyError: 'linc'`: the makefile builds simulators (linc, tt2500, ...) that `packaging.py` has no entry for, so `VAX/CMakeLists.txt` and the other generated CMake files cannot be regenerated from the makefiles. Fixed in commit 6292ae14 (patch 41) |
 | 208 | FIXED | ours (fork) | Bug | `VAX/vax8800_sysdev.c` `cpu_boot_other` (phase 6) | The console's secondary start (F05, VMS `START/CPU`) began the secondary at the RPB's restart address (RPB+4) instead of RPB+100 ("VMS entry at RPB+100" in SECBOO.COM; RPB$L_WAIT, a JMP through RPB+FC): VMS V5.5 SMP survived it, VMS V4.7 multiprocessing (MP_8NN) bug-checked "HALT, Halt instruction restart" on the secondary. Fixed in commit 19e4306 |
 | 209 | FIXED | ours (fork) | Bug | `VAX/vax8800_stddev.c` CS device (phase 5) | After DETACH a console storage unit kept the size of the last file attached (CS0/CS1 only ever grew, CS2 kept the old file's size) and SHOW CS showed it for the detached unit; an unattached CS2 (CSA3) was shown as "0MB". Fixed in commit 3d52894 (patch 40 v2): DETACH restores the default sizes, SHOW CS2 says "size of the attached file" |
 | 210 | FIXED | ours (fork) | Bug | `VAX/vax_bi.c` `bi_show_nodes` (VAXBI configuration work, VAX 8200; shared with the VAX 8800) | SHOW BI NODES (VAX 8200) and SHOW NBI NODES (VAX 8800) printed their last line, "configuration rules: met", without a line end: the next output followed on the same line. Fixed in commit 0f7a593 (patch 40 v3) |
+| 211 | FIXED | Open SIMH | Bug | `PDP11/pdp11_ry.c` Set Media Density | A single-density image set to double density was read and written beyond its unit buffer (attach_unit sized the buffer for the old density). Fixed in commit 419747f1 (patch 41) |
+| 212 | FIXED | Open SIMH | Bug | `PDP11/pdp11_td.c` Read/Write | A TU58 Read or Write that reached the end of the tape read or wrote beyond the unit buffer. Fixed in commit 91d59151 (patch 41) |
 | 206 | FIXED | ours | Bug | `tools/rx50/f11dir.py` v2 (fixed in v3) | The Files-11 lister showed unused file headers as files with garbage names (`61M61M61M.61M`, `QVFQVFQVF.QVF` on the VAX 8800 console floppies), stopped with `struct.error` on BL-FH67K, read only the first 409600 bytes of an image and assumed the index file headers start at VBN 3 + bitmap size (wrong for cluster sizes > 1, so system disks showed nothing) |
 
 ## Details
@@ -298,12 +300,13 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Found:** 2026-11-04.
 - **Fixed:** branch `rb730` (RB730 patch `opensimh_6_rb730_v1.patch`), commit 2bd1b66 (a seek stops at the last cylinder; a track beyond the last head gives a header error), 2026-11-04. Tested with the regression set `rbtest/rbtest.py` (VMS V3.5 on the 730 and the RL11 of the 750).
 
-### 6 — OPEN — Suspicious: RB seek with disk address 0xFFFFFFFF
+### 6 — DONE — Suspicious: RB seek with disk address 0xFFFFFFFF
 - **Where:** `VAX/vax730_rb.c`, `rb_svc`, SEEK: `if ((uint32)rbda == 0xFFFFFFFF) swait = rb_swait;`
 - **Problem:** the heads don't move and the case is not documented. It may be a recalibrate or drive-select-only seek.
 - **Effect:** in the realism mode this seek keeps the old timing and plays no sound.
 - **Found:** 2026-11-04.
 - **Observed 2026-11-04:** VMS V3.5 (DQDRIVER) issues this seek during error recovery, right after GET STATUS following a failed transfer; the heads stay where they are, and VMS then repeats the transfer. Kept as is.
+- **Closed (2026-12-20):** documented in `rb_svc` (no head motion; VMS error recovery uses it), kept as is.
 
 ### 7 — DONE — Limitation: RB730 does not use SIMH's disk library
 - **Where:** `VAX/vax730_rb.c` uses `attach_unit` and `sim_fseek`/`sim_fread`/`sim_fwrite` directly.
@@ -323,7 +326,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Superseded 2026-11-04:** with the RB730 on sim_disk (case 7) the device is `DEV_DISK`, so the SET SOUND check covers it without the registration. `sim_sound_register_storage` was removed again (sound patch v10).
 - **2026-11-12:** `sim_sound_register_storage` is back (sound patch v33) for the VAX 8600 console RL02, which does not use sim_disk and so is not `DEV_DISK`.
 
-### 9 — OPEN — Bug: MSCP Compare stores a wrong bus address after a memory error
+### 9 — FIXED — Bug: MSCP Compare stores a wrong bus address after a memory error
 - **Where:** `PDP11/pdp11_rq.c`, `rq_svc`, Compare branch, non-existent memory:
   `PUTP32 (pkt, RW_WBCL, bc - i); PUTP32 (pkt, RW_WBAL, bc - i); /* adj ba */`
 - **Problem:** the buffer address is set to the byte count.
@@ -331,34 +334,40 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Effect:** wrong address in the end packet or error log; only after a memory error during Compare.
 - **Found:** 2026-11-04.
 - **Fixed:** 2026-11-16, integration commit "RQ: compare host data reports the right bad host address" (`ba + i`), during the KDB50 work (cases 71 and 72), as fixing in code being worked on is fine (Ulli).
+- **Fixed (2026-12-20):** the heading still said OPEN; the summary already said FIXED (integration commit of 2026-11-16, `ba + i`, present in the vax8800 branch).
 
-### 10 — OPEN — Suspicious: MSCP AVAILABLE with spin-down bypasses rq_detach
+### 10 — FIXED — Suspicious: MSCP AVAILABLE with spin-down bypasses rq_detach
 - **Where:** `PDP11/pdp11_rq.c`, `rq_avl`, `sim_disk_unload (uptr)` for removable media. `sim_disk_unload` calls `sim_disk_detach` directly.
 - **Problem:** `rq_detach` is not called, so `UNIT_ATP` is not cleared and the spindle state is not reset.
 - **Effect:** the realism mode avoids this path for the RA60, but it still applies in normal mode and to the other removable types (RX50, RX33, CD-ROM).
 - **Found:** 2026-11-04.
+- **Fixed (2026-12-20):** commit 744572ba, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): an AVAILABLE with spin-down that unloads a removable medium ends like DETACH (attention pending cleared, realism state reset).
 
 ### 11 — OPEN — Suspicious: format lost after an MSCP unload (not verified)
 - **Observed:** an RA60 container created by ATTACH (SIMH format), then unloaded by VMS `DISMOUNT/UNLOAD` in normal mode (case 10's path), was shown as "RAW format" at the next ATTACH.
 - **Possible cause:** `sim_disk_unload` sets `media_removed` and detaches, and the SIMH metadata footer may not be written.
 - **Effect:** to be checked; the data seemed intact.
 - **Found:** 2026-11-04 (test t1/t0, RA60 under VMS 3.5).
+- **2026-12-20 (fix attempt):** not reproduced with the current code (DETACH writes the VHD footer); a VMS reproduction is needed.
 
-### 12 — OPEN — Suspicious: MSCP LBN plausibility check commented out
+### 12 — DONE — Suspicious: MSCP LBN plausibility check commented out
 - **Where:** `PDP11/pdp11_rq.c`, `rq_rw_valid`:
   `// if (lbn & 0xF0000000) return (ST_CMD | I_LBN);`
 - **Effect:** probably none, because the range checks that follow catch large LBNs. Worth a look.
 - **Found:** 2026-11-04.
+- **Closed (2026-12-20):** no code change: the range checks that follow cover large LBNs; a comment says so (commit 744572ba).
 
-### 13 — OPEN — Minor: HELP RQ names the wrong controller type
+### 13 — FIXED — Minor: HELP RQ names the wrong controller type
 - **Where:** `PDP11/pdp11_rq.c`, `rq_help`: `"UDA50A MSCP Disk Controller (%s)"`, fixed text.
 - **Effect:** wrong title for RQDX3, KDA50, KLESI and the other types; `rq_description` uses the real type.
 - **Found:** 2026-11-04.
+- **Fixed (2026-12-20):** commit 744572ba, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): HELP RQ names the controller type (rq_description).
 
-### 14 — OPEN — Minor: open TBD in the RL11 seek
+### 14 — DONE — Minor: open TBD in the RL11 seek
 - **Where:** `PDP11/pdp11_rl.c`, seek: `/* TBD: if a head switch, sector should be RL_NUMSC/2? */`
 - **Effect:** none known.
 - **Found:** 2026-11-04.
+- **Closed (2026-12-20):** the TBD resolved in a comment: a head switch keeps the angular position (commit 744572ba).
 
 ### 15 — DONE — Bug: SHOW RLn SPINDLE printed no line end
 - **Where:** `PDP11/pdp11_rl.c`, `rl_show_spindle`, an `MTAB_NMO` entry (SCP adds no line end for those).
@@ -378,6 +387,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Problem:** while the throttle and the timer calibration settle (boot), an event scheduled with `sim_activate_after` can be tied to a much later timer tick than asked.
 - **Effect:** in the sound project, realistic device times are converted to instructions by the devices themselves (`sim_sound_activate_us`), so the sound devices avoid it. Other devices may still see long delays.
 - **Found:** 2026-11-02 (VMS mount verification on the RK07).
+- **2026-12-20 (fix attempt):** not worked on: a timing investigation with long runs.
 
 ### 18 — DONE — Bug: RC25/RCF25 geometry does not match the capacity
 - **Where:** `PDP11/pdp11_rq.c`, `RC25_SECT 50`, `RC25_SURF 8`, `RC25_CYL 1260` (the same for RCF25). These are reported to the host in GET UNIT STATUS (track, group, cylinder sizes).
@@ -433,6 +443,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
   - The "available" attention theory is wrong: `rq_reset` clears UNIT_ATP on every unit.
   - The failing test number changes from run to run (05, 07, 0A), and the error also came on a *first* self-test when the host was busy (a build running at the same time) or with SET DEBUG output: it looks timing dependent, e.g. the KA655 self-test measuring the clock or SSC timers against SIMH's calibrated timer after the long VMB wait. `sysd_reset` does reset the SSC timers; the memory controller registers are only reset at power-up. Not proven.
   - Proposal: a separate investigation of the KA655 self-test timing (sim_timer calibration after BOOT CPU), outside the sound work. The console continues after the error and the next boot works.
+- **2026-12-20 (fix attempt):** not worked on: a timing investigation with long runs.
 ### 23 — DONE — Bug: more than 32 spindles failed silently
 - **Where:** `sim_sound.c`, `sim_spindle_init`: at most 32 spindles (`SND_MAX_SPINDLES`); for the next one `sp->uptr` stayed NULL without a message.
 - **Effect:** such a drive's spindle state is always "stopped": an RA60 or RC25 would report offline even in the normal mode. A PDP-11 uses 20 at reset (HK 8, RL 4, RP 8), each RQ unit with a RUN/STOP button one more.
@@ -451,18 +462,20 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
   - Already as the RC25 before (no change needed): step 1 without NV, with DI and (Q-bus) QB; 15 command credits (= 14 + 1 immediate); DETERMINE ACCESS PATHS, COMPARE CONTROLLER DATA and FLUSH are NOPs; CSR 172150.
   - Not simulated (no effect in SIMH): error log format and limits, multi-host, the burst field, host bus error handling.
   - Sound patch v13.
-### 25 — OPEN — Suspicious: RC25 cartridge unloaded while its fixed platter runs (normal mode)
+### 25 — DONE — Suspicious: RC25 cartridge unloaded while its fixed platter runs (normal mode)
 - **Where:** `PDP11/pdp11_rq.c`, `rq_avl`: AVAILABLE with spin-down on a removable unit calls `sim_disk_unload` (detach). The RC25 is a removable type (`RQDF_RMV`), the RCF25 is not.
 - **Observed (VMS V3.5 on the VAX-11/730, test N1):** with the system disk on the fixed platter DUA1, `DISMOUNT/UNLOAD DUA0:` (and plain `DISMOUNT`, which unloads by default) detaches the cartridge image while DUA1 keeps working.
 - **Real drive:** the cartridge can only be ejected with the spindle stopped, and that would stop the fixed platter too; with the system disk on it, the drive would rather stay running (see the realism mode).
 - **Realism mode (Claude's code):** sound patch v12 spun the drive down only if the other unit was not online (nothing stopped here); since sound patch v13 (decided by Ulli 2026-11-07) the whole drive stops as on the real one, the system disk DUA1 goes into mount verification until SET RQ0 ONLINE, and the cartridge stays attached (test R1 v3).
 - **Effect:** none harmful; the old normal-mode behavior (an RC25 is unloaded like an RX50) is kept on purpose.
 - **Found:** 2026-11-06 (RC25 VMS tests).
+- **Closed (2026-12-20):** kept on purpose (Ulli, 2026-11-07).
 
-### 26 — OPEN — Suspicious: unit numbers held by disabled units
+### 26 — FIXED — Suspicious: unit numbers held by disabled units
 - **Where:** `PDP11/pdp11_rq.c`, `rq_set_plug`: the uniqueness check looks at all units of the controller, including the disabled ones (units 4–253). On the VAX their unit numbers equal their index, so `SET RQ0 UNIT=8` is refused with "Unit Plug 8 Already In Use on RQ8" although RQ8 is disabled.
 - **Effect:** small unit numbers above 3 cannot be used on the VAX without first renumbering the disabled unit that holds them (on the PDP-11 the disabled units have numbers from 4 × 4 on, so it is less visible). For an RC25 drive numbered 8/9 (realism mode) the same applies; Ulli: hardly anyone would want that.
 - **Found:** 2026-11-07 (RC25 realism rules, test c10).
+- **Fixed (2026-12-20):** commit 744572ba, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): SET RQn UNIT=p takes a number held only by a disabled unit; that unit gets the old number (message "disabled RQn takes unit plug p").
 
 ### 27 — DONE — Bug: fixed tables of unit loops and run hooks
 - **Where:** `sim_sound.c`, `SND_MAX_UNITLOOPS` 64 and `SND_MAX_RUNHOOKS` 8 (Claude's own code).
@@ -477,46 +490,54 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Fix:** `pdp11_dmc.c` in the `.vcxproj` and `.filters` of MicroVAX2 and VAX (and MicroVAX1 with the new DMV11). DMV11 patch v11.
 - **Found and fixed:** 2026-11-07 (adding the DMV11 to the MicroVAX I).
 
-### 29 — OPEN — Suspicious: the TS Initialize command rewinds the tape
+### 29 — FIXED — Suspicious: the TS Initialize command rewinds the tape
 - **Where:** `PDP11/pdp11_ts.c`, `ts_svc`, case `FNC_INIT`: it rewinds the tape (`sim_tape_rewind`, MOT set) and then sends the end packet like Get Status.
 - **Manuals:** TS11 Technical Manual EK-OTS11-TM-003, 5.2.2.8: "The drive initialize command is a no-op. It results in a message update, just like a get status, if there are no microdiagnostic or runaway errors. However, if errors are displayed, the command does the same thing as a write to the TSSR." TSV05 User's Guide EK-TSV05-UG-003, 5.3.4.9: the same. A write to the TSSR (subsystem initialize) does rewind ("auto-load sequence and positions the tape at BOT", if on-line).
 - **Effect:** a driver that issues the Initialize command loses its tape position. Not changed: in the realism mode the rewind takes its real time (as SIMH's semantics stand).
 - **Found:** 2026-11-07 (TS11 sound work).
+- **Fixed (2026-12-20):** commit 744572ba, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): Drive Initialize is a status update without rewind (TS11 Technical Manual).
 
-### 30 — OPEN — Suspicious: Write Data Retry mode
+### 30 — FIXED — Suspicious: Write Data Retry mode
 - **Where:** `PDP11/pdp11_ts.c`, `ts_svc`, case `FNC_WRIT` (mode 1 = "rewrite": space reverse, write) and `fnc_mod[5] = 2` (modes 0 and 1 allowed).
 - **Manuals:** Write command modes 0000 = write data, 0010 = write data retry (space reverse, erase, write data) in both manuals (TS11 table 5-10 and figure 5-11, TSV05 table 5-2 and the mode table). Write Tape Mark Retry is mode 0010 in SIMH and the manuals alike.
 - **Effect:** a driver's write retry (mode 2) gets an illegal command (ILC) termination; mode 1 is accepted though undefined. Drivers retry only after errors, which SIMH never produces, so this is hardly ever seen.
 - **Found:** 2026-11-07.
+- **Fixed (2026-12-20):** commit 744572ba, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): Write Data Retry is mode 2 (space reverse, then write), mode 1 illegal.
 
-### 31 — OPEN — Suspicious: Control mode 4 (rewind) on the TS11
+### 31 — FIXED — Suspicious: Control mode 4 (rewind) on the TS11
 - **Where:** `PDP11/pdp11_ts.c`, `ts_svc`, case `FNC_CTL` mode 4 (and `fnc_mod[012] = 5`).
 - **Manuals:** the TS11 manual lists Control modes 0 (message buffer release), 1 (rewind and unload) and 2 (clean) only. The TSV05 manual adds mode 4, "rewind with immediate interrupt" (marked "extended function, not part of the TS11/TS04 repertoire"): the end packet comes at the start of the rewind, a following motion command waits for BOT.
 - **Effect:** the Unibus TS11 accepts a TSV05-only function. Not changed; in the realism mode mode 4 behaves as the TSV05 function on both buses (ends at once, the tape rewinds, a following motion command waits for BOT).
 - **Found:** 2026-11-07.
+- **Fixed (2026-12-20):** commit 744572ba, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): Control mode 4 only on the TSV05 (illegal command on the Unibus TS11).
 
-### 32 — OPEN — Suspicious: Rewind and Unload bypasses ts_detach
+### 32 — FIXED — Suspicious: Rewind and Unload bypasses ts_detach
 - **Where:** `PDP11/pdp11_ts.c`, `ts_svc`, case `FNC_CTL` mode 1: `sim_tape_detach (uptr)` instead of `ts_detach`.
 - **Effect:** in the normal mode the drive goes off-line without the attention message that `ts_detach` sends (when attention interrupts are enabled); the same pattern as case 10 on the RQ. In the realism mode the command no longer detaches (the tape rewinds and unloads, the transport goes off-line with an attention message).
 - **Found:** 2026-11-07.
+- **Fixed (2026-12-20):** commit 744572ba, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): Rewind and Unload ends the command, then detaches through ts_detach (attention message).
 
-### 33 — OPEN — Minor: ts_description says "TSV11/TSV05"
+### 33 — FIXED — Minor: ts_description says "TSV11/TSV05"
 - **Where:** `PDP11/pdp11_ts.c`, `ts_description`: the Qbus text is "TSV11/TSV05 magnetic tape controller". There is no TSV11; the Qbus subsystem is the TSV05 (M7196 controller, TS05 transport).
 - **Found:** 2026-11-07.
+- **Fixed (2026-12-20):** commit 744572ba, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): description "TSV05 magnetic tape controller" on the Qbus.
 
-### 34 — OPEN — Minor: HELP TS mentions options the device does not have
+### 34 — FIXED — Minor: HELP TS mentions options the device does not have
 - **Where:** `PDP11/pdp11_ts.c`, `ts_help`: "The type options can be used only when a unit is not attached to a file.  The bad block option can be used only when a unit is attached to a file." The TS device has neither (text from a disk driver).
 - **Found:** 2026-11-07.
+- **Fixed (2026-12-20):** commit 744572ba, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): HELP TS without the disk options.
 
-### 35 — OPEN — Suspicious: SET of unit modifiers on a single-unit device
+### 35 — FIXED — Suspicious: SET of unit modifiers on a single-unit device
 - **Where:** `scp.c`, `set_cmd`: a device-level SET (`SET TS LOCKED`) refuses an extended modifier that has only `MTAB_VUN` (`((lvl & mptr->mask) & ~MTAB_XTD) == 0` → "Invalid argument"), while the help listing (`fprint_set_help_ex`) prints such modifiers as `set TS LOCKED` for single-unit devices. `SET TS0 LOCKED` works.
 - **Effect:** the documented command fails for TS LOCKED, WRITEENABLED, FORMAT, CAPACITY (and the same pattern on other single-unit devices). The new TS panel modifiers (LOAD, ONLINE, OFFLINE, REWIND, UNLOAD, REEL, TRANSPORT) have `MTAB_VDV` as well, so `SET TS ONLINE` works.
 - **Found:** 2026-11-07 (TS11 sound work, first panel test).
+- **Fixed (2026-12-20):** commit a59e1f23, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): SET <dev> of a unit-only modifier on a one-unit device applies it to unit 0 (SET TS LOCKED works).
 
-### 36 — OPEN — Minor: TS debug output names the registers the wrong way round
+### 36 — FIXED — Minor: TS debug output names the registers the wrong way round
 - **Where:** `PDP11/pdp11_ts.c`, `ts_rd` and `ts_wr`: `((PA >> 1) & 01) ? "TSBA" : "TSSR"` (and `"TSDB" : "TSSR"`), while the code below decodes PA<1> = 0 as TSBA/TSDB and PA<1> = 1 as TSSR.
 - **Effect:** `SET TS DEBUG=REG` shows a write of the command pointer (TSDB, base address) as "TSSR" and a read of TSSR as "TSBA"; misleading when tracing a driver. Behaviour is not affected.
 - **Found:** 2026-11-07 (TS realism debugging under VMS V4.7).
+- **Fixed (2026-12-20):** commit 744572ba, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): debug register names TSSR/TSBA and TSSR/TSDB.
 
 ### 37 — FIXED IN PATCH 5 (sim_sound) — Pitfall: sim_activate from an asynchronous I/O completion callback is ignored
 - **Where:** `scp.c` / `sim_defs.h`, the AIO migration (`AIO_UPDATE_QUEUE`): for a completed asynchronous `sim_tape`/`sim_disk` operation SCP first activates the unit (`a_activate_call`, usually with delay 0) and only then calls the device's completion callback (e.g. `tq_io_complete`). A plain `sim_activate` inside the callback finds the unit already queued and does nothing.
@@ -556,13 +577,15 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Effect:** GET UNIT STATUS reports 7 tracks per group for the RX18. Every other drive uses its own value (mostly its `_SURF`); 7 matches neither the RX18's surfaces (1) nor the comment (9). Likely a copy/paste slip from the RD33 entry added in the same commit (2396fd03, Nov 2023). Harmless for most host software, which ignores the group size of a diskette.
 - **Not changed:** the real value is not documented (the RX18 is the VT180 "Robin" RX180 diskette, which the MSCP specification only lists as possible); `RX18_SURF` (1) would be consistent. Decision for Ulli.
 - **Found:** 2026-11-10 (question about the RX18).
+- **2026-12-20 (fix attempt):** the RX18 tracks per group were not found in the documentation at hand; no value is set without it.
 
-### 43 — OPEN — Suspicious: RX02 Initialize reads the boot sector in single density
+### 43 — FIXED — Suspicious: RX02 Initialize reads the boot sector in single density
 - **Where:** `PDP11/pdp11_ry.c`, `ry_svc`, case `INIT_COMPLETE`. `ry_reset` clears `ry_csr`, so `bps` in `ry_svc` is `RX_NUMBY` (128) and `CALC_DA (1, 1, bps)` computes the single-density offset 26 × 128 = 3328.
 - **Manual:** RX02 Technical Manual EK-0RX02-TM-001, 4.3.2.1 (RX2CS bit 14): after a successful Initialize the RX02 "will also read sector 1 of track 1 on drive 0 into the buffer" — in the diskette's density.
 - **Effect:** with a double-density diskette in drive 0 the buffer gets 128 bytes from track 0 sector 14 (offset 3328 of a 256-byte-sector image) instead of the 256 bytes of track 1 sector 1. Only software that empties the buffer right after Initialize without a Read Sector sees it (SIMH's own bootstrap issues Read Sector).
 - **Probable intent:** use drive 0's density (`UNIT_DEN`) for `bps` in INIT_COMPLETE.
 - **Found:** 2026-11-11 (floppy sound preparation).
+- **Fixed (2026-12-20):** commit 419747f1, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): Initialize reads track 1 sector 1 of drive 0 in drive 0's density (RX02 Technical Manual).
 
 ### 44 — OPEN — Suspicious: Initialize without a diskette reports "failed to see home"
 - **Where:** `PDP11/pdp11_rx.c` (`rx_reset`, `rx_svc` INIT_COMPLETE) and `PDP11/pdp11_ry.c` (`ry_reset`, `ry_svc` INIT_COMPLETE).
@@ -570,6 +593,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Real drive:** the home (track 0) sensor works without a diskette, so the heads do find home; what fails is the read of track 1 sector 1 (no index pulses, drive not ready). The RX211 error code list has codes for that kind of failure (0110 "More than 40 µs and no SEP clock seen", 0120 "A preamble could not be found"); which one a real RX02 gives without a diskette is not documented and not verified on real hardware. SIMH itself uses 0110 for a Read/Write Sector on an empty drive.
 - **Effect:** small: only a program that reads the error code after Initialize sees a misleading code; RT-11 and VMS just look at drive ready.
 - **Found:** 2026-11-11 (floppy sound preparation).
+- **2026-12-20 (fix attempt):** what a real controller reports for a drive without a diskette is not documented in the manuals at hand.
 
 
 ### 45 — FIXED IN PATCH 5 — Bug: RX02 Set Media Density on an empty drive crashes SIMH
@@ -578,11 +602,12 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Fix (patch 5 v27):** without a diskette the command ends with error 0110 (as a Read Sector on an empty drive does), in both modes; in the realism mode after the time a real RX02 needs to give up (head load, two revolutions). `tests/rx02/sd1.ini`: RYCS 104050, RYERR 110.
 - **Found and fixed:** 2026-11-11 (RX02 realism work).
 
-### 46 — OPEN — Limitation: a freshly formatted RX02 image stays an empty file
+### 46 — FIXED — Limitation: a freshly formatted RX02 image stays an empty file
 - **Where:** `scp.c`, `detach_unit`: a buffered unit (`UNIT_BUFABLE`/`UNIT_MUSTBUF`) is written back only if the buffer differs from the copy taken at ATTACH. A new image (ATTACH -N) is all zeros, and Set Media Density writes zeros, so nothing is written: the file stays 0 bytes. The density chosen by Set Media Density (`UNIT_DEN`) is not stored anywhere; the next ATTACH autosizes a 0-byte file to the unit's current setting.
 - **Effect:** after formatting a new diskette in single density and re-attaching it, SIMH may treat it as double density (or the reverse) until data has been written. Same in plain Open SIMH (`tests/rx02/sd2.ini`, old and new build).
 - **Possible fix:** write the whole image when Set Media Density ran (e.g. mark the buffer as changed), so the file gets its full size, which autosize recognizes.
 - **Found:** 2026-11-11 (RX02 realism work).
+- **Fixed (2026-12-20):** commit 419747f1, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): DETACH writes the whole image in its new size after Set Media Density, so the next ATTACH autosizes it right; sd2.ini now leaves a 512512-byte file; VMS V4.7 vms2/vms3 (vax750): DYA0 512512 bytes double, DYA1 256256 bytes single density, both mounted.
 
 ### 47 — FIXED IN PATCH 5 — Bug: VMS cannot mount a double density RX02 diskette (MOUNT-F-DRVERR)
 - **Where:** `PDP11/pdp11_ry.c`, Read Status (function 5, state CMD_COMPLETE) and `ry_done`.
@@ -592,26 +617,29 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Test:** `tests/rx02/vms2.ini` (normal) and `tests/rx02/vms3.ini` (realism) with VMS V4.7 on the VAX-11/750: INITIALIZE double (DYA0) and single (DYA1), MOUNT, COPY LOGINOUT.EXE, DIRECTORY, DISMOUNT; both mounts succeed, no errors. RT-11 tests n1, r1, t1, t2, sd0, sd1 unchanged.
 - **Found and fixed:** 2026-11-11 (Ulli's VMS V4.7 test of the RX02 realism work).
 
-### 48 — OPEN — Suspicious: extended status word 4 bit 5 is "diskette in drive", not "head loaded"
+### 48 — FIXED — Suspicious: extended status word 4 bit 5 is "diskette in drive", not "head loaded"
 - **Where:** `PDP11/pdp11_ry.c`, `ry_svc` state ESXFR: `estat[6]` bit 0040 is set from `UNIT_ATT` of the selected unit.
 - **Manual:** RX02 manual 4.3.3.8, Read Error Code: Word 4 <5> is the Head Load Bit (<7> unit select, <6>/<4> drive densities, <0> density of the Read Error Code command).
 - **Effect:** none seen (VMS DYDRIVER and RT-11 do not use the bit for decisions as far as tested); diagnostics that check it may complain. In the realism mode the real head state is known (`SND_FLOPPY`) and could be reported.
 - **Found:** 2026-11-11 (diagnosis of case 47).
+- **Fixed (2026-12-20):** commit 419747f1, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): Read Error Code word 4 bit 5 is the head-load bit: realism mode the drive's head, normal mode "a diskette is there".
 
-### 49 — OPEN — Pitfall: BOOT RY0 with the RX also enabled stops in the RX
+### 49 — FIXED — Pitfall: BOOT RY0 with the RX also enabled stops in the RX
 - **Reported by Ulli (2026-11-11):** PDP-11, `SET RX ENABLED` while RY is enabled, `ATTACH RY0 RT11.RX2`, `BOOT RY0` → `%SIM-ERROR: Unexpected I/O error while processing event for RX0 - Unit not attached`, stop at PC 000352. Same with plain Open SIMH 87eb7d5.
 - **What happens:** autoconfig has one slot for RX11/RX211 (`{ "RX", "RY" }`, fixed CSR 177170, vector 264). With both enabled the first, RX, gets the fixed CSR and the RY floats to the next free address (160270, vector 340); `SHOW CPU IOSPACE` shows both, no conflict. SIMH's RY boot ROM is patched with the RY's CSR (160270, word at 2026) and reads the boot block correctly. The RT-11 boot block (block 0 of the diskette) then uses its own CSR: `240: MOV #177170,R5` (and the word at 242 for the polling), i.e. the RX. The RX has no diskette and STOP_IOE set, so its command stops the simulator.
 - **So:** the addressing is right (a second RX-type controller floats, as DEC's autoconfiguration rules say); the guest's boot block expects the standard CSR. On real hardware the same boot block would talk to the RX11 too (it would fail, not stop).
 - **Workarounds:** `SET RX DISABLED` (the RY then gets 177170 and vector 264), or swap the two controllers by hand (this switches autoconfiguration off; the RT-11 DY handler also expects vector 264): `SET RX ADDRESS=17777150`, `SET RX VECTOR=340`, `SET RY ADDRESS=17777170`, `SET RY VECTOR=264`. Checked: RT-11 then boots from RY0 and lists the directory.
 - **Possible SIMH changes (decision for Ulli):** (a) `BOOT RY0`/`BOOT RX0` warn when the controller is not at 177170 ("an RT-11 boot block expects the standard CSR 177170; RX is there"); (b) the RX (like the RY in the realism mode) ends a command on an empty drive with an error instead of stopping the simulator (STOP_IOE default).
 - **Found:** 2026-11-11 (Ulli).
+- **Fixed (2026-12-20):** commit 419747f1, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): BOOT RX/RY warns when the controller is not at 177170, the CSR an RT-11 boot block uses (decided by Claude, for review).
 
-### 50 — OPEN — Suspicious: a Unibus PDP-11 keeps the Qbus RQDX3
+### 50 — FIXED — Suspicious: a Unibus PDP-11 keeps the Qbus RQDX3
 - **Where:** `PDP11/pdp11_rq.c`, `rq_reset`: `if (cp->ctype == DEFAULT_CTYPE) cp->ctype = (UNIBUS ? UDA50A_CTYPE : MICROVAX1 ? RQDX1_CTYPE : RQDX3_CTYPE);`. The first reset (start-up) runs with the default PDP-11 CPU, an 11/73 (Qbus), so the controller becomes an RQDX3; `SET CPU 11/70` (Unibus) does not change it, nor does a later reset.
 - **Seen:** plain Open SIMH 87eb7d5: `SHOW RQ` gives `RQDX3` before and after `SET CPU 11/70` and `RESET`. The VAX simulators are not affected (their bus is fixed).
 - **Effect:** the guest sees an RQDX3 (MSCP controller model 19) on a Unibus machine; drivers that look at the model may behave differently from a real UDA50. In the sound realism mode this is why there is no bus rule for the RX50 controllers (RQDXn Qbus, RUX50 Unibus): it would refuse every Unibus PDP-11 configuration (decided 2026-11-11 while adding the RX50).
 - **Possible fix:** when the CPU model changes the bus (`cpu_set_model`), a controller still at its resolved default type gets the new bus's default, or keep DEFAULT_CTYPE until a type is set explicitly and resolve it at each reset.
 - **Found:** 2026-11-11 (RX50 controller rules).
+- **Fixed (2026-12-20):** commit 744572ba, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): a controller type never set by hand follows the PDP-11 model's bus at every reset (UDA50A on a Unibus CPU, RQDX3 on a Qbus CPU); a type set by hand stays.
 
 ### 51 — FIXED IN PATCH 5 — Bug: the VAX 8600 console RL02 bad block table lands in the middle of a new image
 - **Where:** `sim_disk.c`, `sim_disk_pdp11_bad_block`, the branch for a unit without a sim_disk context (`uptr->disk_ctx == NULL`). Only the VAX 8600 console RL02 (`VAX/vax860_stddev.c` `rlcs_attach`, `attach_unit`, no sim_disk) takes it; every other caller has a context and writes through `sim_disk_wrsect`.
@@ -619,16 +647,18 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Fix (patch 5 v33):** the branch converts the word offset to bytes (`da * sizeof (uint16)`, not for DEV_SECTORS devices). Checked: the table now starts at byte 10,475,520 (cylinder 511, head 1, sector 0), ten 256-byte copies, as the sim_disk path writes it.
 - **Found and fixed:** 2026-11-12 (8600 console RL02 realism work).
 
-### 52 — OPEN — Pitfall: ATTACH -N never writes a bad block table
+### 52 — FIXED — Pitfall: ATTACH -N never writes a bad block table
 - **Where:** `scp.c` `get_yn`: switch Y answers yes, switch N answers no, before asking. `pdp11_bad_block` (and `sim_disk_attach` for new images with a PDP-11 track size) asks "Overwrite last track? [N]" with `get_yn`.
 - **Effect:** `ATTACH -N` means "create a new file" to attach, but get_yn takes the same N as the answer No: a new image never gets the DEC standard bad block table that way. `ATTACH -Y` (or a plain ATTACH of a new file with Y typed at the prompt) writes it. In a command file without input the default (No) applies too. VMS INITIALIZE then warns `%INIT-W-NOBADDATA` (seen in the RL02/RP06 tests); EXCHANGE does not care.
 - **Possible change:** a separate switch for the bad block question, or ask only when the file existed before.
 - **Found:** 2026-11-12 (8600 console RL02 realism work).
+- **Fixed (2026-12-20):** commit a59e1f23, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): a new PDP-11-style image gets the bad block table without the question (sim_disk_pdp11_bad_block_new); SET dev BADBLOCK still asks.
 
 ### 53 — OPEN — Suspicious: the 8600 console RL02 status lacks the RL02 and volume check bits
 - **Where:** `VAX/vax860_stddev.c`, `rlcs_svc`, RL_STATUS / RL_MP: an attached, ready drive reports `RLDS_ATT` (heads out, brushes home, lock on = 035); `RLDS_RL02` (0200) is never set; `rlcs_attach` keeps volume check in `STAT`, which is never reported or cleared.
 - **Effect:** none seen (VMS V4.7 CSDRIVER mounts and uses the drive). Software that checks the drive type (RL01/RL02) or volume check in the console's RL status would see an RL01 without volume check. The realism mode reports the drive state (load, spin-up, spin-down) while the drive is not up to speed.
 - **Found:** 2026-11-12 (8600 console RL02 realism work).
+- **2026-12-20 (fix attempt):** the RL02 bit is FIXED (commit 61135528, patch 41 (opensimh_41_known_issues_v1.patch, branch issues); VMS V4.7 vax8600 CSA1: DIFFERENCES 0); the volume check part stays open: how the 8600 console's status protocol reports and resets it is not documented.
 
 ### 54 — FIXED IN PATCH 5 — Bug: the VAX 8200 console RX50 crashes SIMH on physical track 0
 - **Reported by Ulli (2026-11-12):** VAX 8200, VMS V4.7, `@SYS$UPDATE:STABACKIT` to CSA1: with copy verification; after "Copying the first 136 blocks of SYS.EXE to SYSTEM_1" SIMH ended with `Segmentation fault`.
@@ -659,27 +689,31 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Fix (patch 5 v35):** the transfer ends with "no cartridge" (0367) instead, in both modes (as when a real cartridge is pulled: UG 2.5.2).
 - **Found and fixed:** 2026-11-12 (code reading).
 
-### 58 — OPEN — Bug: the console TD registers of the VAX-11/730 and 750 are dummies
+### 58 — FIXED — Bug: the console TD registers of the VAX-11/730 and 750 are dummies
 - **Where:** `VAX/vax730_stddev.c` and `VAX/vax750_stddev.c`, `td_reg[]`: ECODE, BLOCK, RX_CSR, ..., CTIME, STIME, XTIME, ITIME all point to the same `int32 td_regval` ("temp location used in reg declarations"); the real values live in `pdp11_td.c` (`td_ctlr[TD_NUMCTLR]`, `td_ctime`, ...).
 - **Effect:** EXAMINE TD shows the dummy for every register; DEPOSIT TD CTIME etc. has no effect; SAVE/RESTORE of the console TU58 state saves nothing. The new realism registers STARTMS, TURNMS, RUNUP and BAUD do point to the real variables (patch 5 v35).
 - **Possible fix:** export the variables from `pdp11_td.c` (as done for the realism registers) or build the console register table there.
 - **Found:** 2026-11-12.
+- **Fixed (2026-12-20):** commit 91d59151, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): the console TD register entries of the 730/750 point at the console controller's fields and timing variables, by name, with their real sizes (EXAMINE/DEPOSIT of CTIME/ITIME work).
 
-### 59 — OPEN — Limitation: TU58 command modifiers ignored
+### 59 — FIXED — Limitation: TU58 command modifiers ignored
 - **Where:** `PDP11/pdp11_td.c`, `td_process_packet`: the modifier byte (command packet byte 3) is not looked at.
 - **Effect:** the special address mode (modifier bit 7: the block number field holds a 128-byte record number 0-2047, User's Guide 3.2.3.1) is executed as a block number, so such a request reads or writes the wrong place; write/verify (modifier 1 of the Write command) gets its read-back time only in the realism mode (the data are not verified, which cannot fail in SIMH anyway); read with decreased sensitivity (Read modifier 1) is a plain read (fine).
 - **Found:** 2026-11-12.
+- **Fixed (2026-12-20):** commit 91d59151, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): special address mode (modifier bit 7, 128-byte record numbers) for Read, Write and Position; not exercised by a guest yet.
 
 ### 60 — OPEN — Limitation: a VAX-11/730 console cartridge cannot be booted
 - **Where:** `VAX/vax730_sys.c` BOOT TDn with SIMH's internal VMB.
 - **Seen:** Ulli's 11/725-730 diagnostic supervisor cartridge (BE-T175I-DE, RT-11 volume: DIAGBO.EXE, ENSAA.EXE, DEFBOO.CMD): `BOOT TD0` and `BOOT TD0/R5:10` both end in VMB's standalone-kit dialog ("Insert the first standalone system volume") and then `%BOOT-F-Unable to locate BOOT file`; plain Open SIMH 87eb7d5 the same. A real 730 boots its console cartridge through the console microcode, which reads the RT-11 volume.
 - **Effect:** the console and diagnostic cartridges of the 730 can only be used as data volumes (VMS CSA1, `tests/tu58/vms6.ini`).
 - **Found:** 2026-11-12.
+- **2026-12-20 (fix attempt):** how the VAX-11/730 console microcode boots an RT-11 cartridge is not documented at hand.
 
-### 61 — OPEN — Pitfall: RT-11 V5.7 LS handler on the TDC address
+### 61 — DONE — Pitfall: RT-11 V5.7 LS handler on the TDC address
 - **Seen:** Ulli's RT-11 V5.7 RX02 system (`SHOW DEVICES`): `LS Installed 176500 470 474 300 304`, the serial printer handler on the CSR and vector 300 of the PDP-11 TDC (TU58), which this kit has no handler for (no DD.SYS). RT-11 V5.3 installs XL at 176500.
 - **Effect:** a TDC at its default address shares it with an installed handler for another device; use the DD handler (`tests/tu58/mkdd.ini` builds an RT-11 V5.3 TU58) or move the TDC (`SET TDC ADDRESS=`).
 - **Found:** 2026-11-12.
+- **Closed (2026-12-20):** not a SIMH bug; the pitfall stays documented here (decided by Claude, for review).
 
 ### 62 — FIXED IN PATCH 3 — Bug: BOOT CS0 on the VAX 8200 gives "Invalid argument"
 - **Reported by Ulli (2026-11-12):** `BOOT CS0` with the STABACKIT diskette SYSTEM_1 attached: `Invalid argument`.
@@ -743,12 +777,14 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Tried (a), 2026-11-16 (Ulli: "Try the VMB.EXE from my VMS V4.7 disk"):** VMB.EXE (57 blocks, contiguous at LBN 31716 of VMS047_1.R81, taken off the VHD image with `tools/vhd_read_blocks.py`) loaded by hand at 200 (`LOAD -O`, R0..R5, `GO 200`) boots VMS from the KDB50 (R0 = 33, R1 = 6), so the method works; with R0 = 98, R1 = 7 it halts at once (PC 3AE6, R2 = 62) without touching the DEBNA. Its boot driver table (at 380B, entries of 0x28 bytes: CPU type, device code, routines) has the device codes 0, 1, 2, 3, 17, 33 (KDB50), 64 (console) and a generic entry, but no 98: VMS V4.7's VMB has no DEBNA driver. That fits the real 8200, whose network boot is the console EEPROM program ET. Left: (b), or a VMB of a later VMS version that has the AIE_NI driver.
 - **Decision (Ulli, 2026-11-16):** network boot stays open until further notice.
 - **Found:** 2026-11-16 (DEBNA work, phase P5).
+- **2026-12-20 (fix attempt):** stays open (Ulli).
 
 ### 70 — OPEN — Limitation: Unibus devices can be enabled while the UBA is disabled
 - **Where:** `VAX/vax820_uba.c` `uba_enbdis` (patch 11) and SCP's `SET dev ENABLE`.
 - **Effect:** SET UBA DISABLE (VAXBI-only mode) disables every enabled Unibus device. Afterwards SET RQ ENABLE (or any other Unibus device) is still accepted. The device is then enabled but has no adapter: its registers are not reachable (the DWBUA window is gone), so the guest does not see it. SET UBA ENABLE re-enables only the devices it disabled itself; the one enabled by hand simply stays enabled.
 - **Possible ways (decision for Ulli):** (a) leave it (harmless: the device is unreachable); (b) refuse SET dev ENABLE for Unibus devices while the UBA is disabled. That needs a check in each Unibus device's reset, or a hook in SCP.
 - **Found:** 2026-11-16 (KLESI-B work).
+- **2026-12-20 (fix attempt):** needs a decision on the SCP side (a hook for SET dev ENABLE); not done.
 
 ### 71 — FIXED — Bug: KDB50 ring descriptors masked to 22 bits
 - **Where:** `PDP11/pdp11_rq.c`, `rq_getpkt` and `rq_putpkt`: `addr = desc & UQ_ADDR` (`UQ_ADDR` = 0x003FFFFE, the Qbus/Unibus width), also for the KDB50 (patch 9).
@@ -823,6 +859,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **What:** the Unibus devices' addresses (DIBs, autoconfiguration) are constants in the canonical window of node 0 (`UBADDRBASE`); the DWBUA's real window follows its node (`SET UBA NODE=n`) and `ReadIO`/`WriteIO` translate. VMS and VMB are not affected (they use the real window), but with the DWBUA on another node `SHOW dev ADDRESS`, `SET dev ADDRESS=` and `SHOW UBA IOSPACE` use node 0's window (e.g. 2043F468 for the UDA50's IP, where VMS sees 204FF468 with the DWBUA at node 3).
 - **Possible fix:** show and parse Unibus addresses relative to the DWBUA's window in the 8200's address display, or Unibus addresses (774500 style) for the 8200.
 - **Found:** 2026-11-17.
+- **2026-12-20 (fix attempt):** needs a decision on how SHOW should report the DWBUA's node addresses; not done.
 
 ### 80 — DONE (warning) — Pitfall: VMS uses at most 8 memory boards
 - **Seen:** VMS V5.5 on the VAX 8200 with twelve MS820-CA (192MB, `tests/vaxbi/m192.do`): SYSGEN SHOW/ADAPTER gives the size of only 8 boards (those on the 8 lowest nodes), SHOW MEMORY/PHYSICAL_PAGES says "Main Memory (128.00Mb)" with more free pages than memory and overflowed fields (VMB's page bitmap covers the whole 192MB). The field service handbook gives the same limit for VMS V4 (8 memory controllers, 128MB on the 24-slot systems). Not a size limit: VMS V5.5 runs with 512MB on four SIMH-128MB boards.
@@ -846,12 +883,13 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Fix (patch 15):** requests are added; a request is cleared when its processor takes the interrupt or writes its PCSR (as before).
 - **Found and fixed:** 2026-11-18.
 
-### 83 — OPEN — Bug: SEND with a long string overflows SIMH's stack buffers
+### 83 — FIXED — Bug: SEND with a long string overflows SIMH's stack buffers
 - **Where:** `scp.c`, `send_cmd`: the quoted string is copied into `char gbuf[CBUFSIZE]` (`get_glyph_quoted`) and decoded into `uint8 dbuf[CBUFSIZE]` (`sim_decode_quoted_string`) without a length check. `CBUFSIZE` is `128 + PATH_MAX` (4224 on Linux).
 - **Seen (2026-11-18):** a test script typed a 5 KB DCL file into VMS with one `expect ... send "..."` action: `*** stack smashing detected ***: terminated`, the simulator died. Plain Open SIMH has the same code.
 - **Workaround:** split long texts into several SEND actions below 4 KB (each EXPECT rule triggered by the echo of the previous part).
 - **Possible fix:** check the length in `get_glyph_quoted`/`send_cmd` and refuse too long strings ("String too long"), or allocate the buffers dynamically.
 - **Found:** 2026-11-18 (test of `tests/dmb32/dmb_trib.com`).
+- **Fixed (2026-12-20):** commit a59e1f23, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): SEND refuses a string of CBUFSIZE or more with a message ("SEND string too long ... split it").
 
 ### 84 — FIXED — Bug: DMB32 sync line as DDCMP tributary (VMS V5.5) did not come up
 - **Reported by Ulli (2026-11-18):** VAX 8200, VMS V5.5, DECnet line/circuit DMB-0 as DDCMP tributary 4 (`tests/dmb32/dmb_trib.com`), on a multipoint line with a VAX-11/780 DMP11 as control station (VMS V4.7, line DMP-0 `DDCMP CONTROL`, circuits DMP-0.2/.3/.4). The TCP links are up; tributary 2 (another VAX-11/780 with a SIMH DMP11) works on the same line; circuit DMB-0 stays `on -starting`.
@@ -884,6 +922,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Open question:** what a real DMB32 reports in SBUF for an aborted buffer, and whether SIDRIVER then logs the same event. Not checked: no real hardware and no V5.5 SIDRIVER sources.
 - **Effect:** a misleading event in the operator log when the operator stops the circuit; nothing else. `tests/dmb32/p4.sh` v3 accepts a circuit fault right after `STATE OFF`.
 - **Found:** 2026-11-19 (SIDRIVER backport to VMS V4.7).
+- **2026-12-20 (fix attempt):** what a real DMB32 does when the circuit is turned off is not known; not changed.
 
 ### 87 — FIXED — Limitation: the TS ON-LINE switch was not visible
 - **Reported by Ulli (2026-11-19):** VAX 8300, realism mode, `SET TS ENA`, `ATT TS sidriver47.tap`, `SET TS LOAD`. VMS V4.7 `MOUNT/OVERRIDE=IDENTIFICATION MSA0:` answered `%MOUNT-I-OPRQST, Please mount device _MSA0:`; with the TK50 (TQ0) it worked.
@@ -905,6 +944,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **What:** E101 SW2 selects unit 0 or 1 "for booting", so that the loaded program can tell which of two DMV11s booted it (EK-DMVQM-UG-003 Table 2-6, 4.7.4). The manual does not say how the program learns it (a register, a CSR, a MOP field). `SET DMVn BOOTUNIT` keeps and displays the switch only.
 - **Needed:** the DMV11 technical manual or a program that uses it (e.g. a DECnet-11 secondary loader for the DMV11).
 - **Found:** 2026-11-20.
+- **2026-12-20 (fix attempt):** the manual's description of how the unit number reaches the loader is needed; not available.
 
 ### 90 — FIXED — Suspicious (cosmetic): SHOW DMV0 says DMP0 in the PDP-11 simulator
 - **Seen:** `pdp11`, `SET CPU 11/73`, `SET DMV ENABLE`, `SHOW DMV0` → `DMP0    not attached, peer=unspecified, ...`. `SHOW DMV` names the device correctly.
@@ -921,6 +961,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Possibly:** `sim_check_conn()` sees the socket in the exception set of `select()`, or `getpeername()` fails. It could also be the workspace's network setup. SIMH-to-SIMH pairs work, because each side also accepts the other's incoming connection.
 - **Effect:** none for SIMH pairs; test scripts connect to the ATTACH port instead (`tests/dmv11_boot/`).
 - **Found:** 2026-11-20, not investigated.
+- **2026-12-20 (fix attempt):** not reproduced: an outgoing connection made with sim_connect_sock_ex and checked with sim_check_conn against a Python listener succeeds (127.0.0.1 and localhost; test harness in the workspace). The closes seen with a DZ or DMC line without DTR are by design (ATTACH tests the destination and closes it while DTR is off).
 
 ### 92 — FIXED — Bug: DDCMP maintenance messages never completed for the host (also in upstream Open SIMH)
 - **Where:** `PDP11/pdp11_dmc.c`, `dmc_complete_transmit()`; the same code is in upstream Open SIMH 87eb7d5.
@@ -935,27 +976,31 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Possibly:** the DTR drop of each VMS master clear closes the line, and then both sides connect to each other at the same time.
 - **Workaround:** `PEER` on one side only. Without `PEER` on the PDP-11 (it only listens) the line was stable in every run.
 - **Found:** 2026-11-21, not investigated.
+- **2026-12-20 (fix attempt):** needs two simulators running VMS under host load; not attempted.
 
 ### 94 — OPEN — Suspicious: "fatal hardware error" at SET LINE DMP-0, once
 - **Seen (2026-11-21):** VMS V4.7, MicroVAX II with DMV11 (`SET DMV DEBUG=INFO;WARN;CONNECT;MODEM`), `@SYS$MANAGER:STARTNET` while a PDP-11 simulator ran on the same host: `%NCP-I-NMLRSP, listener response - Operation failure`, `%SYSTEM-F-ABORT, abort, fatal hardware error`; then the circuit was unknown. The debug log ended with "DMV8: Master clear". Four other runs (two of them with `REG;CMD` debug) started the line normally.
 - **Possibly:** a timing dependency in the master clear/RUN handshake under host load.
 - **2026-11-21:** case 97 shows how a fully loaded host makes asynchronous completions arrive within very few simulated instructions; this case was also seen only with two simulators running without IDLE, so it may be the same kind of timing problem. Not seen with `SET CPU IDLE=VMS`.
 - **Found:** 2026-11-21, not investigated.
+- **2026-12-20 (fix attempt):** needs two simulators running VMS under host load; seen once; not attempted.
 
-### 95 — OPEN — Finding (not SIMH): two slips in remwrt.mac
+### 95 — DONE — Finding (not SIMH): two slips in remwrt.mac
 - **Where:** `remwrt.mac` (Lee Gleason, rsx11.blogspot.com, January 2024), as Ulli sent it.
 - **Line 728:** `mov #^X8000,b.eol` has no `(r5)`. It assembles to `MOV #100000,14` (PC-relative), so it writes 100000 into location 14, the BPT vector, instead of the buffer descriptor. The neighbouring lines use `b.sw1(r5)` and `b.sw2(r5)`.
 - **Line 1411-1413:** `crlf: .byte 13, 15` with the comments "line feed" and "carriage return". The default radix is octal, so 13 is VT, not LF (12): every new line on the console is VT CR.
 - **Effect:** on a console, lines are not advanced by LF; the BPT vector is overwritten. Possibly what the blog's warning about the console output refers to.
 - **Seen (2026-11-21):** remwrt loaded over the DMV11 by VMS V4.7 (`SET DMV0 PROGRAM=SYSTEM`, patch 18 v3) printed its banner and prompt all on one console line.
 - **Found:** 2026-11-21.
+- **Closed (2026-12-20):** not a SIMH bug (remwrt.mac); documented (decided by Claude, for review).
 
-### 96 — OPEN — Finding (not SIMH): macro11 v0.3 cross assembler
+### 96 — DONE — Finding (not SIMH): macro11 v0.3 cross assembler
 - **Where:** github.com/shattered/macro11 v0.3, used to assemble remwrt.mac (Ulli allowed it).
 - **Local labels:** 5-digit local labels such as `10000$` give "Bad branch target" by default; `-ysl 8` (symbol length 8) fixes it.
 - **Hex numbers:** `^X0FF` (hex starting with a digit) was read as the global symbol `0FF`. Fixed locally in `parse.c` (hex digit check before the numeric branch); the diff is in `tests/dmv11_vmsload/macro11_v0.3_local.diff`.
 - **Strings:** `.ASCIZ <15><12>/TEXT/` (valid MACRO-11: bytes in angle brackets, then a delimited string) is read as the expression 12 divided by the symbol `TEXT`. Not fixed; worked around with separate `.BYTE` and `.ASCII` lines.
 - **Found:** 2026-11-21.
+- **Closed (2026-12-20):** not a SIMH bug (macro11); documented (decided by Claude, for review).
 
 ### 97 — FIXED — Bug: VMS V4.7 boot freezes when an MSCP read completes too fast
 - **Seen (2026-11-21, Claude's workspace, DMV11 regressions):** two `microvax2` simulators (VMS V4.7, copies of VMS047.R81) started together. After `PLEASE ENTER DATE AND TIME` is answered, one node (sometimes both) prints nothing more; SIGINT shows PC 80008B1F (`BRB 80008B1F`, the VMS null loop). Not the DMV11: also without a DMV11, with the build before patch 18, and with plain Open SIMH 87eb7d5.
@@ -979,12 +1024,13 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
   - **Consequence for the fix:** patch 19 (`XTIME` 1000) keeps the response well outside this window; any MSCP timing that can answer within a few hundred instructions of the poll can freeze VMS V4.7 here.
   - **Not useful:** a forced crash dump (PC FFFFFFFF, PSL 041F0000) bugchecks correctly, but the dump was not written to `SYSDUMP.DMP` (SDA found only an old 16 MB dump); not investigated.
 
-### 98 — OPEN — Test script: ratest.py realism tests predate the SDI rule
+### 98 — FIXED — Test script: ratest.py realism tests predate the SDI rule
 - **Where:** `tests/ra/ratest.py` (v4 or older), tests R1, U1, T1.
 - **Seen (2026-11-21, disk regressions for patch 19):** R1, U1 and T1 log `%SIM-ERROR: Unit disabled: RQ0` / `RQ1` many times; VMB then cannot boot, and the script goes on typing DCL lines at `>>>` (T1 waited for ever). N1 (normal mode) passes. The build before patch 19 (`old18`) gives exactly the same R1 log (28 "Unit disabled" lines), so it is the script, not the RQ change.
 - **Cause (likely):** the SDI rule of 2026-11-16 (case 68) disables unattached non-SDI units at SET REALISM ENABLED; the console tests ra1 and ra5 were adapted then (`SET RQn ENABLED` before giving a unit an RA type), ratest.py's generated .ini files were not.
 - **Needed:** adapt ratest.py like ra1/ra5 (enable each unit again before `SET RQn RA81`, one at a time).
 - **Found:** 2026-11-21.
+- **Fixed (2026-12-20):** notes branch: ratest.py v4 (SET RQn ENABLED before each RA type). The same gap was found in 21 more realism .ini scripts (ra2, ra4, c5, rl02_8600 vms2/vms3, rx01 vms5, rx02 vms1/vms3, rx50 stab2/vms2, rx50_8200 stab3/vms2, sound d1, ts11 sp1, tu58 connect1/vms2/vms4/vms5/vms6, vax8300 mp2/reboot1) and in ts11/tstest.py (P1, E1, R1, Q1) and broken_saveset.py (realism: also a KDA50); all adapted. ra5, c10 and rx50 c2 test the rule itself and stay as they are. rx02/vms3 passes again (2 volumes mounted).
 
 ### 99 — FIXED — Limitation: DMC11 line unit switches and remote load detect
 - **Where:** `PDP11/pdp11_dmc.c`, lines of the DMC device with `TYPE=DMC`.
@@ -1009,6 +1055,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
   - which DMC11 switch setting selects the boot ROM, the own load or passing the message on (case 99): the simulation starts a ROM that answers at the boot address, else loads itself.
 - **Effect:** none for the normal use (VMS, RSX DECnet, the boot itself).
 - **Found:** 2026-11-22 (DMP11/DMR11 boot work).
+- **2026-12-20 (fix attempt):** the manuals' description of these answers is needed; not available.
 
 ### 101 — FIXED — Bug (cosmetic): HELP BOOT called the DMP device a DMV11
 - **Reported by Ulli (2026-11-22):** `HELP BOOT` in the PDP-11 simulator (default CPU 11/73, Qbus) showed `DMP     yes    -    -      -        bus   DMV11 Synchronous network controller`.
@@ -1034,11 +1081,12 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Tests:** `tests/dmv11_boot/` T1-T6, P1-P4, R1-R7 PASS; in R6/R7 the M9312 ROM's RESETs no longer drop the line. VMS V4.7 DECnet pairs (`tests/dmv_regress/pair.sh` v7, two nodes, copies there and back, circuit off/on): DMC11 and DMR11 (vax780, new in v7), DMV11 (microvax2) and DMP11 (vax780) point-to-point and multipoint: all six PASS (3 of 3 compares each).
 - **Fixed:** 2026-11-22.
 
-### 104 — OPEN — Suspicious: ROM device image byte order and odd sizes
+### 104 — FIXED — Suspicious: ROM device image byte order and odd sizes
 - **Where:** `PDP11/pdp11_rom.c` (upstream): `rom_rd()` reads `((uint16 *)filebuf)[offset >> 1]`, the file's bytes as host-order words; `rom_attach()` takes the file size as the ROM size.
 - **Effect:** on a little-endian host (x86, ARM) the image is little-endian words, as in PDP-11 memory (HELP ROM now says so); on a big-endian host the bytes of every word would be swapped. A file of odd size makes the last word read one byte past the buffer.
 - **Possible fix:** build the word from the bytes (`b[off] | (b[off+1] << 8)`), and refuse or pad odd sizes.
 - **Found:** 2026-11-22 (Ulli's question about the ROM format).
+- **Fixed (2026-12-20):** commit dff239e3, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): ATTACH refuses an image of odd size. The byte order needed no change: attach_unit reads the image with sim_fread in 16-bit items, which yields little-endian words on any host.
 
 ### 105 — FIXED — Bug: a maintenance mode request started DDCMP on a connected line
 - **Where:** `PDP11/pdp11_dmc.c`, the DDCMP state table: in the Halt state rule 1 (`UserStartup && LineConnected` → IStart, send STRT) is tested before rule 2 (`UserMaintenanceMode` → Maintenance). `ddcmp_UserStartup()` was true for a DMC11/DMR11 whenever DTR was on, and for a DMP/DMV whenever the host had started the line, also with a maintenance mode request (CONTROL IN with MAINT, DMP key MAINT).
@@ -1243,6 +1291,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Not known:** whether DEC's TERDUP (which uses memory management to move itself to the top of memory) just needs more memory on a 22-bit machine, or whether SIMH's 11/84 does something wrong with 64 KB. Not investigated; a real 11/84 has at least 512 KB.
 - **Also (2026-11-29, `tests/duv11` B2, DEC's SECDUV/TERDUV over a DUV11 with `mophost.py`):** a PDP-11/73 with 256 KB stops the same way (PC 125436, SP 124574, MMR3 20, KIPAR0 010701: kernel page 0 mapped above the end of memory) during the system load; 384 KB, 512 KB, 1 MB and 4 MB work; a PDP-11/34 with 64 KB (DU11, B4) works.  TERBOT sizes memory correctly (it probes in 8 KB steps with the stack just below each probe; with 256 KB KIPAR5 ends at 07710).  So the mapping above memory comes later, in the system load; still not known whether DEC's loader needs more than 256 KB on a 22-bit CPU or SIMH differs from a KDJ11.
 - **Found:** 2026-11-28.
+- **2026-12-20 (fix attempt):** not attempted (needs DEC's TERDUP/TERDUV analysed).
 
 ### 131 — FIXED — Missing command: a PEER could not be cleared
 - **Where:** `PDP11/pdp11_dmc.c` `dmc_setpeer` (upstream, DMC11/DMR11/DMP11/DMV11), `VAX/vax_combo_lib.c` `combo_sync_set_peer` (ours, DMF32 and DMB32 sync line): `SET <unit> PEER=` without a value is "Invalid argument", and there was no other command. A DMP/DMV that had a PEER could not be turned back into a listening station (control station) without leaving the simulator; the only way was `DEPOSIT DMP PEER[n*512] 0`.
@@ -1260,11 +1309,12 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Tests (`tests/listen_reuse/r.sh`):** before L1 (TIME_WAIT), L2 (FIN_WAIT2), L4 (PDP-11 DMV11) FAIL, L3 (a second listener while the first listens: refused) PASS; after 4 of 4 PASS, on the branch and on `integration`. `tests/dmv11_boot` T1-T6, P1-P4, R1-R5, R8-R10, D1-D3 PASS (R6, R7 SKIP: no ROM image); `tests/dmc_boot` deadconn.py/d1.ini PASS (2.9 s). Built: vax780, pdp11, microvax2, vax8200, altairz80.
 - **Found and fixed:** 2026-11-28.
 
-### 133 — OPEN — Pitfall: the VAX diagnostic tests of a parallel build share a console port
+### 133 — FIXED — Pitfall: the VAX diagnostic tests of a parallel build share a console port
 - **Where:** `VAX/tests/vax-diag_test.ini` (upstream), run by the makefile after each VAX simulator is built (`RegisterSanityCheck ... vax-diag_test.ini`): `set -qu console telnet=localhost:65432,telnet=buffered`.
 - **Seen (2026-11-28, `make -j8 vax780 pdp11 microvax2 vax8200`, also before patch 31):** one "Sockets: bind error 98 - Address already in use" in the build output: the tests of several VAX simulators run at the same time and want the same port; only one gets it (patch 31 does not and should not change that: two listeners on one port stay refused). The tests still end with "0 errors detected"; the one without the port runs with its console on the terminal.
 - **Possible fix:** a port per simulator in the test (e.g. derived from the simulator name), or no Telnet console in the test.
 - **Found:** 2026-11-28.
+- **Fixed (2026-12-20):** commits 34dca9f7 and 5b3a6c70, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): the quiet console of vax-diag tries the Telnet ports 65432-65439 in turn (SET NOON while trying, IF ... GOTO after each try; the first version nested IFs, which SCP refuses, and tried only 65432). Checked with 65432 and 65433 held by another program: vax780 and vax8600 at once took 65434 and 65435, both PASSED.
 
 ### 134 — FIXED — Bug: DUP11 jumper W3 removed cleared the wrong RXCSR bits
 - **Where:** `PDP11/pdp11_dup.c` `dup_clear` (upstream): the device reset with W3 removed (`flag` FALSE) did `RXCSR &= ~(DTR|RTS)` under the comment "else save dtr & rts"; `dup_reset` (BUS INIT) always cleared everything.
@@ -1295,10 +1345,11 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Fix (patch 32):** removed.
 - **Found and fixed:** 2026-11-29.
 
-### 139 — OPEN — Tool deviation: macro11's .INCLUDE delimiters
+### 139 — DONE — Tool deviation: macro11's .INCLUDE delimiters
 - **Where:** macro11 v0.3 (github.com/shattered/macro11), `getstring()`/`brackrange()`: a file name is taken between `<` and `>` or `^x...x`; DEC's form `.INCLUDE /file/` gives "Unable to open .INCLUDE file /file/" (the slashes become part of the name).
 - **Impact:** `PDP11/pdp11_dup_boot.mac` and `pdp11_duv_boot.mac` use `.INCLUDE <pdp11_mop_boot.mac>` (assemble in the PDP11 directory).  Not a SIMH bug; no change needed unless the sources must assemble with DEC's MACRO-11 too.
 - **Found:** 2026-11-29.
+- **Closed (2026-12-20):** not a SIMH bug (macro11); no change needed (decided by Claude, for review).
 
 ### 140 — FIXED — Bug: mopctl.py ended with NameError after PASS
 - **Where:** `tests/dmv11_boot/mopctl.py` v11 (ours): the last line `s.close()` named a variable that does not exist; after printing "PASS: program loaded and started" the script raised NameError (exit code 1).  `run_tests.sh` judges by the PASS line, so no result was wrong.
@@ -1381,9 +1432,10 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Fixed (patch 34, branch `loopback`, Ulli: "Fix all LOOPBACK related issues", 2026-12-01):** `sim_tmxr.c` keeps two sources of a line's loopback: the connector of `ATTACH ...,Loopback` (`loopback_connector`, until DETACH) and the device's own maintenance loop (`loopback_device`, `tmxr_set_line_loopback`); the line is looped while either is on, so a device reset or a maintenance mode change no longer removes the connector (`tmxr_get_line_loopback_connector()` tells devices about it). A connector loops the modem leads as DEC's H325 (DTR to DSR and RI, RTS to CTS and DCD). `ATTACH <unit> LOOPBACK` needs no PEER and no port on the DMC/DMR/DMP/DMV (a DMP/DMV opens no hub); the DMC/DMR's LU LOOP is synchronized with the device flag only. SHOW names the connector ("attached to Loopback"); SHOW CONNECTIONS says "Device Loopback" for a device loop. HELP Attach of DMC/DMP/DMV, DUP/DPV, DU/DUV, DMF, DMB and the multiplexer attach help describe it.
 - **Tests (2026-12-01):** `tests/rsx_decnet/loopconn.py` v6 on RSX-11M-PLUS DECnet (NCP LOOP CIRCUIT with the connector): DMC-0, DMC-1 (DMC11), DMC-2, DMC-3 (DMR11), DMP-0, DMP-1, DU-0, DU-1 (SET DUn CONNECTOR=H325), DUP-0, DUP-1, KDP-0-0, KDP-0-1: 12 of 12 PASS (before: DMC, DMR, DMP, DU FAIL). `tests/loopback` L1-L7 PASS. Regressions: `tests/duv11` 9 of 9, `tests/dmv11_boot` 21 PASS (R6, R7 SKIP), `tests/nopeer` 4 of 4; normal operation RSX to VMS V4.7 (`tests/rsx_decnet/synctest.py`: DMC-0, DMC-2, DMP-0, DU-0, DUP-0, KDP-0-0: adjacency, LOOP NODE, NFT) 6 of 6; builds pdp11, vax780, microvax1/2/3900, vax8200, pdp10-ks, h316 without warnings.
 
-### 152 — OPEN — Bug: DH11 registers out of the console's reach after SET DH ENABLE
+### 152 — FIXED — Bug: DH11 registers out of the console's reach after SET DH ENABLE
 - **Where:** `PDP11/pdp11_dh.c` `dh_reset` (upstream): unlike the DZ and the other floating devices it does not call `auto_config`. After `SET DH ENABLE` and `RESET` the I/O page dispatch is built while the DH has no address yet; `SHOW CPU IOSPACE` shows it at 17760020, but `EXAMINE`/`DEPOSIT 17760020` give "Address space exceeded" until the CPU has run (the run rebuilds the dispatch). Programs are not affected.
 - **Found:** 2026-12-01 (`tests/loopback` L4 writes the DH registers with a program for this reason).
+- **Fixed (2026-12-20):** commit dff239e3, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): dh_reset runs auto_config; `SET CPU 11/70`, `SET DH ENABLE`, `RESET`, `EXAMINE 17760020` gives 000000 (the old build: "Address space exceeded").
 
 ### 153 — FIXED — Documentation bug: HELP <dev> SET omits the unit settings
 - **Where:** `scp.c` `fprint_set_help_ex` (upstream). The device part skips extended modifiers that are unit-only (`MTAB_VUN` without `MTAB_VDV`) when the device has more than one unit; the unit part skips every modifier when exactly one unit is enabled and it is unit 0 (`if ((enabled_units == 1) && (found_unit == 0)) continue;`). A device with several units of which only unit 0 is enabled falls between the two.
@@ -1500,25 +1552,29 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Where:** `VAX/vax820_mem.c` (patch 36).
 - **Seen:** EBKAX tests 29 (single-bit errors: detection, correction, CRD interrupt) and 30 (double-bit: RDS machine check) failed.
 - **Fixed as far as known (patch 36, Ulli: derive from EBKAX):** design doc 3.11; both tests pass. The address term rests on two data points, the CSR2 layout on what EBKAX accepted. Needs: the MS820 technical manual (Ulli has none).
+- **2026-12-20 (fix attempt):** the real derived MS820 ECC code needs the MS820 technical manual; not available.
 
 ### 173 — FIXED — Bug: RCX50 byte lanes
 - **Where:** `fl_rd` in `VAX/vax820_stddev.c` (upstream).
 - **Seen:** reading the code while fixing case 163 (same bus rule).
 - **Fixed (patch 36):** the byte in its lane. `tests/rx50_8200` vms1.ini (VMS V4.7 EXCHANGE INITIALIZE/COPY, DIFFERENCES 0) and t0.ini (block 791) as before.
 
-### 174 — OPEN — Limitation: EBKAX test 47 MAR and PC at failure
+### 174 — DONE — Limitation: EBKAX test 47 MAR and PC at failure
 - **Where:** `VAX/vax820_ka.c` cache model (patch 36).
 - **Seen:** test 47 forces wrong cache parity on even bytes and reads; the machine check, type code 08, VA, VA' and status 4003 match, but EBKAX expects MAR = PC at failure = 6009 0668 for every subtest (the faulting MOVBs are at 6009 0665 and 6009 0646; SIMH gives the last bus read 6009 0664 and the PC 6009 0667), and a subtest reading the odd byte AEC01 expects an error too. A whole-longword check made the supervisor fail in its own exception handling.
 - **Decision (Ulli, 2026-12-02):** leave it, documented.
+- **Closed (2026-12-20):** left as is, documented (Ulli, 2026-12-02).
 
 ### 175 — OPEN — Limitation: catch-up ticks and real speed in diagnostics
 - **Where:** `sim_timer.c` (upstream catch-up ticks).
 - **Seen:** EBKAX tests 41 (characters per tick-counted window) and 49 (watch chip seconds) were off by about a factor of 2 with catch-up ticks (SHOW CLOCKS: "Catchup Ticks Sched: 392"); test 45 times a loop that at host speed takes less than one 10 ms tick.
 - **Workaround:** `SET CLOCK NOCATCHUP` for diagnostic runs; test 45 at `SET THROTTLE 400K` (`tests/vds_8200/nocatchup.ini`, `throttle.ini`).
+- **2026-12-20 (fix attempt):** a change of the catch-up design; the workaround stays documented; not done.
 
 ### 176 — OPEN — Suspicious: writes to nonexistent VAXBI addresses ignored
 - **Where:** `WriteReg` in `VAX/vax820_bi.c` (upstream): a write that no node takes is dropped silently.
 - **Expected on a real KA820:** NO ACK, machine check with the write memory bit (status <21>). Not changed: no program seen that depends on it.
+- **2026-12-20 (fix attempt):** the KA820 write-error semantics (MCST_WMEM) need the KA820 technical manual; not available.
 
 ### 177 — FIXED — Bug: byte and word writes to the DWBUA's and KLESI-B's BIIC registers
 - **Where:** `uba_wrreg` in `VAX/vax820_uba.c` (upstream), `kb_wrreg` in `VAX/vax820_klesib.c` (ours, patch 11).
@@ -1551,6 +1607,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 ### 181 — OPEN — Limitation: parts of the console RCX50 not modelled
 - **Where:** `VAX/vax820_stddev.c` (upstream code; case 180 left these out for lack of documentation).
 - **Not modelled:** Read Address (the six header bytes in RX5EB); extended functions 2 and 3 (report/set format parameters of non-native diskettes) and 5 (read a sector and compare it with the buffer): they end without an error and do nothing; the RCX50 interrupt on a drive status change (RX INTRB, TM appendix E); the deleted data mark of extended function 1. The version reported by extended function 4 is not documented: register VERSION, default 1 (EBKAX only displays it).
+- **2026-12-20 (fix attempt):** the RCX50 manual is needed; not available.
 
 ### 182 — FIXED — Bug: ATTACH -R CSn refused
 - **Where:** `fl_unit` in `VAX/vax820_stddev.c` (upstream: no `UNIT_ROABLE`); HELP CS ATTACH (`fl_attach_help`, ours, patch 35, HELP/SHOW audit) says "with -R it is read only".
@@ -1669,7 +1726,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Possible fix:** make the simulated J-11 cache (CCR, hit/miss register, cache diagnostic modes) pass the HSC software's test, or find what the test expects.
 - **Found:** 2026-12-12, testing hscpanel; the executive's lamp logic: EXEC 15412-15756 (lamp image 142116 to lamps <2:0>, FAULT lamp while the fault buffer at 7762 is non-zero, code display on the switch's release).
 
-### 197 — OPEN — Bug: a master Remote Console's BOOT or RUN leaves the simulator unthrottled
+### 197 — FIXED — Bug: a master Remote Console's BOOT or RUN leaves the simulator unthrottled
 - **Origin:** Open SIMH (87eb7d5: `scp.c` 9318-9319 setup-only return, 9360 `sim_throt_sched`); the same in CI-Mulligan (unchanged files). Our fork: not fixed yet. CI-Mulligan: fixed by cimulligan patch 5 (`cimulligan_5_throttle_remote_boot_v1.patch`, commit baa870d on branch `throttle-master`, on top of patch 4); the patch also applies to Open SIMH 87eb7d5 (`patch --dry-run`: hunk at 9315, offset 18).
 - **Seen (2026-12-12/13):** hsc70 with `set throttle 350k` under the frontpanel API (hscpanel, and test programs): simulated time about 15 million per second (sampling on or off). Standalone the same configuration runs at about 355,000 (`SHOW CLOCKS` Execution Rate). The same setup by hand (`set remote -u telnet=4610`, `set remote master`, BOOT ROM over the remote console): `SHOW CLOCKS` Execution Rate about 14-15 million, `SHOW THROTTLE` "Throttle State: Waiting for Init - wait: 0" before and after the BOOT, and no `INT-CLOCK` THROT debug output at all.
 - **Cause (traced):** the master loop's `run_cmd (RU_GO)` schedules the throttle once (state INIT, time 0). The remote console executes BOOT (and RUN) as `run_cmd` with `SIM_SW_HIDE` ("setup only", `sim_console.c` around 1737): `sim_run_boot_prep` cancels every queued event (`while (sim_clock_queue != QUEUE_LIST_END) sim_cancel (...)`), resets all devices, boots, and `run_cmd` returns at `if (sim_switches & SIM_SW_HIDE) return SCPE_OK;` - before `sim_throt_sched ()` and the `sim_flush_unit` activation further down. The console then turns the command into a CONTINUE of the run it paused (`sim_rem_con_poll`, around 1837: `sim_is_running = TRUE; sim_start_timer_services ();`), which does not schedule the throttle. Traced with temporary prints: `throt_sched` at time 0, the setup-only return with `flag=5` (BOOT) and `sim_is_running=0`, then no further throttle activity until `throt_cancel` at exit.
@@ -1677,6 +1734,7 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Tested:** under the API after BOOT ROM: 2.4 million per second in the first 10 s (calibration), then about 345,000 per second; hscpanel + vax780 booting VMS V5.5-2H from the HSC70: STDRV after 123 s, as before.
 - **Effect elsewhere:** every simulator driven by a frontpanel program (e.g. PiDP-style panels) or a master remote console runs unthrottled after the console's BOOT or RUN; the periodic flush of buffered files is also missing after it.
 - **Found:** 2026-12-13, Ulli's request to find out why the hsc70 ran at 15 million instructions per second under hscpanel.
+- **Fixed (2026-12-20):** commit 34dca9f7, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): the same change as cimulligan patch 5 (tested there): a hidden RUN/BOOT queues the throttle and the flush timer again.
 
 ### 198 — FIXED — Bug: the HSC70 kept the circuit to a host that had gone away
 - **Origin:** CI-Mulligan (10287f2, `HSC/hsc_kh.c`). Fixed by cimulligan patch 6 (`cimulligan_6_kci_path_poll_v2.patch`, commit 768c6c3 on branch `kci-poll`; v2 only corrects a comment, on top of patch 5; applies to 10287f2 alone as well).
@@ -1690,12 +1748,13 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Note:** a VAX simulator stopped at the `sim>` prompt does not answer ID requests either, so after about two minutes there the HSC closes its circuit too; `SET KH NOPOLL` avoids that.
 - **Found:** 2026-12-13, Ulli's observation after shutting down the VAX; the polling was added at his request.
 
-### 199 — OPEN — Suspicious: register-sampling dither in `sim_console.c`
+### 199 — FIXED — Suspicious: register-sampling dither in `sim_console.c`
 - **Origin:** Open SIMH (`sim_console.c`, present in CI-Mulligan 43ce4e9). Found 2026-12-14 while looking for the cause of case 200.
 - **What:** the remote console's sampling setup (`sim_rem_collect_cmd_setup`, the COLLECT command a front panel sends through `sim_panel_set_sampling_parameters`; `sim_frontpanel.c` asks for 5 % dither by default) parses DITHER and checks its range, but never assigns it to `rem->smp_sample_dither_pct`; that field is only read. So the sampling interval is never dithered.
 - **If it were stored:** `sim_rem_con_smp_collect_svc` computes `event_time = (((rand() % (2*pct)) - pct) * event_time) / 100`, the variation alone; with an interval of 20000 and 5 % that is -1000..+800 instructions instead of 19000..21000.
 - **Also:** the setup schedules the first sample with `event_time = rem->smp_sample_interval` read before the new interval is set (0 at the first setup).
 - **Effect today:** none known (dither never applies). Not the cause of case 200.
+- **Fixed (2026-12-20):** commit 34dca9f7, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): the DITHER percentage is stored and dithers the interval around its value.
 
 ### 200 — OPEN — Bug: the HSC70 stops serving two VAXen that boot concurrently
 - **Origin:** CI-Mulligan (HSC70 simulator; exact place unknown). Seen first by Ulli on 2026-12-14 with 43ce4e9 + cimulligan patches 3-6.
@@ -1738,12 +1797,13 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Cause:** (1) a header was taken as a file when its first byte and file number were not 0; unused headers keep old data, so they need the checksum (word 255 = sum of words 0-254) and the file number check; (2) the image was cut at 409600 bytes; (3) the headers were looked for at VBN 3 + bitmap size; the home block's index bitmap VBN (H2$W_IBMAPVBN) is 4 times the cluster size + 1, so on a disk with cluster size 3 every header was missed; (4) the segment number was not checked, so extension headers would have been listed as files.
 - **Fixed (f11dir.py v3):** headers checked by checksum and file number, header VBN from the home block, extension headers followed (ODS-2), the whole image read, a name filter (`f11dir.py IMAGE OUTDIR|- PATTERN`); a SIMH VHD file is refused with a pointer to the new `tools/vhd2raw.py`. Checked: all eight VAX 8800 floppies list without garbage (BL-FH43H: 121 files, the model directories [8500]-[8800] hold copies of the same names), BL-FH67K lists all 24 files; VMS047_1 (690 files) and VMS055 (1234 files) list and extract (e.g. SYSLOA8NN.EXE). Not re-run: Ulli's VAX 8200 floppies (not in this workspace).
 
-### 207 — OPEN — Bug: cmake/generate.py stops with KeyError 'linc'
+### 207 — FIXED — Bug: cmake/generate.py stops with KeyError 'linc'
 - **Where:** `cmake/generate.py` line 179, `cmake/simgen/packaging.py` (fork, branch ka820-toy / vax8800, 2026-12-17).
 - **Seen (2026-12-17):** `cd cmake; python3 generate.py` (run to add the new `vax8800` to `VAX/CMakeLists.txt`) ends with `KeyError: 'linc'` at `SPKG.package_info[sim].encountered()`; nothing is written.
 - **Cause:** the makefiles name simulators for which `packaging.py` has no `package_info` entry (at least `linc`; the loop stops at the first one).
 - **Effect:** the generated CMake files cannot be brought in step with the makefile by the generator; new simulators must be added to them by hand (the VAX 8800 gets its CMake entry with phase 4, when it joins the makefile's `ALL` list).
 - **Fix proposal:** add the missing `package_info` entries (family of each new simulator) to `cmake/simgen/packaging.py`, then regenerate and compare.
+- **Fixed (2026-12-20):** commit 6292ae14, patch 41 (opensimh_41_known_issues_v1.patch, branch issues): `package_info["linc"]` (default_family) added; no other entry was missing. The regenerated files differ from the checked-in ones in VAX and PDP11 only by order; PDP8 gains pdp8_dpy.c with FEATURE_VIDEO/FEATURE_DISPLAY, as the makefile's PDP8 list names it (a new finding); linc gains FEATURE_VIDEO. CMake configure and the builds of pdp8, linc, pdp11 and vax8800 succeed.
 
 ### 208 — FIXED — Bug: VAX 8800 secondary CPU started at the wrong address
 - **Where:** `VAX/vax8800_sysdev.c`, `cpu_boot_other` (fork, branch `vax8800`, phase 6 commit 4d03684).
@@ -1761,3 +1821,13 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 - **Where:** `VAX/vax_bi.c`, `bi_show_nodes` (from `vax820_bi.c`, the VAX 8200 VAXBI configuration work; shared with the VAX 8800 since patch 39).
 - **Seen (2026-12-18):** while testing the second VAXBI: `SHOW NBI NODES` followed by another command printed "configuration rules: met/tmp/b.ini-12> ..." on one line; the same on the VAX 8200 (`SHOW BI NODES`).
 - **Fix:** a line end after "configuration rules: met" (with or without "(realism mode)"); the "rule broken" lines already had one (sim_messagef).
+
+### 211 — FIXED — Bug: RX02 Set Media Density to double density overflowed the unit buffer
+- **Where:** `PDP11/pdp11_ry.c`, Set Media Density (found with case 46).
+- **Problem:** attach_unit allocates the buffer for the image's density at ATTACH; Set Media Density from single to double density then read and wrote the double-density size in the single-density buffer.
+- **Fix (2026-12-20):** `ry_sden_buffer()` gives filebuf and filebuf2 the size of the new density; commit 419747f1, patch 41. Checked: a single-density file set to double density grows to 512512 bytes.
+
+### 212 — FIXED — Bug: TU58 transfer past the end of the tape overflowed the unit buffer
+- **Where:** `PDP11/pdp11_td.c`, Read and Write (found with cases 58 and 59).
+- **Problem:** a transfer that reached the end of the tape went on beyond the buffer.
+- **Fix (2026-12-20):** it ends with partial operation (end of medium, status 376); commit 91d59151, patch 41.

@@ -1,4 +1,4 @@
-open-simh-extended/tests/ra/README.txt  v5 (2026-11-16; v5: SET REALISM rename; v4: SDI rule, ra1/ra5 adapted; v3: ra6, ra7, bus rule; v2: ra5, SDI rules)
+open-simh-extended/tests/ra/README.txt  v6 (2026-12-20; v6: ratest.py v4, ra2.ini v3 and ra4.ini v3 enable each RQ unit before its RA type, known issues 98; v5 (2026-11-16): SET REALISM rename; v4: SDI rule, ra1/ra5 adapted; v3: ra6, ra7, bus rule; v2: ra5, SDI rules)
 
 Tests of the fixed RA drives (RA70, RA71, RA72, RA73, RA80, RA81, RA82,
 RA90, RA92) in the realism mode of the RQ device (sound patch v23).
@@ -55,6 +55,8 @@ sound, so the RA92 is tested as a data disk in R1).
 vhd2raw.py makes the flat copies (VHD to raw).  The RQ trace of each
 realism run (<test>.trc) gives the transfer times and the seek sound
 classes; ratest.py prints a summary.
+ratest.py v4 enables each RQ unit again before its RA type in R1, U1 and
+T1 (SET REALISM ENABLED disables the unattached RD54 default units).
 
 SDI rule (2026-11-16, known issues 68): in the realism mode an SDI controller
 (UDA50, UDA50A, KDA50, KDB50) only connects SDI drives.  SET REALISM ENABLED and
