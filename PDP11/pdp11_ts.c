@@ -25,6 +25,17 @@
 
    ts           TS11/TSV05 magtape
 
+   20-Dec-26    Ulli    Known issues 29-34, 36 (TS11 Technical Manual
+                        EK-OTS11-TM-003, TSV05 User's Guide EK-TSV05-UG-003):
+                        Drive Initialize is a status update (no rewind);
+                        Write Data Retry is mode 2 (space reverse, write),
+                        mode 1 is illegal; Control mode 4 (rewind with
+                        immediate interrupt) only on the TSV05; Rewind and
+                        Unload in the normal mode detaches through
+                        ts_detach (attention message when the drive goes
+                        off-line); description "TSV05"; HELP TS without
+                        the disk options; debug names TSBA/TSDB for
+                        PA<1> = 0 and TSSR for PA<1> = 1
    07-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): TS11 and TSV05
                         transports (operator panel, load/rewind/unload,
                         realistic timing, physical tape position, EOT from
@@ -537,7 +548,7 @@ switch ((PA >> 1) & 01) {                               /* decode PA<1> */
         break;
         }
 
-sim_debug(DBG_REG, &ts_dev, "ts_rd(PA=0x%08X [%s], access=%d): 0x%04X\n", PA, ((PA >> 1) & 01) ? "TSBA" : "TSSR", access, *data);
+sim_debug(DBG_REG, &ts_dev, "ts_rd(PA=0x%08X [%s], access=%d): 0x%04X\n", PA, ((PA >> 1) & 01) ? "TSSR" : "TSBA", access, *data);
 
 return SCPE_OK;
 }
@@ -546,7 +557,7 @@ t_stat ts_wr (int32 data, int32 PA, int32 access)
 {
 int32 i, t;
 
-sim_debug(DBG_REG, &ts_dev, "ts_wr(PA=0x%08X [%s], access=%d): 0x%04X\n", PA, ((PA >> 1) & 01) ? "TSDB" : "TSSR", access, data);
+sim_debug(DBG_REG, &ts_dev, "ts_wr(PA=0x%08X [%s], access=%d): 0x%04X\n", PA, ((PA >> 1) & 01) ? "TSSR" : "TSDB", access, data);
 
 switch ((PA >> 1) & 01) {                               /* decode PA<1> */
 
@@ -931,7 +942,7 @@ static t_stat ts_svc_cmd (UNIT *uptr)
 int32 i, t, bc, fnc, mod, st0, st1;
 
 static const int32 fnc_mod[CMD_N_FNC] = {               /* max mod+1 0 ill */
- 0, 4, 0, 0, 1, 2, 1, 0,                                /* 00 - 07 */
+ 0, 4, 0, 0, 1, 3, 1, 0,                                /* 00 - 07 */
  5, 3, 5, 1, 0, 0, 0, 1,                                /* 10 - 17 */
  0, 0, 0, 0, 0, 0, 0, 0,                                /* 20 - 27 */
  0, 0, 0, 0, 0, 0, 0, 0                                 /* 30 - 37 */
@@ -1025,15 +1036,13 @@ if (TS_REAL) {                                          /* realism: count the mo
     }
 switch (fnc) {                                          /* case on func */
 
-    case FNC_INIT:                                      /* init */
-        if (!sim_tape_bot (uptr))                       /* set if tape moves */
-            msgxs0 = msgxs0 | XS0_MOT;
-        if (TS_REAL && ts_is_online () &&               /* realism: a real rewind */
-            (sim_reel_state (&ts_reel) == SND_REEL_READY)) {
-            ts_pend_rew = 1;                            /* end packet at BOT */
-            sim_reel_rewind (&ts_reel);
-            }
-        else sim_tape_rewind (uptr);                    /* rewind */
+    case FNC_INIT:                                      /* drive initialize: a no-op, */
+                                                        /* a message update like Get */
+                                                        /* Status (TS11 TM 5.2.2.8, */
+                                                        /* TSV05 UG 5.3.4.9; only after */
+                                                        /* microdiagnostic errors, which */
+                                                        /* SIMH has none of, would it act */
+                                                        /* as a TSSR write; issue 29) */
     case FNC_WSSM:                                      /* write mem */
     case FNC_GSTA:                                      /* get status */
         ts_endcmd (TC0, 0, MSG_ACK | MSG_CEND);         /* send end packet */
@@ -1082,11 +1091,9 @@ switch (fnc) {                                          /* case on func */
                 sim_reel_unload (&ts_reel);
                 break;
                 }
-            sim_reel_remove (&ts_reel);
-            ts_was_onl = 0;                             /* (no attention, as before) */
-            sim_tape_detach (uptr);                     /* unload */
             ts_endcmd (TC0, 0, MSG_ACK | MSG_CEND);
-            break;
+            ts_detach (uptr);                           /* unload: off-line, with the */
+            break;                                      /* attention message (issue 32) */
 
         case 02:                                        /* clean */
             if (TS_REAL && ts_is_online ()) {           /* realism: 10 in forward and */
@@ -1100,7 +1107,11 @@ switch (fnc) {                                          /* case on func */
             ts_endcmd (TC3, XS0_ILC, MSG_ACK | MSG_MILL | MSG_CFAIL);
             return SCPE_OK;
 
-        case 04:                                        /* rewind */
+        case 04:                                        /* rewind (immediate interrupt): */
+            if (UNIBUS) {                               /* TSV05 only, not in the TS11 */
+                ts_endcmd (TC3, XS0_ILC, MSG_ACK | MSG_MILL | MSG_CFAIL);   /* repertoire */
+                return SCPE_OK;                         /* (issue 31) */
+                }
             if (!sim_tape_bot (uptr))                   /* if tape moves */
                 msgxs0 = msgxs0 | XS0_MOT;
             if (TS_REAL && ts_is_online () &&           /* realism: ends at once, the */
@@ -1158,9 +1169,13 @@ switch (fnc) {                                          /* case on func */
             st0 = ts_write (uptr, cmdlnt);
             break;
 
-        case 01:                                        /* rewrite */
-            st0 = ts_spacer (uptr, 1, FALSE);
-            st1 = ts_write (uptr, cmdlnt);
+        case 01:                                        /* undefined (issue 30) */
+            ts_endcmd (TC3, XS0_ILC, MSG_ACK | MSG_MILL | MSG_CFAIL);
+            return SCPE_OK;
+
+        case 02:                                        /* write data retry: space */
+            st0 = ts_spacer (uptr, 1, FALSE);           /* reverse, erase, write */
+            st1 = ts_write (uptr, cmdlnt);              /* (both manuals: mode 0010) */
             break;
             }
         ts_cmpendcmd (st0, st1);
@@ -1708,8 +1723,7 @@ t_stat ts_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr
 fprintf (st, "TS11 Magnetic Tape (TS)\n\n");
 fprint_set_help (st, dptr);
 fprint_show_help (st, dptr);
-fprintf (st, "\nThe type options can be used only when a unit is not attached to a file.  The\n");
-fprintf (st, "bad block option can be used only when a unit is attached to a file.\n");
+fprintf (st, "\n");
 #if defined (VM_PDP11)
 fprintf (st, "The TS11 device supports the BOOT command.\n");
 #else
@@ -1753,5 +1767,5 @@ return SCPE_OK;
 const char *ts_description (DEVICE *dptr)
 {
 return (UNIBUS) ? "TS11 magnetic tape controller" :
-                  "TSV11/TSV05 magnetic tape controller ";
+                  "TSV05 magnetic tape controller";
 }

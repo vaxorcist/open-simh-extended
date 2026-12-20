@@ -25,6 +25,8 @@
 
    rl           RL11(RLV12)/RL01/RL02 cartridge disk
 
+   20-Dec-26    Ulli    Known issue 14: the open TBD at the head switch of a
+                        seek resolved (no sector change: see the comment)
    01-Dec-26    Ulli    SHOW RLn OPEN and SHOW RLn LOAD end their line (shown
                         by name only, SCP adds no line end; known issue 155)
    07-Nov-26    Ulli    Help: seek sounds fall back to sound/default_disk
@@ -628,7 +630,10 @@ bit is cleared by software.  If set, check for interrupts and return.
             /* enter velocity mode? only if a different cylinder */
             if (newc != curr)
             uptr->STAT = (uptr->STAT & ~RLDS_M_STATE) | RLDS_SEEK; /* move the positioner */
-/* TBD: if a head switch, sector should be RL_NUMSC/2? */
+/* A head switch does not change the angular position of the disk: TRK
+   holds only cylinder and head, and the sector under the heads keeps
+   following the rotation, so nothing is to be done here (the old TBD
+   "sector should be RL_NUMSC/2?", known issue 14) */
             uptr->TRK = (newc << RLDA_V_CYL) |      /* put on track */
                 ((rlda & RLDA_SK_HD)? RLDA_HD1: RLDA_HD0);
 /*
