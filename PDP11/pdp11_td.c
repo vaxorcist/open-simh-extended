@@ -25,6 +25,14 @@
 
    td           TU58 DECtape
 
+   20-Dec-26    Ulli    The console TD's registers (VAX-11/730, 750) point at
+                        the console controller and the timing variables
+                        (known issue 58); the special address mode
+                        (modifier bit 7: 128-byte record numbers, User's
+                        Guide 3.2.3.1, known issue 59); a transfer that
+                        reaches the end of the tape ends with partial
+                        operation (end of medium) instead of reading or
+                        writing beyond the unit's buffer (new finding)
    01-Dec-26    Ulli    HELP TDC ATTACH (attach help routine) (HELP/SHOW audit)
    26-Jun-15    MP      Initial Unibus/Qbus implemention merged from 
                         vax730_stddev.c (done by Matt Burke) and pdp11_dl.c
@@ -653,7 +661,7 @@ else
 
 /* (macros: CTLR is defined further down) */
 #define td_drive(c,u)   (&(c)->drv[((u) - (c)->uptr) & 1])     /* a unit's tape */
-#define td_rec(c)       ((c)->block * 4 + (c)->offset / 128)  /* record at the offset */
+#define td_rec(c)       ((c)->block * 4 + ((c)->base + (c)->offset) / 128)  /* record at the offset */
 
 static uint32 tdi_ireq = 0;
 static uint32 tdo_ireq = 0;
@@ -676,6 +684,9 @@ struct CTLR {
     int32 block;                            /* current block number */
     int32 txsize;                           /* remaining transfer size */
     int32 offset;                           /* offset into current transfer */
+    int32 base;                             /* start in the block: special address */
+                                            /* mode, (record % 4) * 128 (issue 59) */
+    t_bool special;                         /* special address mode (modifier <7>) */
     int32 p_state;                          /* protocol state */
     int32 o_state;                          /* output state */
     int32 unitno;                           /* active unit number */
@@ -941,6 +952,26 @@ sim_debug_bits_hdr (TDDEB_RWR, &tdc_dev, tdc_regnam[(PA >> 1) & 03], td_reg_bits
 return td_wr_regs[(PA >> 1) & 03](&td_ctlr[ctrl], data);
 }
 
+/* The address of a Read, Write or Position command (TU58 User's Guide
+   3.2.3.1): normally the block number field is a 512-byte block; with
+   the special address mode (modifier bit 7) it is a 128-byte record
+   number, 0-2047 (known issue 59) */
+
+static void td_set_address (CTLR *ctlr)
+{
+int32 n = (ctlr->ibuf[11] << 8) | ctlr->ibuf[10];
+
+ctlr->special = (ctlr->ibuf[3] & 0x80) != 0;
+if (ctlr->special) {
+    ctlr->block = n / 4;                            /* (a record above 2047 gives a */
+    ctlr->base = (n % 4) * 128;                     /* block above 511: bad block) */
+    }
+else {
+    ctlr->block = n;
+    ctlr->base = 0;
+    }
+}
+
 static void td_process_packet(CTLR *ctlr)
 {
 uint32 unit;
@@ -1034,7 +1065,7 @@ switch (opcode) {
                
             case TD_CMDRD:
                 ctlr->unitno = ctlr->ibuf[4];
-                ctlr->block = ((ctlr->ibuf[11] << 8) | ctlr->ibuf[10]);
+                td_set_address (ctlr);
                 ctlr->txsize = ((ctlr->ibuf[9] << 8) | ctlr->ibuf[8]);
                 ctlr->p_state = TD_READ;
                 ctlr->offset = 0;
@@ -1043,7 +1074,7 @@ switch (opcode) {
                
             case TD_CMDWR:
                 ctlr->unitno = ctlr->ibuf[4];
-                ctlr->block = ((ctlr->ibuf[11] << 8) | ctlr->ibuf[10]);
+                td_set_address (ctlr);
                 ctlr->txsize = ((ctlr->ibuf[9] << 8) | ctlr->ibuf[8]);
                 ctlr->p_state = TD_WRITE;
                 ctlr->offset = 0;
@@ -1052,7 +1083,7 @@ switch (opcode) {
                
             case TD_CMDPOS:
                 ctlr->unitno = ctlr->ibuf[4];
-                ctlr->block = ((ctlr->ibuf[11] << 8) | ctlr->ibuf[10]);
+                td_set_address (ctlr);
                 ctlr->txsize = 0;
                 ctlr->p_state = TD_POSITION;
                 ctlr->offset = 0;
@@ -1182,8 +1213,8 @@ switch (ctlr->p_state) {                                /* case on state */
             if (t == 0)                                 /* minimum 1 */
                 t = 1;
             ctlr->p_state = TD_END;                     /* set next state */
-            if (td_rlz ()) {                            /* the tape stands at the block */
-                double us = sim_tu58_position_us (td_drive (ctlr, uptr), ctlr->block * 4);
+            if (td_rlz ()) {                            /* the tape stands at the record */
+                double us = sim_tu58_position_us (td_drive (ctlr, uptr), td_rec (ctlr));
 
                 sim_debug (TDDEB_MOT, ctlr->dptr, "%s: position to block %d: %.1f ms\n",
                            sim_uname (uptr), ctlr->block, us / 1000.0);
@@ -1205,11 +1236,21 @@ switch (ctlr->p_state) {                                /* case on state */
             sim_activate (uptr, td_xtime);
             break;
             }
-        da = (ctlr->block * 512) + ctlr->offset;        /* get tape address */
+        da = (ctlr->block * 512) + ctlr->base + ctlr->offset;  /* get tape address */
         if (ctlr->txsize > 128)                         /* Packet length */
             data_size = 128;
         else 
             data_size = ctlr->txsize;
+        if (da + data_size > TD_SIZE) {                 /* beyond the end of the tape: */
+            data_size = (da < TD_SIZE) ? (TD_SIZE - da) : 0;    /* partial operation */
+            ctlr->txsize = data_size;                   /* (end of medium) instead of */
+            ctlr->ecode = TD_STSPO;                     /* reading beyond the buffer */
+            if (data_size == 0) {
+                ctlr->p_state = TD_END;
+                sim_activate (uptr, td_xtime);
+                break;
+                }
+            }
         ctlr->txsize = ctlr->txsize - data_size;
         ctlr->offset = ctlr->offset + data_size;
         
@@ -1275,8 +1316,13 @@ switch (ctlr->p_state) {                                /* case on state */
             sim_activate (uptr, td_xtime);
             break;
             }
-        da = (ctlr->block * 512) + ctlr->offset;        /* get tape address */
+        da = (ctlr->block * 512) + ctlr->base + ctlr->offset;  /* get tape address */
         ctlr->olen = ctlr->ibuf[1];
+        if (da + ctlr->olen > TD_SIZE) {                /* beyond the end of the tape: */
+            ctlr->olen = (da < TD_SIZE) ? (TD_SIZE - da) : 0;   /* partial operation */
+            ctlr->txsize = ctlr->olen;                  /* (end of medium) instead of */
+            ctlr->ecode = TD_STSPO;                     /* writing beyond the buffer */
+            }
         for (i = 0; i < ctlr->olen; i++)                /* write data to buffer */
             fbuf[da + i] = ctlr->ibuf[i + 2];
         ctlr->offset += ctlr->olen;
@@ -1286,8 +1332,11 @@ switch (ctlr->p_state) {                                /* case on state */
             uptr->hwmark = da;
         if (ctlr->txsize > 0)
             ctlr->p_state = TD_WRITE1;
-        else {                                          /* check whole number of blocks written */
-            if ((ctlr->olen = (512 - (ctlr->offset % 512))) != 512) {
+        else {                                          /* check whole number of blocks */
+            int32 grain = ctlr->special ? 128 : 512;    /* (records: special address */
+                                                        /* mode) written */
+            if (((ctlr->olen = (grain - ((ctlr->base + ctlr->offset) % grain))) != grain) &&
+                (da + ctlr->olen <= TD_SIZE)) {
                 for (i = 0; i < ctlr->olen; i++)
                     fbuf[da + i] = 0;                   /* zero fill */
                 da = da + ctlr->olen;
@@ -1296,7 +1345,7 @@ switch (ctlr->p_state) {                                /* case on state */
                 }
             ctlr->p_state = TD_END;
             if (td_rlz () && ctlr->wr_verify) {         /* write/verify: back to the */
-                int32 first = ctlr->block * 4;          /* first record, read them all */
+                int32 first = ctlr->block * 4 + ctlr->base / 128;   /* first record, read them all */
                 int32 n = (ctlr->offset + 127) / 128;
                 double us = sim_tu58_records_us (td_drive (ctlr, uptr), first, n, 0.0);
 
@@ -1701,12 +1750,63 @@ if (ctlr == NULL) {
 return sim_tu58_show (st, td_drive (ctlr, uptr));
 }
 
+/* The console TD's registers (VAX-11/730, 750: their td_reg tables in
+   vax7x0_stddev.c pointed every entry at one dummy variable, known issue
+   58): the entries are pointed at the console controller's fields and at
+   the timing variables here, by name, with their real sizes */
+
+static void td_console_regs (DEVICE *dptr, CTLR *ctlr)
+{
+static const struct {
+    const char *name;
+    size_t off;                                     /* CTLR field, or */
+    void *var;                                      /* a variable */
+    size_t size;
+    } map[] = {
+    { "ECODE",   offsetof (CTLR, ecode),   NULL,      sizeof (int32) },
+    { "BLOCK",   offsetof (CTLR, block),   NULL,      sizeof (int32) },
+    { "RX_CSR",  offsetof (CTLR, rx_csr),  NULL,      sizeof (uint16) },
+    { "RX_BUF",  offsetof (CTLR, rx_buf),  NULL,      sizeof (uint16) },
+    { "TX_CSR",  offsetof (CTLR, tx_csr),  NULL,      sizeof (uint16) },
+    { "TX_BUF",  offsetof (CTLR, tx_buf),  NULL,      sizeof (uint16) },
+    { "P_STATE", offsetof (CTLR, p_state), NULL,      sizeof (int32) },
+    { "O_STATE", offsetof (CTLR, o_state), NULL,      sizeof (int32) },
+    { "IBPTR",   offsetof (CTLR, ibptr),   NULL,      sizeof (int32) },
+    { "OBPTR",   offsetof (CTLR, obptr),   NULL,      sizeof (int32) },
+    { "ILEN",    offsetof (CTLR, ilen),    NULL,      sizeof (int32) },
+    { "OLEN",    offsetof (CTLR, olen),    NULL,      sizeof (int32) },
+    { "TXSIZE",  offsetof (CTLR, txsize),  NULL,      sizeof (int32) },
+    { "OFFSET",  offsetof (CTLR, offset),  NULL,      sizeof (int32) },
+    { "CTIME",   0,                        &td_ctime, sizeof (int32) },
+    { "STIME",   0,                        &td_stime, sizeof (int32) },
+    { "XTIME",   0,                        &td_xtime, sizeof (int32) },
+    { "ITIME",   0,                        &td_itime, sizeof (int32) },
+    { NULL }
+    };
+REG *rptr;
+int32 i;
+
+for (rptr = dptr->registers; (rptr != NULL) && (rptr->name != NULL); rptr++) {
+    for (i = 0; map[i].name != NULL; i++) {
+        if (strcmp (rptr->name, map[i].name) != 0)
+            continue;
+        rptr->loc = (map[i].var != NULL) ? map[i].var : (void *) (((char *) ctlr) + map[i].off);
+        rptr->obj_size = rptr->size = map[i].size;
+        rptr->width = (uint32) (8 * map[i].size);   /* (the VAX tables had 8 bits */
+                                                    /* for BLOCK, up to 511) */
+        break;
+        }
+    }
+}
+
 t_stat td_connect_console_device (DEVICE *dptr,
                                   void (*rx_set_int) (int32 ctlr_num, t_bool val),
                                   void (*tx_set_int) (int32 ctlr_num, t_bool val))
 {
 uint32 i;
 CTLR *ctlr = &td_ctlr[TD_NUMCTLR];
+
+td_console_regs (dptr, ctlr);                   /* real registers (issue 58) */
 
 for (i=0; i<dptr->numunits; i++) {
     dptr->units[i].capac = TD_SIZE;
