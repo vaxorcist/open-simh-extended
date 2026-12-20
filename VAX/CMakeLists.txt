@@ -586,8 +586,8 @@ add_simulator(vax8200
         vax_uw.c
         vax820_syslist.c
         vax_dmf.c
-        vax_combo_lib.c
         vax_dmb.c
+        vax_combo_lib.c
         vax_bi_dma.c
         vax_debna.c
         vax820_klesib.c
@@ -616,6 +616,59 @@ add_simulator(vax8200
     DEFINES
         VM_VAX
         VAX_820
+    FEATURE_FULL64
+    USES_AIO
+    BUILDROMS
+    LABEL VAX
+    PKG_FAMILY vax_family
+    TEST vax-diag)
+
+add_simulator(vax8600
+    SOURCES
+        vax_cpu.c
+        vax_cpu1.c
+        vax_fpa.c
+        vax_cis.c
+        vax_octa.c
+        vax_cmode.c
+        vax_mmu.c
+        vax_sys.c
+        vax_syscm.c
+        vax860_stddev.c
+        vax860_sbia.c
+        vax860_abus.c
+        vax780_uba.c
+        vax7x0_mba.c
+        vax_uw.c
+        vax860_syslist.c
+        vax_dmf.c
+        vax_combo_lib.c
+        ${PDP11D}/pdp11_rl.c
+        ${PDP11D}/pdp11_rq.c
+        ${PDP11D}/pdp11_ts.c
+        ${PDP11D}/pdp11_dz.c
+        ${PDP11D}/pdp11_lp.c
+        ${PDP11D}/pdp11_tq.c
+        ${PDP11D}/pdp11_xu.c
+        ${PDP11D}/pdp11_ry.c
+        ${PDP11D}/pdp11_cr.c
+        ${PDP11D}/pdp11_rp.c
+        ${PDP11D}/pdp11_tu.c
+        ${PDP11D}/pdp11_hk.c
+        ${PDP11D}/pdp11_vh.c
+        ${PDP11D}/pdp11_dmc.c
+        ${PDP11D}/pdp11_dup.c
+        ${PDP11D}/pdp11_td.c
+        ${PDP11D}/pdp11_tc.c
+        ${PDP11D}/pdp11_rk.c
+        ${PDP11D}/pdp11_io_lib.c
+        ${PDP11D}/pdp11_ch.c
+    INCLUDES
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${PDP11D}
+    DEFINES
+        VM_VAX
+        VAX_860
     FEATURE_FULL64
     USES_AIO
     BUILDROMS
@@ -672,59 +725,6 @@ add_simulator(vax8800
     DEFINES
         VM_VAX
         VAX_8800
-    FEATURE_FULL64
-    USES_AIO
-    BUILDROMS
-    LABEL VAX
-    PKG_FAMILY vax_family
-    TEST vax-diag)
-
-add_simulator(vax8600
-    SOURCES
-        vax_cpu.c
-        vax_cpu1.c
-        vax_fpa.c
-        vax_cis.c
-        vax_octa.c
-        vax_cmode.c
-        vax_mmu.c
-        vax_sys.c
-        vax_syscm.c
-        vax860_stddev.c
-        vax860_sbia.c
-        vax860_abus.c
-        vax780_uba.c
-        vax7x0_mba.c
-        vax_uw.c
-        vax860_syslist.c
-        vax_dmf.c
-        vax_combo_lib.c
-        ${PDP11D}/pdp11_rl.c
-        ${PDP11D}/pdp11_rq.c
-        ${PDP11D}/pdp11_ts.c
-        ${PDP11D}/pdp11_dz.c
-        ${PDP11D}/pdp11_lp.c
-        ${PDP11D}/pdp11_tq.c
-        ${PDP11D}/pdp11_xu.c
-        ${PDP11D}/pdp11_ry.c
-        ${PDP11D}/pdp11_cr.c
-        ${PDP11D}/pdp11_rp.c
-        ${PDP11D}/pdp11_tu.c
-        ${PDP11D}/pdp11_hk.c
-        ${PDP11D}/pdp11_vh.c
-        ${PDP11D}/pdp11_dmc.c
-        ${PDP11D}/pdp11_dup.c
-        ${PDP11D}/pdp11_td.c
-        ${PDP11D}/pdp11_tc.c
-        ${PDP11D}/pdp11_rk.c
-        ${PDP11D}/pdp11_io_lib.c
-        ${PDP11D}/pdp11_ch.c
-    INCLUDES
-        ${CMAKE_CURRENT_SOURCE_DIR}
-        ${PDP11D}
-    DEFINES
-        VM_VAX
-        VAX_860
     FEATURE_FULL64
     USES_AIO
     BUILDROMS
