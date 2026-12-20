@@ -26,6 +26,19 @@
 
    rq           MSCP disk controller
 
+   20-Dec-26    Ulli    Known issues 10, 12, 13: an MSCP AVAILABLE with
+                        spin-down that unloads a removable medium now
+                        ends like a DETACH (attention pending cleared,
+                        realism state reset); the LBN plausibility check
+                        documented as covered by the range checks; HELP
+                        RQ names the controller type it is set to;
+                        known issue 26: SET RQn UNIT=p takes a plug number
+                        that only a disabled unit holds (the disabled
+                        unit gets the old number in exchange); known
+                        issue 50: a controller whose type was never set
+                        follows the bus of the PDP-11 model (UDA50A on a
+                        Unibus CPU, RQDX3/RQDX1 on a Qbus CPU) at every
+                        reset instead of keeping the type of the first one
    18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET KDB BI=b);
                         the node is BI * 16 + node, its interrupt request
                         bit BI_REQ_SET/CLR (vax_bi.h)
@@ -1445,6 +1458,8 @@ t_stat kdb_show_node (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat kdb_show_node_nl (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 #endif
 t_stat rq_set_plug (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+static t_bool rq_ctype_auto[RQ_NUMCT + 1];              /* type chosen by rq_reset */
+                                                        /* (not set by hand) */
 t_stat rq_show_plug (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat rq_set_drives (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 t_stat rq_show_type (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
@@ -2480,8 +2495,13 @@ if ((uptr = rq_getucb (cp, lu))) {                      /* unit exist? */
             if (rq_avl_spins_down (uptr))               /* realism: RA60, RC25 */
                 rq_spin_down (uptr);                    /* spin down, pack stays */
             }
-        else
-            sim_disk_unload (uptr);
+        else {
+            sim_disk_unload (uptr);                     /* SIMH/VHD: detaches */
+            if (!(uptr->flags & UNIT_ATT)) {            /* gone: end as rq_detach */
+                uptr->flags = uptr->flags & ~UNIT_ATP;  /* does (known issue 10) */
+                rq_rlz_detach (uptr);
+                }
+            }
         }
     else if ((mdf & MD_SPD) && sim_sound_enabled () &&  /* realism: fixed RA drive */
              (rq_spindle_owner (uptr) != NULL) &&       /* or the RCF25 of an RC25 */
@@ -2776,7 +2796,9 @@ if (bc & 1)                                             /* odd byte cnt? */
     return (ST_HST | SB_HST_OC);
 if (bc & 0xF0000000)                                    /* 'reasonable' bc? */
     return (ST_CMD | I_BCNT);
-// if (lbn & 0xF0000000) return (ST_CMD | I_LBN);       /* 'reasonable' lbn? */
+/* No separate "reasonable LBN" test (known issue 12): any LBN at or beyond
+   maxlbn is caught below (beyond the RCT copy: invalid LBN), and an LBN
+   below maxlbn plus at most 2^28 / 512 blocks cannot overflow 32 bits */
 if (lbn >= maxlbn) {                                    /* accessing RCT? */
     if (lbn >= (maxlbn + drv_tab[dtyp].rcts))           /* beyond copy 1? */
         return (ST_CMD | I_LBN);                        /* lbn err */
@@ -3637,9 +3659,10 @@ return SCPE_OK;
 
 t_stat rq_set_plug (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
-int32 plug;
+int32 plug, old;
 uint32 i;
 t_stat r;
+UNIT *holder;
 DEVICE *dptr = find_dev_from_unit (uptr);
 
 if (cptr == NULL)
@@ -3649,12 +3672,28 @@ if ((r != SCPE_OK) || (plug > 65534))
     return sim_messagef (SCPE_ARG, "Invalid Unit Plug Number: %s\n", cptr);
 if (uptr->unit_plug == plug)
     return SCPE_OK;
-for (i=0; i < dptr->numunits - 2; i++)
-    if (dptr->units[i].unit_plug == plug)
+holder = NULL;
+for (i=0; i < dptr->numunits - 2; i++) {
+    if (dptr->units[i].unit_plug != plug)
+        continue;
+    if (!(dptr->units[i].flags & UNIT_DIS))             /* an enabled unit has it */
         return sim_messagef (SCPE_ARG, "Unit Plug %d Already In Use on %s\n", plug, sim_uname (&dptr->units[i]));
-if (sim_sound_enabled ())                               /* realism: RC25 pair numbers */
-    return rq_rlz_set_plug (uptr, (uint32) plug);
+    holder = &dptr->units[i];                           /* a disabled unit: it gets */
+    }                                                   /* our number (issue 26) */
+old = uptr->unit_plug;
+if (holder != NULL)
+    holder->unit_plug = old;
+if (sim_sound_enabled ()) {                             /* realism: RC25 pair numbers */
+    r = rq_rlz_set_plug (uptr, (uint32) plug);
+    if ((r != SCPE_OK) && (holder != NULL))             /* refused: undo the exchange */
+        holder->unit_plug = plug;
+    if ((r == SCPE_OK) && (holder != NULL))
+        sim_printf ("%s: disabled %s takes unit plug %d\n", sim_uname (uptr), sim_uname (holder), old);
+    return r;
+    }
 uptr->unit_plug = plug;
+if (holder != NULL)
+    sim_printf ("%s: disabled %s takes unit plug %d\n", sim_uname (uptr), sim_uname (holder), old);
 return SCPE_OK;
 }
 
@@ -3721,9 +3760,15 @@ if (val < 0)
     return SCPE_ARG;
 if (RQ_IS_KDB (cp))                                     /* fixed type */
     return sim_messagef (SCPE_NOFNC, "The KDB is a KDB50; its type cannot be changed\n");
-if (sim_sound_enabled ())                               /* realism: units follow */
-    return rq_rlz_set_ctype (uptr, val);
+if (sim_sound_enabled ()) {                             /* realism: units follow */
+    t_stat r = rq_rlz_set_ctype (uptr, val);
+
+    if (r == SCPE_OK)
+        rq_ctype_auto[uptr->cnum] = FALSE;              /* set by hand */
+    return r;
+    }
 cp->ctype = val;
+rq_ctype_auto[uptr->cnum] = FALSE;                      /* set by hand */
 return SCPE_OK;
 }
 
@@ -3808,9 +3853,11 @@ if (cidx < 0)                                           /* not found??? */
     return SCPE_IERR;
 cp = rq_ctxmap[cidx];                                   /* get context */
 cp->cnum = cidx;                                        /* init index */
-if (cp->ctype == DEFAULT_CTYPE)
-    cp->ctype = (UNIBUS    ? UDA50A_CTYPE :
-                 MICROVAX1 ? RQDX1_CTYPE : RQDX3_CTYPE);
+if ((cp->ctype == DEFAULT_CTYPE) || rq_ctype_auto[cidx]) {  /* never set by hand: */
+    cp->ctype = (UNIBUS    ? UDA50A_CTYPE :         /* the bus's default, at every */
+                 MICROVAX1 ? RQDX1_CTYPE : RQDX3_CTYPE);    /* reset (a PDP-11 */
+    rq_ctype_auto[cidx] = TRUE;                     /* model change can change the */
+    }                                               /* bus: known issue 50) */
 
 sim_sound_register_enable_check (&rq_rlz_enable_check);/* SET REALISM ENABLED rules */
 if (!plugs_inited ) {
@@ -5256,7 +5303,7 @@ if (dptr == &kdb_dev) {
 else
 #endif
     {
-    fprintf (st, "UDA50A MSCP Disk Controller (%s)\n\n", dptr->name);
+    fprintf (st, "%s (%s)\n\n", rq_description (dptr), dptr->name);
     fprintf (st, "The simulator implements four MSCP disk controllers, RQ, RQB, RQC, RQD.\n");
     fprintf (st, "Initially, RQB, RQC, and RQD are disabled.  Each RQ controller simulates\n");
     fprintf (st, "an MSCP disk controller with four drives.  The MSCP controller type can be\n");

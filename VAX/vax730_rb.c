@@ -26,6 +26,8 @@
 
    rb           RB730 - RB02/RB80 disk controller
 
+   20-Dec-2026  Ulli    Known issue 6: the seek with disk address FFFFFFFF
+                        documented (kept: no head motion)
    07-Nov-2026  Ulli    At most one RB80 (the IDC connects one R80 and up to
                         three RL02, EK-RB730-TD-001 figure 3-2)
    07-Nov-2026  Ulli    Help: seek sounds fall back to sound/default_disk
@@ -670,7 +672,12 @@ if (func == RBCS_SEEK) {                                /* seek? */
     if (uptr->SIP == 0) {
         sim_debug(DBG_CMD, &rb_dev, "Seek, CYL=%d, TRK=%d, SECT=%d\n", GET_CYL(rbda), GET_TRACK(rbda), GET_SECT(rbda));
         uptr->SIP = 1;
-        if ((uint32)rbda == 0xFFFFFFFF) swait = rb_swait;
+        if ((uint32)rbda == 0xFFFFFFFF) swait = rb_swait;   /* no head motion: VMS's */
+                                                    /* DQDRIVER issues it in error */
+                                                    /* recovery after GET STATUS and */
+                                                    /* then repeats the transfer at */
+                                                    /* the same place (seen with VMS */
+                                                    /* V3.5, known issue 6) */
         else {
             curr = GET_CYL (uptr->TRK);                     /* current cylinder */
             newc = GET_CYL (rbda);                          /* offset */
