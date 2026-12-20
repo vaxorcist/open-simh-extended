@@ -27,7 +27,9 @@
                         single unit (SET TS LOCKED) applies it to that unit, as
                         HELP <dev> SET lists it (known issue 35); SEND refuses
                         a command longer than its buffers instead of overflowing
-                        them ("stack smashing detected", known issue 83)
+                        them ("stack smashing detected", known issue 83); a
+                        master Remote Console's BOOT or RUN queues the
+                        throttle and the buffer flush again (known issue 197)
    01-Dec-26    Ulli    SET of an extended item that has a SET name but neither a
                         SET routine nor a value (a display-only item such as
                         SET DMC0 QUEUES) says "Non-settable parameter" instead of
@@ -9441,8 +9443,22 @@ else
         if (*cptr != 0)                                 /* should be end (no arguments allowed) */
             return sim_messagef (SCPE_2MARG, "CONTINUE command takes no arguments\n");
 
-if (sim_switches & SIM_SW_HIDE)                         /* Setup only for Remote Console Mode */
+if (sim_switches & SIM_SW_HIDE) {                       /* Setup only for Remote Console Mode */
+    /* A master Remote Console (a frontpanel program) runs BOOT and RUN as
+       this setup only, then resumes the run it paused for the command
+       (sim_console.c, sim_rem_con_poll), so the code below, which starts
+       the run-time events, is not reached.  But sim_run_boot_prep emptied
+       the event queue, which removed the throttle and the periodic buffer
+       flush: queue them again here (BOOT and RUN only: GO and CONTINUE
+       leave the queue alone), or a throttled simulator runs unthrottled
+       after a Remote Console BOOT or RUN (known issue 197; the same as
+       cimulligan patch 5) */
+    if ((flag == RU_RUN) || (flag == RU_BOOT)) {        /* only these reset the queue */
+        sim_activate_after (&sim_flush_unit, sim_flush_interval * 1000000);/* periodic buffer flushing */
+        sim_throt_sched ();                             /* set throttle */
+        }
     return SCPE_OK;
+    }
 
 /* Sound: RUN and BOOT switch the system power on (starting sound, then the
    running loop).  GO, CONTINUE, STEP and NEXT never change the power state,

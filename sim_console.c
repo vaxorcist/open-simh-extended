@@ -23,6 +23,11 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   20-Dec-26    Ulli    Register sampling: the DITHER percentage of a COLLECT
+                        setup is stored and dithers the interval around its
+                        value (it was never stored, and the formula gave the
+                        variation alone), and the first sample comes after
+                        the new interval, not the old one (known issue 199)
    30-Nov-22    RMS     Made definitions of sim_os_fd_isatty consistent (Dave Bryan)
    27-Sep-22    RMS     Removed MacOS "Classic" and OS/2 support
                         Added sim_ttisatty
@@ -1196,6 +1201,8 @@ else {
     tptr = strcpy (gbuf, "STOP");                   /* Start from a clean slate */
     sim_rem_collect_cmd_setup (rem->line, &tptr);
     rem->smp_sample_interval = cycles;
+    rem->smp_sample_dither_pct = dither_pct;        /* (known issue 199) */
+    event_time = cycles;                            /* the new interval */
     rem->smp_reg_count = 0;
     while (cptr && *cptr) {
         const char *comma = strchr (cptr, ',');
@@ -1286,8 +1293,8 @@ else {
         sim_rem_collect_cmd_setup (line, &cptr);/* Cleanup mess */
         return stat;
         }
-    if (rem->smp_sample_dither_pct)
-        event_time = (((rand() % (2 * rem->smp_sample_dither_pct)) - rem->smp_sample_dither_pct) * event_time) / 100;
+    if (rem->smp_sample_dither_pct)                 /* interval +/- dither % */
+        event_time = event_time + (((rand() % (2 * rem->smp_sample_dither_pct + 1)) - rem->smp_sample_dither_pct) * event_time) / 100;
     sim_activate (&rem_con_smp_smpl_units[rem->line], event_time);
     }
 *iptr = cptr;
@@ -1369,8 +1376,8 @@ sim_debug (DBG_SAM, &sim_remote_console, "sim_rem_con_smp_collect_svc(line=%" SI
 if (rem->smp_sample_interval && (rem->smp_reg_count != 0)) {
     int32 event_time = rem->smp_sample_interval;
 
-    if (rem->smp_sample_dither_pct)
-        event_time = (((rand() % (2 * rem->smp_sample_dither_pct)) - rem->smp_sample_dither_pct) * event_time) / 100;
+    if (rem->smp_sample_dither_pct)                 /* interval +/- dither % */
+        event_time = event_time + (((rand() % (2 * rem->smp_sample_dither_pct + 1)) - rem->smp_sample_dither_pct) * event_time) / 100;
     sim_rem_collect_registers (rem);
     sim_activate (uptr, event_time);                    /* reschedule */
     }
