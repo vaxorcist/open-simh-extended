@@ -30,6 +30,8 @@
    todr         TODR clock
    tmr          interval timer
 
+   20-Dec-2026  Ulli    Console RL02: the drive status has the RL02 bit (known
+                        issue 53)
    01-Dec-2026  Ulli    HELP TODR ATTACH, HELP CS ATTACH (attach help routines) (HELP/SHOW audit)
    26-Dec-2012  MB      First Version
    12-Nov-2026  Ulli    Console RL02 (CS): realism mode (SET SOUND
@@ -1402,7 +1404,8 @@ switch (rlcs_state) {
                                                         /* brushes and heads home */
                         rlcs_mp = RLDS_BHO | ((st == SND_SPIN_UP) ? 1 : ((st == SND_SPIN_DOWN) ? 7 : RLDS_LOAD));
                         }
-                    cso_buf = rlcs_mp;
+                    rlcs_mp = rlcs_mp | RLDS_RL02;      /* the console drive is an */
+                    cso_buf = rlcs_mp;                  /* RL02 (known issue 53) */
                     rlcs_sts_reg = RL_CSR;              /* MP on next read */
                     break;
                 }
