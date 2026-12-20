@@ -31,7 +31,8 @@
    tmr          interval timer
 
    20-Dec-2026  Ulli    Console RL02: the drive status has the RL02 bit (known
-                        issue 53)
+                        issue 53); a new cartridge image gets its bad block
+                        table without a question (known issue 52)
    01-Dec-2026  Ulli    HELP TODR ATTACH, HELP CS ATTACH (attach help routines) (HELP/SHOW audit)
    26-Dec-2012  MB      First Version
    12-Nov-2026  Ulli    Console RL02 (CS): realism mode (SET SOUND
@@ -43,6 +44,7 @@
 */
 
 #include "vax_defs.h"
+#include "sim_disk.h"
 #include "sim_tmxr.h"
 #include "sim_sound.h"
 
@@ -1484,8 +1486,8 @@ else
 if ((p = sim_fsize (uptr->fileref)) == 0) {             /* new disk image? */
     if (uptr->flags & UNIT_RO)                          /* if ro, done */
         return SCPE_OK;
-    return pdp11_bad_block (uptr, RL_NUMSC, RL_NUMWD);
-    }
+    return sim_disk_pdp11_bad_block_new (uptr, RL_NUMSC, RL_NUMWD);  /* (no question: */
+    }                                                   /* known issue 52) */
 return SCPE_OK;
 }
 

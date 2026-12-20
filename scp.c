@@ -23,6 +23,11 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   20-Dec-26    Ulli    SET <dev> of a unit-only extended item on a device with a
+                        single unit (SET TS LOCKED) applies it to that unit, as
+                        HELP <dev> SET lists it (known issue 35); SEND refuses
+                        a command longer than its buffers instead of overflowing
+                        them ("stack smashing detected", known issue 83)
    01-Dec-26    Ulli    SET of an extended item that has a SET name but neither a
                         SET routine nor a value (a display-only item such as
                         SET DMC0 QUEUES) says "Non-settable parameter" instead of
@@ -5491,6 +5496,10 @@ t_bool after_set = FALSE;
 t_stat r;
 SEND *snd;
 
+if ((cptr != NULL) && (strlen (cptr) >= CBUFSIZE))      /* the glyphs are copied into */
+    return sim_messagef (SCPE_ARG, "SEND string too long (%d characters, at most %d): "
+                         "split it into several SENDs\n",   /* buffers of CBUFSIZE */
+                         (int) strlen (cptr), CBUFSIZE - 1); /* (known issue 83) */
 GET_SWITCHES (cptr);                                    /* get switches */
 tptr = get_glyph (cptr, gbuf, ',');
 if (sim_isalpha(gbuf[0]) && (strchr (gbuf, ':'))) {
@@ -6118,6 +6127,12 @@ while (*cptr != 0) {                                    /* do all mods */
         if ((mptr->mstring) &&                          /* match string */
             (MATCH_CMD (gbuf, mptr->mstring) == 0)) {   /* matches option? */
             if (mptr->mask & MTAB_XTD) {                /* extended? */
+                if ((((lvl & mptr->mask) & ~MTAB_XTD) == 0) &&  /* a unit item named */
+                    (lvl == MTAB_VDV) && (mptr->mask & MTAB_VUN) && /* at a device of */
+                    (dptr->numunits == 1)) {            /* one unit: for that unit, */
+                    lvl = MTAB_VUN;                     /* as HELP lists it (known */
+                    uptr = dptr->units;                 /* issue 35) */
+                    }
                 if (((lvl & mptr->mask) & ~MTAB_XTD) == 0)
                     return SCPE_ARG;
                 if ((lvl == MTAB_VUN) && (uptr->flags & UNIT_DIS))

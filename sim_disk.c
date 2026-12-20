@@ -29,6 +29,10 @@
    as well as OS-specific direct hardware access.
 
    25-Jan-11    MP      Initial Implementation
+   20-Dec-26    Ulli    A newly created image gets the DEC standard bad block
+                        table without the "Overwrite last track?" question,
+                        which ATTACH -N answered No (known issue 52):
+                        sim_disk_pdp11_bad_block_new
 
 Public routines:
 
@@ -3085,8 +3089,8 @@ if ((created) && (!copied)) {
         sim_messagef (SCPE_OK, "%s: Initialized To Sector Address %u sectors.  100%% complete.       \n", sim_uname (uptr), (uint32)total_sectors);
         free (init_buf);
         }
-    if (pdp11tracksize)
-        sim_disk_pdp11_bad_block (uptr, pdp11tracksize, sector_size/sizeof(uint16));
+    if (pdp11tracksize)                                 /* a new image: no question */
+        sim_disk_pdp11_bad_block_new (uptr, pdp11tracksize, sector_size/sizeof(uint16));
     }
 if (sim_switches & SWMASK ('K')) {
     t_stat r = SCPE_OK;
@@ -3685,6 +3689,22 @@ return SCPE_OK;
         sta     =       status code
 */
 
+static t_bool sim_disk_bb_new = FALSE;                  /* a new image: no question */
+
+/* The bad block table of an image this run has just created (known issue
+   52): there is nothing on the last track to overwrite, so no question
+   (which a -N switch, meaning "new file" to ATTACH, answered No) */
+
+t_stat sim_disk_pdp11_bad_block_new (UNIT *uptr, int32 sec, int32 wds)
+{
+t_stat r;
+
+sim_disk_bb_new = TRUE;
+r = sim_disk_pdp11_bad_block (uptr, sec, wds);
+sim_disk_bb_new = FALSE;
+return r;
+}
+
 t_stat sim_disk_pdp11_bad_block (UNIT *uptr, int32 sec, int32 wds)
 {
 struct disk_context *ctx = (struct disk_context *)uptr->disk_ctx;
@@ -3704,7 +3724,7 @@ if ((dptr = find_dev_from_unit (uptr)) == NULL)
     return SCPE_NOATT;
 if (uptr->flags & UNIT_RO)
     return SCPE_RO;
-if (!get_yn ("Overwrite last track? [N]", FALSE))
+if (!sim_disk_bb_new && !get_yn ("Overwrite last track? [N]", FALSE))
     return SCPE_OK;
 if ((buf = (uint16 *) malloc (wds * sizeof (uint16))) == NULL)
     return SCPE_MEM;
