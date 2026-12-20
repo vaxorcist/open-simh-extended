@@ -20,6 +20,12 @@
    CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */
 
+/* 20-Dec-26  Ulli  ATTACH refuses an image of odd size, whose last word
+                    was read a byte beyond the buffer (known issue 104).
+                    The byte order needs no change: attach_unit reads the
+                    image with sim_fread in 16-bit items, which takes them
+                    as little-endian words on any host */
+
 #include "pdp11_defs.h"
 
 t_stat rom_ex (t_value *vptr, t_addr addr, UNIT *uptr, int32 sw);
@@ -171,6 +177,10 @@ sim_switches |= SWMASK ('Q');
 uptr->capac = sim_fsize_name (cptr);
 if (uptr->capac == 0)
     return SCPE_OPENERR;
+if (uptr->capac & 1)                            /* words: the buffer would end a */
+    return sim_messagef (SCPE_ARG,              /* byte short of the last word */
+                         "ROM image size must be even (%u bytes)\n",  /* (issue 104) */
+                         (uint32) uptr->capac);
 r = attach_unit (uptr, cptr);
 if (r != SCPE_OK)
     return r;
