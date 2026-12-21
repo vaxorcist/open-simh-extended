@@ -27,6 +27,10 @@
    tto          terminal output
    clk          100Hz and TODR clock
 
+   22-Dec-26    Ulli    Interrupt requests through STD_INT_REQ, STD_SET_INT
+                        and STD_CLR_INT, the model's own requests where its
+                        int_req is a bus adapter's (VAX 6000: the DWBUA's);
+                        int_req, SET_INT and CLR_INT by default
    01-Dec-26    Ulli    HELP CLK ATTACH (attach help routine) (HELP/SHOW audit)
    18-Apr-12    RMS     Revised TTI to use clock coscheduling and
                         remove IORESET bug
@@ -79,6 +83,15 @@
 
 #include "vax_defs.h"
 #include "sim_tmxr.h"
+
+/* The interrupt requests of these devices: the model's int_req, unless the
+   model keeps the CPU's own requests apart (vax6000_defs.h) */
+
+#if !defined (STD_INT_REQ)
+#define STD_INT_REQ     int_req
+#define STD_SET_INT(dv) SET_INT(dv)
+#define STD_CLR_INT(dv) CLR_INT(dv)
+#endif
 
 #define TTICSR_IMP      (CSR_DONE + CSR_IE)             /* terminal input */
 #define TTICSR_RW       (CSR_IE)
@@ -143,7 +156,7 @@ UNIT tti_unit = { UDATA (&tti_svc, UNIT_IDLE|TT_MODE_8B, 0), TMLN_SPD_9600_BPS }
 REG tti_reg[] = {
     { HRDATAD (BUF,     tti_unit.buf,         16, "last data item processed") },
     { HRDATAD (CSR,          tti_csr,         16, "control/status register") },
-    { FLDATAD (INT, int_req[IPL_TTI],  INT_V_TTI, "interrupt pending flag") },
+    { FLDATAD (INT, STD_INT_REQ[IPL_TTI],  INT_V_TTI, "interrupt pending flag") },
     { FLDATAD (ERR,          tti_csr,  CSR_V_ERR, "error flag (CSR<15>)") },
     { FLDATAD (DONE,         tti_csr, CSR_V_DONE, "device done flag (CSR<7>)") },
     { FLDATAD (IE,           tti_csr,   CSR_V_IE, "interrupt enable flag (CSR<6>)") },
@@ -182,7 +195,7 @@ UNIT tto_unit = { UDATA (&tto_svc, TT_MODE_8B, 0), SERIAL_OUT_WAIT };
 REG tto_reg[] = {
     { HRDATAD (BUF,     tto_unit.buf,          8, "last data item processed") },
     { HRDATAD (CSR,          tto_csr,         16, "control/status register") },
-    { FLDATAD (INT, int_req[IPL_TTO],  INT_V_TTO, "interrupt pending flag") },
+    { FLDATAD (INT, STD_INT_REQ[IPL_TTO],  INT_V_TTO, "interrupt pending flag") },
     { FLDATAD (ERR,          tto_csr,  CSR_V_ERR, "error flag (CSR<15>)") },
     { FLDATAD (DONE,         tto_csr, CSR_V_DONE, "device done flag (CSR<7>)") },
     { FLDATAD (IE,           tto_csr,   CSR_V_IE, "interrupt enable flag (CSR<6>)") },
@@ -221,7 +234,7 @@ UNIT clk_unit = { UDATA (&clk_svc, UNIT_IDLE+UNIT_FIX, sizeof(TOY)), CLK_DELAY }
 
 REG clk_reg[] = {
     { HRDATAD (CSR,                          clk_csr,        16, "control/status register") },
-    { FLDATAD (INT,                 int_req[IPL_CLK], INT_V_CLK, "interrupt pending flag") },
+    { FLDATAD (INT,                 STD_INT_REQ[IPL_CLK], INT_V_CLK, "interrupt pending flag") },
     { FLDATAD (IE,                           clk_csr,  CSR_V_IE, "interrupt enable flag (CSR<6>)") },
     { DRDATAD (TODR,                        todr_reg,        32, "time-of-day register"), PV_LEFT },
     { FLDATAD (BLOW,                       todr_blow,         0, "TODR battery low indicator") },
@@ -286,7 +299,7 @@ int32 t = tti_unit.buf;                                 /* char + error */
 if (tti_csr & CSR_DONE) {                               /* Input pending ? */
     tti_csr = tti_csr & ~CSR_DONE;                      /* clr done */
     tti_unit.buf = tti_unit.buf & 0377;                 /* clr errors */
-    CLR_INT (TTI);
+    STD_CLR_INT (TTI);
     sim_activate_after_abs (&tti_unit, tti_unit.wait);  /* check soon for more input */
     }
 return t;
@@ -300,7 +313,7 @@ return (tto_csr & TTOCSR_IMP);
 void iccs_wr (int32 data)
 {
 if ((data & CSR_IE) == 0)
-    CLR_INT (CLK);
+    STD_CLR_INT (CLK);
 if (data & CSR_DONE)                                    /* Interrupt Acked? */
     sim_rtcn_tick_ack (20, TMR_CLK);                    /* Let timers know */
 clk_csr = (clk_csr & ~CLKCSR_RW) | (data & CLKCSR_RW);
@@ -310,9 +323,9 @@ return;
 void rxcs_wr (int32 data)
 {
 if ((data & CSR_IE) == 0)
-    CLR_INT (TTI);
+    STD_CLR_INT (TTI);
 else if ((tti_csr & (CSR_DONE + CSR_IE)) == CSR_DONE)
-    SET_INT (TTI);
+    STD_SET_INT (TTI);
 tti_csr = (tti_csr & ~TTICSR_RW) | (data & TTICSR_RW);
 return;
 }
@@ -320,9 +333,9 @@ return;
 void txcs_wr (int32 data)
 {
 if ((data & CSR_IE) == 0)
-    CLR_INT (TTO);
+    STD_CLR_INT (TTO);
 else if ((tto_csr & (CSR_DONE + CSR_IE)) == CSR_DONE)
-    SET_INT (TTO);
+    STD_SET_INT (TTO);
 tto_csr = (tto_csr & ~TTOCSR_RW) | (data & TTOCSR_RW);
 return;
 }
@@ -331,7 +344,7 @@ void txdb_wr (int32 data)
 {
 tto_unit.buf = data & 0377;
 tto_csr = tto_csr & ~CSR_DONE;
-CLR_INT (TTO);
+STD_CLR_INT (TTO);
 sim_activate (&tto_unit, tto_unit.wait);
 return;
 }
@@ -363,7 +376,7 @@ tti_buftime = sim_os_msec ();
 uptr->pos = uptr->pos + 1;
 tti_csr = tti_csr | CSR_DONE;
 if (tti_csr & CSR_IE)
-    SET_INT (TTI);
+    STD_SET_INT (TTI);
 return SCPE_OK;
 }
 
@@ -372,7 +385,7 @@ t_stat tti_reset (DEVICE *dptr)
 tmxr_set_console_units (&tti_unit, &tto_unit);
 tti_unit.buf = 0;
 tti_csr = 0;
-CLR_INT (TTI);
+STD_CLR_INT (TTI);
 sim_activate (&tti_unit, tmr_poll);
 return SCPE_OK;
 }
@@ -417,7 +430,7 @@ if (c >= 0) {
     }
 tto_csr = tto_csr | CSR_DONE;
 if (tto_csr & CSR_IE)
-    SET_INT (TTO);
+    STD_SET_INT (TTO);
 uptr->pos = uptr->pos + 1;
 return SCPE_OK;
 }
@@ -426,7 +439,7 @@ t_stat tto_reset (DEVICE *dptr)
 {
 tto_unit.buf = 0;
 tto_csr = CSR_DONE;
-CLR_INT (TTO);
+STD_CLR_INT (TTO);
 sim_cancel (&tto_unit);                                 /* deactivate unit */
 return SCPE_OK;
 }
@@ -459,7 +472,7 @@ t_stat clk_svc (UNIT *uptr)
 int32 t;
 
 if (clk_csr & CSR_IE)
-    SET_INT (CLK);
+    STD_SET_INT (CLK);
 t = sim_rtcn_calb (clk_tps, TMR_CLK);                   /* calibrate clock */
 sim_activate_after (&clk_unit, 1000000/clk_tps);        /* reactivate unit */
 tmr_poll = t;                                           /* set tmr poll */
@@ -574,7 +587,7 @@ t_stat clk_reset (DEVICE *dptr)
 int32 t;
 
 clk_csr = 0;
-CLR_INT (CLK);
+STD_CLR_INT (CLK);
 if (!sim_is_running) {                                  /* RESET (not IORESET)? */
     t = sim_rtcn_init_unit (&clk_unit, clk_unit.wait, TMR_CLK);/* init 100Hz timer */
     sim_activate_after (&clk_unit, 1000000/clk_tps);    /* activate 100Hz unit */

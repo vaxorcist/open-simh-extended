@@ -26,6 +26,8 @@
    nbi          NBI 0 and NBI 1: the NBIAs on the NMI and the NBIBs of
                 VAXBI 0-3
 
+   22-Dec-2026  Ulli    bi_host: the new bi_text entry (NULL, vax_bi.c's
+                        NBI heading)
    18-Dec-2026  Ulli    VAX 8820-8840 (phase 8): a third NBI (PBIA 2,
                         VAXBI 4 and 5), NICTRL<2>; nexus_req one word
                         per NBI
@@ -138,7 +140,8 @@ static void nbi_init (int32 n);
    the NBIBs of VAXBI 1-3 are node 0 of their VAXBI */
 
 const BI_HOST bi_host = {
-    NULL, 0, NULL, NULL, &nbi_node_text, &nbi_host_node, &nbi_bi_count
+    NULL, 0, NULL, NULL, &nbi_node_text, &nbi_host_node, &nbi_bi_count,
+    NULL                                                /* NBI heading: vax_bi.c's */
     };
 
 DEBTAB nbi_deb[] = {

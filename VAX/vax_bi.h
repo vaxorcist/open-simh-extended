@@ -195,6 +195,9 @@ typedef struct {
                                                         /* (NBIB) there, or NULL */
     int32       (*bi_count)(void);                      /* VAXBIs of the model now */
                                                         /* (NULL: BI_NUM) */
+    void        (*bi_text)(int32 bi, char *buf, size_t lnt); /* SHOW BI NODES heading */
+                                                        /* of VAXBI bi (NULL: VAX
+                                                           8800 NBI text) */
     } BI_HOST;
 
 /* Several VAXBIs (VAX 8800 family: up to 2 NBIs with 2 VAXBIs each): a BI
@@ -235,8 +238,11 @@ extern uint32 nexus_req[NEXUS_HLVL][BI_REQ_WORDS];
    b through the device's own SET NODE routine */
 
 #if (BI_NUM > 1)
+#if !defined (BI_HELP_BI)                               /* the model's text for */
+#define BI_HELP_BI      "VAXBI number of the device (b / 2 = NBI, b % 2 = its BI; 0-3, 8810-8840 0-5)"
+#endif                                                  /* SET dev BI=b */
 #define BI_MTAB_BI      { MTAB_XTD|MTAB_VDV|MTAB_VALR|MTAB_NMO, 0, "BI", "BI=b", \
-                          &bi_set_bi, &bi_show_bi, NULL, "VAXBI number of the device (b / 2 = NBI, b % 2 = its BI; 0-3, 8810-8840 0-5)" },
+                          &bi_set_bi, &bi_show_bi, NULL, BI_HELP_BI },
 #else
 #define BI_MTAB_BI
 #endif
