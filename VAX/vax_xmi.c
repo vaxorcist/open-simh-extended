@@ -25,6 +25,10 @@
 
    xmi          XMI bus: node table, node space, commander errors
 
+   22-Dec-2026  Ulli    xmi_wr_vmask (the bytes of a node register write),
+                        xmi_cmdr_err (a commander's error other than CNAK,
+                        such as a read error response from an adapter)
+                        (docs/VAX6000_plan.md, phase 3)
    21-Dec-2026  Ulli    First version (docs/VAX6000_plan.md, phase 2)
 
    See vax_xmi.h for what this module does and what the systems do.
@@ -37,6 +41,8 @@
 #define XMIDEB_ERR      0x02                            /* debug: NO ACKs */
 
 XMI_NODE *xmi_tab[XMI_NODES] = { NULL };                /* node ID -> node */
+uint32 xmi_wr_vmask = 0xFFFFFFFF;                       /* bytes of the write being */
+                                                        /* passed to a node's wr */
 
 t_stat xmi_reset (DEVICE *dptr);
 t_stat xmi_ex (t_value *vptr, t_addr exta, UNIT *uptr, int32 sw);
@@ -203,11 +209,14 @@ switch (ofs) {
         break;
 
     case XMI_XFADR:                                     /* read only */
-        if (!xn->cmdr)
+        if (!xn->cmdr) {
+            xmi_wr_vmask = vmask;
             return (xn->wr != NULL) && xn->wr (xn, ofs, val, lnt);
+            }
         break;
 
     default:
+        xmi_wr_vmask = vmask;                           /* the bytes written */
         return (xn->wr != NULL) && xn->wr (xn, ofs, val, lnt);
         }
 sim_debug (XMIDEB_REG, &xmi_dev, "node %X (%s) +%02X <- %08X (mask %08X)\n",
@@ -236,6 +245,16 @@ void xmi_cnak (XMI_NODE *cmdr, int32 cmd, int32 len, uint32 pa)
 {
 sim_debug (XMIDEB_ERR, &xmi_dev, "command NO ACK: command %X, length %d, address %08X\n",
            cmd, len, pa);
+xmi_cmdr_err (cmdr, XBER_CNAK, cmd, len, pa);
+}
+
+/* A commander's error (an XBER commander error bit, such as XBER_RER for
+   a read error response): the failing command and commander ID in XBER
+   and the length and address in XFADR, unless an earlier commander error
+   has locked them; then the error bit */
+
+void xmi_cmdr_err (XMI_NODE *cmdr, uint32 bit, int32 cmd, int32 len, uint32 pa)
+{
 if (cmdr == NULL)
     return;
 if ((cmdr->xber & XBER_CMDR_ERRS) == 0) {               /* status not locked: */
@@ -245,7 +264,7 @@ if ((cmdr->xber & XBER_CMDR_ERRS) == 0) {               /* status not locked: */
         ((cmd & XBER_M_FCMD) << XBER_V_FCMD);
     cmdr->xfadr = (((uint32) len & 3) << XFADR_V_FLN) | (pa & XFADR_ADDR);
     }
-cmdr->xber = cmdr->xber | XBER_CNAK;
+cmdr->xber = cmdr->xber | bit;
 }
 
 /* EXAMINE/DEPOSIT XMI <address>: node-space registers, longwords */
@@ -284,6 +303,8 @@ t_stat xmi_show_config (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
 int32 i, n = 0;
 
+build_dib_tab ();                                       /* the table as configured */
+                                                        /* now (SET dev BI=b) */
 for (i = XMI_NODE_MIN; i <= XMI_NODE_MAX; i++) {
     XMI_NODE *xn = xmi_tab[i];
 

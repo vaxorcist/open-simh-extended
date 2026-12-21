@@ -24,6 +24,9 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    VAX 6000: bi_host.bi_text for the SHOW BI NODES
+                        heading of each VAXBI (the DWMBA's XMI node); the
+                        DWMBA/B's device type 2107 in SHOW BI NODES
    18-Dec-2026  Ulli    VAX 8820-8840: six VAXBIs; bi_host.bi_count (the
                         model's VAXBIs: SET dev BI=b limited, a device on
                         a VAXBI the model lacks breaks the rules);
@@ -498,6 +501,7 @@ switch (t) {
     case 0x010B: return "CIBCI CI adapter";
     case 0x010E: return "KDB50 disk controller";
     case 0x010F: return "DEBNT Ethernet adapter";
+    case 0x2107: return "DWMBA/B (XMI-VAXBI adapter)";
     case 0x410F: return "DEBNA Ethernet adapter";
     default:
         break;
@@ -518,7 +522,11 @@ for (node = 0; node < NEXUS_NUM; node++) {
     if ((bi >= bi_count ()) || !bi_present (bi))       /* VAXBI not there */
         continue;
     if (BI_NEXUS_NODE (node) == 0) {                    /* a VAXBI's first node */
-        if (BI_NUM > 1)
+        if ((BI_NUM > 1) && (bi_host.bi_text != NULL)) {    /* the model's heading */
+            bi_host.bi_text (bi, extra, sizeof (extra));
+            fprintf (st, "VAXBI %d (%s) nodes:\n", bi, extra);
+            }
+        else if (BI_NUM > 1)
             fprintf (st, "VAXBI %d (NBI %d, BI %d) nodes:\n", bi, bi >> 1, bi & 1);
         else
             fprintf (st, "VAXBI nodes:\n");

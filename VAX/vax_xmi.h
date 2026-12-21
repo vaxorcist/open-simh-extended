@@ -23,6 +23,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    xmi_wr_vmask, xmi_cmdr_err (phase 3)
    21-Dec-2026  Ulli    First version (docs/VAX6000_plan.md, phase 2,
                         decision D-7: general enough for later XMI options)
 
@@ -37,7 +38,8 @@
    - node space: 512 KB per node at 2180 0000 + node * 8 0000; the
      registers every node has (XDEV at +0, XBER at +4, XFADR at +8 for
      commanders) are handled here, all others by the node's own rd/wr
-     routines;
+     routines (a node's wr gets the written data in place; xmi_wr_vmask
+     says which bytes were written);
    - the commander's error status: a transaction that no node answers
      (no node at that slot, or a register the node does not have) ends
      in a command NO ACK; the commander's XBER gets CNAK, the failing
@@ -47,8 +49,9 @@
    - SHOW XMI, and EXAMINE/DEPOSIT XMI <address> for node space (SCP's
      EXAMINE of the CPU only reaches memory).
 
-   Not yet here (later phases of docs/VAX6000_plan.md): INTR/IDENT with
-   destination masks, IVINTR, NRST self-test timing, I/O adapter space.
+   Not here: INTR/IDENT with destination masks and IVINTR are the
+   system's (vax6000_ka.c, vax6000_xbi.c), I/O adapter space the
+   adapters' (vax6000_xbi.c); NRST self-test timing is not modelled.
 
    All XMI facts are from EK-620AA-TM-001 (page numbers are the manual's);
    facts only, in our own words.
@@ -189,6 +192,8 @@ uint32 xmi_xber_rd (XMI_NODE *xn);
 t_bool xmi_rd (uint32 pa, uint32 *val);
 t_bool xmi_wr (uint32 pa, uint32 val, int32 lnt);
 void xmi_cnak (XMI_NODE *cmdr, int32 cmd, int32 len, uint32 pa);
+void xmi_cmdr_err (XMI_NODE *cmdr, uint32 bit, int32 cmd, int32 len, uint32 pa);
+extern uint32 xmi_wr_vmask;                             /* bytes of a node write */
 int32 xmi_fcid (XMI_NODE *cmdr);
 t_stat xmi_show_config (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 
