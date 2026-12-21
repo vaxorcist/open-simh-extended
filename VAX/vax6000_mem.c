@@ -25,6 +25,7 @@
 
    mem          MS62A memory modules
 
+   21-Dec-2026  Ulli    Memory nodes in DEC's order A, 9, 8, ... (EK-620AA-MG-001)
    21-Dec-2026  Ulli    First version (docs/VAX6000_plan.md, phase 2)
 
    The MS62A (DEC: EK-620AA-TM-001, chapter 4; page numbers are that
@@ -52,11 +53,13 @@
    SEADR is kept and read back, but does not move memory.  Interlock
    reads are not modelled (no interlock flag is ever set).
 
-   Decided by Claude, for review (the manual leaves it to the console):
-   - the modules sit at XMI nodes 9, A, 8, 7, 6, 5, B, C in this order
-     (memory may use nodes 2-D, table 1-2; this leaves 1-4 for CPUs and
-     D, E for the first DWMBAs);
-   - MCTL1 RAM type <17:16> 0, MEMVAL <14> set (memory has been written).
+   The modules sit at XMI nodes A, 9, 8, 7, 6, 5, B, C in this order, the
+   order DEC prescribes (EK-620AA-MG-001, VAX 6200 Options and
+   Maintenance, table 4-1).
+
+   Decided by Claude, for review (the manuals leave it to the console):
+   - MCTL1 RAM type <17:16> 0 (the MS62A uses 1 Mbit DRAMs; the code for
+     them is not given), MEMVAL <14> set (memory has been written).
 */
 
 #include "vax_defs.h"
@@ -95,8 +98,8 @@ typedef struct {
     uint32      tcy;
     } MS62A_CTX;
 
-static const int32 mem_node_tab[MEM_NUM] = {            /* see above */
-    0x9, 0xA, 0x8, 0x7, 0x6, 0x5, 0xB, 0xC
+static const int32 mem_node_tab[MEM_NUM] = {            /* table 4-1 */
+    0xA, 0x9, 0x8, 0x7, 0x6, 0x5, 0xB, 0xC
     };
 
 MS62A_CTX ms62a[MEM_NUM];
@@ -320,7 +323,7 @@ t_stat mem_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cpt
 {
 fprintf (st, "MS62A memory modules (MEM)\n\n");
 fprintf (st, "Each 32MB of memory (SET CPU 32M to 256M) is one MS62A module with its\n");
-fprintf (st, "own XMI node: the first at node 9, then A, 8, 7, 6, 5, B, C.  The modules\n");
+fprintf (st, "own XMI node: the first at node A, then 9, 8, 7, 6, 5, B, C.  The modules\n");
 fprintf (st, "answer their XMI registers (XDEV 4001, XBER, SEADR, MCTL1, MECER, MECEA,\n");
 fprintf (st, "MCTL2, TCY, interlock flags); module n has memory from n * 32MB.\n\n");
 fprintf (st, "   sim> SET CPU 128M\n");
