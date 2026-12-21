@@ -40,6 +40,7 @@
 
    Modification history:
 
+   21-Dec-26    Ulli    bi_mem_wl: write one longword of physical memory
    15-Nov-26    Ulli/Claude  First version (moved from vax_dmb.c)
 */
 
@@ -76,6 +77,17 @@ t_bool bi_mem_rl (uint32 pa, uint32 *val)
 if (!ADDR_IS_MEM (pa))
     return FALSE;
 *val = M[pa >> 2];
+return TRUE;
+}
+
+/* Write one longword of physical memory (pa longword aligned); FALSE if no
+   memory answers there.  Used by a port that fills in fields of a host
+   data structure itself (the DEBNA's adapter fields in its PQB). */
+t_bool bi_mem_wl (uint32 pa, uint32 val)
+{
+if (!ADDR_IS_MEM (pa))
+    return FALSE;
+M[pa >> 2] = val;
 return TRUE;
 }
 

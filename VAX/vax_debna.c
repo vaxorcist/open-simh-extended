@@ -27,6 +27,9 @@
                       structures as a host driver uses them (interface facts
                       only; no code taken)
      VMS V4.7 ETDRIVER: traced where the above leave a point open
+     ULTRIX V2.0 sys/vaxbi/bvp_ni.h: the NI part of the PQB, including the
+                      adapter fields the port fills in (ad_max_dg ...
+                      ad_hw_vers[3] at PQB+10C-127)
      VMS V5.5 ETDRIVER: no message free queue (entry length 0), free queue
                       lengths set after INIT (17-Nov-26, known issues 74);
                       immediate datagrams, the frame in the queue entry
@@ -81,6 +84,15 @@
 
    Modification history:
 
+   21-Dec-26    Ulli    SET ET HWVERSION=h (0-FFFF, default 0): the port
+                        writes h into bits <31:16> of the PQB's first
+                        hardware version longword (PQB+11C, ULTRIX's
+                        ad_hw_vers[0]) at INIT; ULTRIX V2.0 warns "aie
+                        revision level 0 out of date (MUST be 100 or
+                        greater)" when it is below 100 (hex).  The value a
+                        real DEBNA writes there is not documented (known
+                        issue 213); 0 keeps the former behaviour: nothing
+                        is written
    18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET ET BI=b);
                         the node is BI * 16 + node, its interrupt request
                         bit BI_REQ_SET/CLR (vax_bi.h)
@@ -177,6 +189,9 @@
 #define PQB_SPTLEN      0xE4
 #define PQB_GPT         0xE8                    /* global page table (virtual) */
 #define PQB_GPTLEN      0xEC
+#define PQB_HWVERS      0x11C                   /* adapter: hardware version 0
+                                                   (ULTRIX bvp_ni.h ad_hw_vers[0];
+                                                   ULTRIX checks <31:16>) */
 
 /* Free queue block: per queue a quadword (entry length, unused), then the
    queue header */
@@ -321,6 +336,8 @@ static uint32 et_qe_max = QE_SIZE;              /* longest entry */
 static uint32 et_bdt_va;                        /* buffer descriptor table */
 static uint32 et_nbdt;
 static uint32 et_veclvl;                        /* from the PQB */
+static uint32 et_hwvers = 0;                    /* SET ET HWVERSION=h: written to
+                                                   PQB+11C <31:16> at INIT if not 0 */
 static uint32 et_vector;                        /* derived */
 static uint32 et_ipl = ET_IPL_DEF;
 static t_bool et_irq;                           /* interrupt requested */
@@ -380,6 +397,8 @@ static t_stat et_set_node (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 static t_stat et_show_node (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat et_set_mac (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 static t_stat et_show_mac (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+static t_stat et_set_hwvers (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+static t_stat et_show_hwvers (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static void et_port_instr (void);
 static void et_work_cmdq (int32 q);
 static t_bool et_load_fq_len (void);
@@ -414,6 +433,7 @@ REG et_reg[] = {
     { HRDATAD (VBDT,     et_bdt_va,      32, "buffer descriptor table, virtual") },
     { DRDATAD (NBDT,     et_nbdt,        16, "buffer descriptors") },
     { HRDATAD (VECLVL,   et_veclvl,      16, "vector and level from the PQB") },
+    { HRDATAD (HWVERS,   et_hwvers,      16, "hardware version written to PQB+11C <31:16>") },
     { HRDATAD (VECTOR,   et_vector,      16, "interrupt vector") },
     { HRDATAD (IPL,      et_ipl,          5, "interrupt level") },
     { FLDATAD (IRQ,      et_irq,          0, "interrupt request") },
@@ -439,6 +459,8 @@ MTAB et_mod[] = {
     BI_MTAB_BI                                          /* VAX 8800: SET ET BI=b */
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "MAC", "MAC=xx:xx:xx:xx:xx:xx",
       &et_set_mac, &et_show_mac, NULL, "Ethernet hardware address" },
+    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "HWVERSION", "HWVERSION=h",
+      &et_set_hwvers, &et_show_hwvers, NULL, "hardware version for the PQB (hex 0-FFFF, default 0)" },
     { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "ETH", NULL,
       NULL, &eth_show, NULL, "Show the host's Ethernet interfaces" },
     { 0 }
@@ -882,6 +904,9 @@ if (!et_load_fq_len ())                         /* entry lengths */
 if (!bi_mem_rl (pa + PQB_VECLVL, &w))
     return FALSE;
 et_veclvl = w & 0xFFFF;
+if ((et_hwvers != 0) &&                         /* adapter field: hardware version */
+    !bi_mem_wl (pa + PQB_HWVERS, et_hwvers << 16))  /* (0: not written, as before) */
+    return FALSE;
 et_vector = (et_veclvl >> 2) & 0x3FFC;          /* <15:2> vector, <1:0> level */
 et_ipl = 0x13 + (et_veclvl & 3);                /* 1-3 = BR4-BR6 (VMS: 2, vector 15C */
 if (et_ipl < IPL_HMIN)                          /* = BR5 slot of node 7) */
@@ -1549,6 +1574,29 @@ fprintf (st, "MAC=%s", buf);
 return SCPE_OK;
 }
 
+/* SET ET HWVERSION=h: the hardware version the port writes into bits <31:16>
+   of PQB+11C at INIT (hex 0-FFFF; 0 = not written) */
+
+static t_stat et_set_hwvers (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+t_stat r;
+uint32 v;
+
+if (cptr == NULL)
+    return SCPE_ARG;
+v = (uint32) get_uint (cptr, 16, 0xFFFF, &r);
+if (r != SCPE_OK)
+    return r;
+et_hwvers = v;
+return SCPE_OK;
+}
+
+static t_stat et_show_hwvers (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+fprintf (st, "HWVERSION=%X", et_hwvers);
+return SCPE_OK;
+}
+
 /* Help */
 
 const char *et_description (DEVICE *dptr)
@@ -1573,6 +1621,7 @@ fprintf (st, "   sim> SET ET ENABLE\n");
 fprintf (st, "   sim> SET ET NODE=7                 (BI node 0-15, default 7; in the\n");
 fprintf (st, "                                      realism mode above the KLESI-B's)\n");
 fprintf (st, "   sim> SET ET MAC=08:00:2B:12:34:56  (hardware address, before ATTACH)\n");
+fprintf (st, "   sim> SET ET HWVERSION=100          (hex 0-FFFF, default 0; see below)\n");
 fprintf (st, "   sim> ATTACH ET <interface>         (as for XU and XQ, see HELP ET ATTACH)\n\n");
 fprintf (st, "Two simulators can be connected without a host interface, e.g.\n\n");
 fprintf (st, "   sim> ATTACH ET udp:5001:localhost:5002\n\n");
@@ -1589,6 +1638,12 @@ fprintf (st, "no UDP partner yet) is not reported as a send failure: frames are 
 fprintf (st, "as on a cable with nobody listening.  Not simulated: the DEBNK's TK50\n");
 fprintf (st, "port, booting from the network (BOOT ET; a real 8200 uses its console\n");
 fprintf (st, "EEPROM boot program ET, SIMH's built-in VMB has no DEBNA driver).\n\n");
+fprintf (st, "HWVERSION: at INIT the port writes this value into bits <31:16> of\n");
+fprintf (st, "PQB+11C, the first of the adapter's hardware version longwords in its\n");
+fprintf (st, "port queue block.  ULTRIX checks it and warns \"aie revision level 0 out\n");
+fprintf (st, "of date (MUST be 100 or greater)\" when it is below 100 (hex); VMS does\n");
+fprintf (st, "not use it.  The value a real DEBNA writes there is not documented.  With\n");
+fprintf (st, "the default 0 nothing is written into the PQB.\n\n");
 fprint_set_help (st, dptr);
 fprint_show_help (st, dptr);
 fprint_reg_help (st, dptr);
