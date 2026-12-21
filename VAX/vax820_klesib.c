@@ -26,6 +26,9 @@
 
    tb           KLESI-B VAXBI tape adapter
 
+   22-Dec-26    Ulli    The BIIC's starting/ending address registers hold
+                        the window's VAXBI address (BI_WINADDR; VAX 6000:
+                        VMS adds the DWMBA's adapter space to it)
    18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET TB BI=b);
                         the node is BI * 16 + node, its interrupt request
                         bit BI_REQ_SET/CLR (vax_bi.h)
@@ -535,8 +538,8 @@ kb_biic.csr = (1u << BICSR_V_IF) | BICSR_STS | (node & BICSR_NODE);
 kb_biic.ber = 0;
 kb_biic.eicr = 0;
 kb_biic.idest = 0;
-kb_biic.sa = WINADDR (node);
-kb_biic.ea = WINADDR (node) + WINSIZE;
+kb_biic.sa = BI_WINADDR (node);                         /* VAXBI address */
+kb_biic.ea = BI_WINADDR (node) + WINSIZE;
 kb_biic.uiic = BIICR_EXV;
 kb_biic.gpr0 = BIGPR0_UPU;
 kb_winbase = (dptr->flags & DEV_DIS) ? 0 : WINADDR (node);

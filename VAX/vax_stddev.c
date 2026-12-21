@@ -30,7 +30,9 @@
    22-Dec-26    Ulli    Interrupt requests through STD_INT_REQ, STD_SET_INT
                         and STD_CLR_INT, the model's own requests where its
                         int_req is a bus adapter's (VAX 6000: the DWBUA's);
-                        int_req, SET_INT and CLR_INT by default
+                        int_req, SET_INT and CLR_INT by default; a model's
+                        halt character (STD_HALT_CHAR, VAX 6000: CTRL/P)
+                        halts like BREAK
    01-Dec-26    Ulli    HELP CLK ATTACH (attach help routine) (HELP/SHOW audit)
    18-Apr-12    RMS     Revised TTI to use clock coscheduling and
                         remove IORESET bug
@@ -366,6 +368,13 @@ if ((tti_csr & CSR_DONE) &&                             /* input still pending a
      return SCPE_OK;
 if ((c = sim_poll_kbd ()) < SCPE_KFLAG)                 /* no char or error? */
     return c;
+#if defined (STD_HALT_CHAR)                             /* a halt character (VAX */
+if (!(c & SCPE_BREAK) && ((c & 0xFF) == STD_HALT_CHAR) && /* 6000: CTRL/P), console */
+    sysd_hlt_enb ()) {                                  /* not secure: halt; the */
+    hlt_pin = 1;                                        /* console takes it */
+    return SCPE_OK;
+    }
+#endif
 if (c & SCPE_BREAK) {                                   /* break? */
     if (sysd_hlt_enb ())                                /* if enabled, halt */
         hlt_pin = 1;
