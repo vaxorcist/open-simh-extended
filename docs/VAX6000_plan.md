@@ -34,9 +34,9 @@ Before any value goes into code it is checked on the page image (Ulli's rule); t
 | Model | CPU module | XMI protocol / caches | Address mode | VAXBI adapter | Platform |
 |---|---|---|---|---|---|
 | 6200 (6210-6240) | KA62A (CVAX, 1 KB I-cache + 256 KB write-through) | write-through | 30-bit | DWMBA | XMI-1 cabinet |
-| 6300 | KA62B: module T2011-YA (the KA62A is T2011), XDEV type 8001 as the KA62A, revision 8002 in every SHOW CONFIGURATION of EK-620AC-OM-003; with MS62A and DWMBA (no register-level manual) | write-through (same module family) | 30-bit | DWMBA | XMI-1 |
-| 6400 | KA64A (Rigel; **no manual here**) | ? | 30-bit | DWMBA | XMI-1; also XMI-2 with the H7242 inhibit cable (platform guide 1-8) |
-| 6500 | KA65A (**no manual here**) | ? | 30-bit (platform guide 2-12) | ? | needs +3.3 V? (platform guide 1-2: "required voltage for later model processors") |
+| 6300 | KA62B: module T2011-YA (the KA62A is T2011), XDEV type 8001 as the KA62A, revision 8002 in every SHOW CONFIGURATION of EK-620AC-OM-003; with MS62A and DWMBA (no register-level manual) | ? (not read yet) | 30-bit | DWMBA | XMI-1 |
+| 6400 | KA64A (Rigel; XDEV 8082; service manual EK-624EA-MG-001 here, **no register-level manual**) | ? | 30-bit | DWMBA | XMI-1; also XMI-2 with the H7242 inhibit cable (platform guide 1-8) |
+| 6500 | KA65A (XDEV 8080; service manual EK-650EA-MG-001 here, **no register-level manual**) | ? | 30-bit (platform guide 2-12) | ? | needs +3.3 V? (platform guide 1-2: "required voltage for later model processors") |
 | 6600 | KA66A (NVAX, write-back B-cache) | **write-back** ("two XMI protocols ... cannot be mixed", 600 guide 2-54; platform guide 2-2) | 32-bit (I/O at E000 0000) | DWMBB, DWMVA | XMI-2 |
 
 So the 6600 is **not** an XMI-1 model: it uses the ownership-read/disown-write protocol, MS65A memory and 32-bit addresses. It is left out of this plan (D-1). The 6300/6400/6500 need their own manuals (D-9).
