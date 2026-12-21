@@ -26,6 +26,9 @@
 
    uba                  DWBUA Unibus adapter
 
+   22-Dec-26    Ulli    The BIIC's starting/ending address registers hold
+                        the window's VAXBI address (BI_WINADDR; VAX 6000:
+                        VMS adds the DWMBA's adapter space to it)
    18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET UBA BI=b);
                         the node is BI * 16 + node, its interrupt request
                         bit BI_REQ_SET/CLR (vax_bi.h)
@@ -1006,8 +1009,8 @@ uba_biic.csr = (1u << BICSR_V_IF) | BICSR_STS | (uba_node () & BICSR_NODE);
 uba_biic.ber = 0;
 uba_biic.eicr = 0;
 uba_biic.idest = 0;
-uba_biic.sa = uba_winbase;
-uba_biic.ea = uba_winbase + WINSIZE;
+uba_biic.sa = BI_WINADDR (uba_node ());           /* VAXBI address */
+uba_biic.ea = BI_WINADDR (uba_node ()) + WINSIZE;
 uba_biic.uiic = BIICR_EXV;
 uba_biic.gpr0 = BIGPR0_UPU;
 return SCPE_OK;
@@ -1039,8 +1042,8 @@ for (i = 0; i < IPL_HLVL; i++)                          /* no request on the old
 uba_dib.ba = (uint32) node;
 uba_winbase = WINADDR (uba_node ());
 uba_biic.csr = (uba_biic.csr & ~BICSR_NODE) | ((uint32) node & BICSR_NODE);
-uba_biic.sa = uba_winbase;
-uba_biic.ea = uba_winbase + WINSIZE;
+uba_biic.sa = BI_WINADDR (uba_node ());           /* VAXBI address */
+uba_biic.ea = BI_WINADDR (uba_node ()) + WINSIZE;
 uba_eval_int ();
 return SCPE_OK;
 }

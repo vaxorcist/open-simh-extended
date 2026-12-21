@@ -229,6 +229,9 @@ extern uint32 nexus_req[NEXUS_HLVL][BI_REQ_WORDS];
                                                         /* BI, <3:0> node) */
 #define BI_NEXUS_BI(x)  ((x) >> 4)                      /* nexus -> BI number */
 #define BI_NEXUS_NODE(x) ((x) & 0xF)                    /* nexus -> node on its BI */
+#if !defined (BI_WINADDR)                               /* a node window's VAXBI */
+#define BI_WINADDR(x)   WINADDR (x)                     /* address (the BIIC's SADR) */
+#endif                                                  /* = the CPU's (VAX 8200) */
 #if !defined (NEXUS_NODEADDR)
 #define NEXUS_NODEADDR(x) (REGBASE + ((x) << REG_V_NEXUS))
 #endif
