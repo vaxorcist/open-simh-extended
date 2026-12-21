@@ -33,7 +33,10 @@
                         int_req, SET_INT and CLR_INT by default; a model's
                         halt character (STD_HALT_CHAR, VAX 6000: CTRL/P)
                         halts like BREAK; STD_CLK_TICK, a model's hook at
-                        every clock tick
+                        every clock tick; STD_VEC, the vectors of the
+                        console and clock DIBs (VAX 6000: 0, the KA62A
+                        returns them itself, so they do not clash with
+                        Unibus vectors behind the DWBUA)
    01-Dec-26    Ulli    HELP CLK ATTACH (attach help routine) (HELP/SHOW audit)
    18-Apr-12    RMS     Revised TTI to use clock coscheduling and
                         remove IORESET bug
@@ -86,6 +89,17 @@
 
 #include "vax_defs.h"
 #include "sim_tmxr.h"
+
+/* STD_VEC (v): the vector put into the console and clock DIBs.  A model whose
+   CPU returns these SCB offsets itself (VAX 6000) defines STD_NO_DIB_VEC; the
+   DIBs then have no vector, and the DIB conflict check does not compare them
+   with Unibus vectors that use the same numbers behind a bus adapter. */
+
+#if defined (STD_NO_DIB_VEC)
+#define STD_VEC(v)      0
+#else
+#define STD_VEC(v)      (v)
+#endif
 
 /* The interrupt requests of these devices: the model's int_req, unless the
    model keeps the CPU's own requests apart (vax6000_defs.h) */
@@ -152,7 +166,7 @@ extern int32 fault_PC;
    tti_reg      TTI register list
 */
 
-DIB tti_dib = { 0, 0, NULL, NULL, 1, IVCL (TTI), SCB_TTI, { NULL } };
+DIB tti_dib = { 0, 0, NULL, NULL, 1, IVCL (TTI), STD_VEC (SCB_TTI), { NULL } };
 
 UNIT tti_unit = { UDATA (&tti_svc, UNIT_IDLE|TT_MODE_8B, 0), TMLN_SPD_9600_BPS };
 
@@ -191,7 +205,7 @@ DEVICE tti_dev = {
    tto_reg      TTO register list
 */
 
-DIB tto_dib = { 0, 0, NULL, NULL, 1, IVCL (TTO), SCB_TTO, { NULL } };
+DIB tto_dib = { 0, 0, NULL, NULL, 1, IVCL (TTO), STD_VEC (SCB_TTO), { NULL } };
 
 UNIT tto_unit = { UDATA (&tto_svc, TT_MODE_8B, 0), SERIAL_OUT_WAIT };
 
@@ -231,7 +245,7 @@ DEVICE tto_dev = {
    clk_reg      CLK register list
 */
 
-DIB clk_dib = { 0, 0, NULL, NULL, 1, IVCL (CLK), SCB_INTTIM, { NULL } };
+DIB clk_dib = { 0, 0, NULL, NULL, 1, IVCL (CLK), STD_VEC (SCB_INTTIM), { NULL } };
 
 UNIT clk_unit = { UDATA (&clk_svc, UNIT_IDLE+UNIT_FIX, sizeof(TOY)), CLK_DELAY };/* 100Hz */
 
