@@ -1,8 +1,10 @@
-open-simh-extended/tests/vax6000_phase2/README.txt  v1
+open-simh-extended/tests/vax6000_phase2/README.txt  v2
 
 Phase 2 of docs/VAX6000_plan.md: the skeleton vax6000 simulator (VAX 6210,
 one KA62A, MS62A memory, the XMI bus).  Branch vax6000, commits 503441d
-(vax_xmi.c, on ssc-shared too) and 6767be8.  Run each test with
+(vax_xmi.c, on ssc-shared too), 6767be8 and 47d3c44 (MS62A modules in
+DEC's slot order A, 9, 8, ...; nodes.ini v2 reads node 9 for the second
+module).  All tests rerun after 47d3c44 with the same results.  Run each test with
 
     vax6000 <test>.ini
 

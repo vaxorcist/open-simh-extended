@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/VAX6000_plan.md  v5, 2026-12-21 (v5: phase 2 done, section 12: skeleton vax6000, shared XMI module, patches 42 v2 and 43 v1; decisions taken by Claude listed for review; v4: phase 1 done, section 11: shared SSC, branch ssc-shared, patch 42 v1; v3: phase 0 done, section 10; details in docs/VAX6000_console_design.md v1; branches and the notes branch decided by Claude on Ulli's request; v2: Ulli's decisions D-1..D-11 recorded in section 9; v1: first plan for the VAX 6000 XMI-1 family, beginning with the VAX 6200; from EK-620AA-TM-001, EK-600EA-TM-001, EK-660EA-TM-001 and the fork's integration branch) -->
-# VAX 6000 (XMI-1) simulator: implementation plan (v5)
+<!-- open-simh-extended/docs/VAX6000_plan.md  v6, 2026-12-21 (v6: Ulli sent 12 more manuals, 13 files (section 1); MS62A slot order from EK-620AA-MG-001 (commit 47d3c44, patch 43 v2); KA62B facts; review item 1 settled; v5: phase 2 done, section 12: skeleton vax6000, shared XMI module, patches 42 v2 and 43 v1; decisions taken by Claude listed for review; v4: phase 1 done, section 11: shared SSC, branch ssc-shared, patch 42 v1; v3: phase 0 done, section 10; details in docs/VAX6000_console_design.md v1; branches and the notes branch decided by Claude on Ulli's request; v2: Ulli's decisions D-1..D-11 recorded in section 9; v1: first plan for the VAX 6000 XMI-1 family, beginning with the VAX 6200; from EK-620AA-TM-001, EK-600EA-TM-001, EK-660EA-TM-001 and the fork's integration branch) -->
+# VAX 6000 (XMI-1) simulator: implementation plan (v6)
 
 Plan for a new simulator of the VAX 6000 family on the XMI bus in `vaxorcist/open-simh-extended`, beginning with the VAX 6200 (KA62A, "Calypso"). Phases 0, 1 and 2 are done (sections 10-12): the `vax6000` simulator runs one KA62A with MS62A memory on the XMI; no console, BOOT or I/O adapter yet. Decisions **D-n** (section 9) are Ulli's.
 
@@ -11,6 +11,22 @@ Plan for a new simulator of the VAX 6000 family on the XMI bus in `vaxorcist/ope
 | EK-600EA-TM-001, VAX 6000 Platform Technical User's Guide (May 1991, 275 pp.) | ch. 1 (PDF pp. 17-30), contents, the start of ch. 2 (cache protocols) and 2.2 (30-/32-bit addressing, PDF pp. 42-48). **Not read:** the rest of ch. 2 (XMI-2 transactions), ch. 3 (DWMBB), ch. 4 |
 | EK-660EA-TM-001, VAX 6000 Model 600 System Technical User's Guide (Jan 1992, 414 pp.) | contents, ch. 1 (PDF pp. 18-28), 2.1.3, the start of 2.6 (XMI interface); searched for platform/protocol terms. **Not read otherwise** |
 
+Sent by Ulli on 2026-12-21 evening (D-9), text layers extracted with page marks; **so far only searched** (SHOW CONFIGURATION examples, KA62B, configuration rules), read: EK-620AA-MG-001 sections 2.2 (self-test display), 3.2 and 3.4 (KA62A placement, boot processor), 4.2 and 4.5-4.6 (MS62A placement, interleave), 5.3 (DWMBA placement), page images of 2-4, 4-4, 4-5, 5-9:
+
+| Material | Pages | Note |
+|---|---|---|
+| EK-620AA-MG-001, VAX 6200 Options and Maintenance (May 1988) | 292 | two copies: one with a text layer (`_O`), one scanned only |
+| EK-620AC-OM-003, VAX 6300 / VAX Fileserver 6300 Owner's Manual (May 1989) | 202 | console commands, SHOW CONFIGURATION examples with the KA62B |
+| EK-600EB-OM-002, VAX 6000 Series Owner's Manual | 241 | console commands (Model 500 era) |
+| EK-624EA-MG-001, VAX 6000 Models 300 and 400 Service Manual | 299 | KA64A; XMI-1/XMI-2 configurations |
+| EK-650EA-MG-001, VAX 6000 Model 500 Service Manual; EK-650EA-HR-001, Model 500 Mini-Reference | 249, 169 | KA65A |
+| EK-660EA-MG-001, Model 600 Service Manual; EK-660EA-HR-001, Model 600 Mini-Reference | 295, 147 | KA66A (not XMI-1) |
+| EK-600EA-MG-001, VAX 6000 Platform Service Manual | 170 | |
+| EK-600EB-IN-002, VAX 6000 Series Installation Guide; EK-60BIA-IN-001, Installing the VAXBI Option | 199, 59 | |
+| EK-650EB-UP-002, VAX 6000 XMI Conversion Manual | 91 | XMI-1 to XMI-2 |
+
+Not in the set: a technical user's guide for the KA62B, KA64A or KA65A (the register-level manuals), and the VAX 6200 Owner's Manual (EK-620AA-OM); the 6300 Owner's Manual covers the same console.
+
 Before any value goes into code it is checked on the page image (Ulli's rule); the values the first phases need were checked in phase 0 (`docs/VAX6000_console_design.md` section 8). DEC copyright: facts only, in our own words; nothing from the manuals goes into the fork.
 
 ## 2. Which models are "XMI-1"
@@ -18,7 +34,7 @@ Before any value goes into code it is checked on the page image (Ulli's rule); t
 | Model | CPU module | XMI protocol / caches | Address mode | VAXBI adapter | Platform |
 |---|---|---|---|---|---|
 | 6200 (6210-6240) | KA62A (CVAX, 1 KB I-cache + 256 KB write-through) | write-through | 30-bit | DWMBA | XMI-1 cabinet |
-| 6300 | KA62B (a faster KA62A according to a classiccmp mailing-list post, unchecked; **no manual here**) | ? | 30-bit | DWMBA | XMI-1 |
+| 6300 | KA62B: module T2011-YA (the KA62A is T2011), XDEV type 8001 as the KA62A, revision 8002 in every SHOW CONFIGURATION of EK-620AC-OM-003; with MS62A and DWMBA (no register-level manual) | write-through (same module family) | 30-bit | DWMBA | XMI-1 |
 | 6400 | KA64A (Rigel; **no manual here**) | ? | 30-bit | DWMBA | XMI-1; also XMI-2 with the H7242 inhibit cable (platform guide 1-8) |
 | 6500 | KA65A (**no manual here**) | ? | 30-bit (platform guide 2-12) | ? | needs +3.3 V? (platform guide 1-2: "required voltage for later model processors") |
 | 6600 | KA66A (NVAX, write-back B-cache) | **write-back** ("two XMI protocols ... cannot be mixed", 600 guide 2-54; platform guide 2-2) | 32-bit (I/O at E000 0000) | DWMBB, DWMVA | XMI-2 |
@@ -199,8 +215,8 @@ EHKAA, the CVAX hardware core test the MicroVAX 3900 uses, passes on the vax6000
 All passed: `xmi_nxm.ini` (6 steps), `halt.ini` (5), `nodes.ini` (6: a VMB-like walk of the 16 node spaces with machine checks on the empty ones, at 64 MB 3 nodes, at 256 MB 9), `intr.ini`, `save.ini` + `restore.ini` across processes; vax-diag EHKAA; build with `-Werror`, `gcc -Wall -Wextra` on the new files without warnings; CMake configure and build of vax6000; vax-diag of `vax` (MicroVAX 3900) and `vax8800` unchanged. Not tested: a halt by BREAK on the console (vax_stddev.c's code path, as on the 3900).
 
 ### Decided by Claude, for review (the manual does not say; all easy to change)
-1. The CPU is XMI node 1; the MS62A modules sit at nodes 9, A, 8, 7, 6, 5, B, C in this order (memory may use 2-D; 1-4 stay for CPUs, D and E for the first DWMBAs). Ulli: does the 6200 Owner's Manual (D-9) say how DEC configured them?
-2. XDEV revisions 0; SYSTYPE 0200 0001 (KA62A, console revision 0, license ID 1; `DEPOSIT KA SYSTYPE` changes it); CSR2 gate array revision 0; MCTL1 RAM type 0.
+1. ~~The CPU is XMI node 1; the MS62A modules sit at nodes 9, A, 8, ...~~ **Settled by EK-620AA-MG-001:** processors from slot 1 up (3.2), memory in the order A, 9, 8, 7, 6, 5, B, C (table 4-1; phase 2 had 9 and A swapped, fixed in commit 47d3c44), DWMBAs in the order D, E, C, B, 1, 2 (table 5-4, for phase 3/6).
+2. XDEV revisions 0 (the manuals' SHOW CONFIGURATION examples show real values, e.g. MS62A 0001/0002, DWMBA/A 0001/0002, DWMBA/B 0007, KA62B 8002; none for a KA62A yet: to be set in phase 3/4); SYSTYPE 0200 0001 (KA62A, console revision 0, license ID 1; `DEPOSIT KA SYSTYPE` changes it); CSR2 gate array revision 0; MCTL1 RAM type 0.
 3. CSR1 reads console not secure (BREAK halts), STL 1 (no self-test loop), XMI AC LO deasserted, EEPROM update enabled, boot not disabled.
 4. The commander ID in XBER FCID is the node ID in <5:2> (the manual names the field, not its layout).
 5. XFADR length of a NO ACK: memory read hexword (cache fill), memory write octaword (write buffer), I/O longword.
@@ -214,3 +230,8 @@ All passed: `xmi_nxm.ini` (6 steps), `halt.ini` (5), `nodes.ini` (6: a VMB-like 
 - A slip of my own, caught by `intr.ini` before the commit: every KA62A context tied the SSC timer units to itself, so the timers served the last context; now only context 0's SSC owns them (phase 5: a unit pair per CPU).
 
 Next: phase 3 (DWMBA, one VAXBI, KDB50; INTR/IDENT with BVOR; DMA window; WE IVINTR from the adapter).
+
+### After Ulli's new manuals (2026-12-21 evening)
+- Memory order fixed (commit 47d3c44, patch `patches/opensimh_43_vax6000_v2.patch`; `tests/vax6000_phase2/nodes.ini` v2, all tests passed again, EHKAA passed).
+- The KA62B (6300) shows XDEV type 8001 as the KA62A: the 6300 is probably the same simulator with another SYSTYPE (VMS: system type 5, "9CI", phase 0) and revision; to be confirmed when a manual or VMS's code says more.
+- To read before phase 4: the console chapters of EK-620AC-OM-003 (commands, SHOW, SET, BOOT, the self-test display) and EK-620AA-MG-001 ch. 2-3; before phase 8: EK-624EA-MG-001 and EK-650EA-MG-001.

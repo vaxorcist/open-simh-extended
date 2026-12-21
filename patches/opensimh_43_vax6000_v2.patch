@@ -1,0 +1,2263 @@
+From 6767be8d93ee20b99b6c49cd588eba6da920f047 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 20:08:23 +0100
+Subject: [PATCH 1/2] VAX 6000: skeleton vax6000 simulator, one KA62A (VAX
+ 6210)
+
+Phase 2 of docs/VAX6000_plan.md (notes branch): the vax6000 simulator
+with the XMI bus (vax_xmi.c), one KA62A CPU and MS62A memory, from
+EK-620AA-TM-001 (VAX 6200 System Technical User's Guide).
+
+- vax6000_defs.h: address map, IPRs, interrupt levels, memory sizes
+  (SET CPU 32M-256M, one MS62A per 32 MB), MODEL=6210.
+- vax6000_ka.c (KA, NVR, EEPROM): the KA62A's private space (CSR1, the
+  console ROM page with SYSTYPE at 2004 0004, the EEPROM with CSR1
+  <9:8> byte writes, the SSC through vax_ssc.c, battery RAM, the IP and
+  WE IVINTR windows), its XMI node (XDEV 8001, XBER with NHALT, XFADR,
+  XGPR, CSR2), the IPRs of table 3-7, interrupts of table 3-1, the CVAX
+  machine check frame.  A read no XMI node answers is a machine check
+  (80/81) with CNAK in XBER and the address in XFADR; a write requests
+  MEMERR (IPL 1D, SCB 60); unanswered private space is an SSC bus
+  timeout.  No console yet (phase 4): a console halt stops the
+  simulator with SAVPC/SAVPSL loaded, CONTINUE resumes.
+- vax6000_mem.c (MEM): MS62A nodes at XMI nodes 9, A, 8, 7, 6, 5, B, C
+  with XDEV 4001, SEADR, MCTL1 (size), MECER, MECEA, MCTL2, TCY and the
+  interlock flags; SHOW CPU MEMORY.
+- vax6000_syslist.c: devices CPU, TLB, XMI, KA, NVR, EEPROM, MEM, CLK,
+  TTI, TTO (console terminal, interval timer and TODR of vax_stddev.c).
+- vax_defs.h: VAX_6000 selects vax6000_defs.h.
+- makefile, CMake (cmake/generate.py, packaging.py entry): vax6000.
+- vax-diag_test.ini: the VAX 6000 runs EHKAA (passed); EVKAA fails test
+  13 on the KA62A, which has no NICR/ICR.
+
+Tested (tests/vax6000_phase2, notes branch): EHKAA; NO ACK machine
+check with XBER/XFADR, locked status, MEMERR, SSC bus timeout; HALT
+and CONTINUE (HALT instruction, NHALT, CONHALT); a VMB-like walk of the
+16 node spaces at 64 MB and 256 MB; MS62A and KA62A registers, EEPROM,
+NVR, ROM write; interval timer, IP and WE IVINTR, SSC timer and console
+output interrupts; SAVE/RESTORE across processes; CMake build; vax and
+vax8800 vax-diag unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ VAX/CMakeLists.txt          |   30 +
+ VAX/tests/vax-diag_test.ini |    5 +
+ VAX/vax6000_defs.h          |  320 +++++++++
+ VAX/vax6000_ka.c            | 1213 +++++++++++++++++++++++++++++++++++
+ VAX/vax6000_mem.c           |  336 ++++++++++
+ VAX/vax6000_syslist.c       |   99 +++
+ VAX/vax_defs.h              |    2 +
+ cmake/simgen/packaging.py   |    1 +
+ cmake/simh-packaging.cmake  |    2 +-
+ makefile                    |   19 +-
+ 10 files changed, 2025 insertions(+), 2 deletions(-)
+ create mode 100644 VAX/vax6000_defs.h
+ create mode 100644 VAX/vax6000_ka.c
+ create mode 100644 VAX/vax6000_mem.c
+ create mode 100644 VAX/vax6000_syslist.c
+
+diff --git a/VAX/CMakeLists.txt b/VAX/CMakeLists.txt
+index d776554..3fe7abe 100644
+--- a/VAX/CMakeLists.txt
++++ b/VAX/CMakeLists.txt
+@@ -409,6 +409,36 @@ install(
+     COMPONENT vax_family)
+ 
+ 
++add_simulator(vax6000
++    SOURCES
++        vax_cpu.c
++        vax_cpu1.c
++        vax_fpa.c
++        vax_cis.c
++        vax_octa.c
++        vax_cmode.c
++        vax_mmu.c
++        vax_sys.c
++        vax_syscm.c
++        vax_stddev.c
++        vax_ssc.c
++        vax_xmi.c
++        vax6000_ka.c
++        vax6000_mem.c
++        vax6000_syslist.c
++    INCLUDES
++        ${CMAKE_CURRENT_SOURCE_DIR}
++        ${PDP11D}
++    DEFINES
++        VM_VAX
++        VAX_6000
++    FEATURE_FULL64
++    USES_AIO
++    BUILDROMS
++    LABEL VAX
++    PKG_FAMILY vax_family
++    TEST vax-diag)
++
+ add_simulator(vax730
+     SOURCES
+         vax_cpu.c
+diff --git a/VAX/tests/vax-diag_test.ini b/VAX/tests/vax-diag_test.ini
+index c54bc81..eb30703 100644
+--- a/VAX/tests/vax-diag_test.ini
++++ b/VAX/tests/vax-diag_test.ini
+@@ -81,6 +81,11 @@ else                  echof "\r\n*** PASSED - %SIM_NAME% Hardware Core Instructi
+ :DIAG_MICROVAX3900
+ :DIAG_VAXSTATION3100M30
+ :DIAG_VAXSTATION3100M38
++:DIAG_VAX6000
++# The VAX 6000 (KA62A) is a CVAX like the KA655: EHKAA.  EVKAA V8.0 fails on
++# it in test 13 (NICR/ICR), which the KA62A does not implement (EK-620AA-TM-001,
++# table 3-7: class 3, read as zero).  The Diagnostic Supervisor tests need
++# BOOT, which the VAX 6000 does not have yet.
+ echo Running Hardware Core Test (EHKAA)
+ if not exist ehkaa.exe echof "\r\nMISSING - Diagnostic '%~p0ehkaa.exe' is missing\n"; exit 1
+ load ehkaa.exe
+diff --git a/VAX/vax6000_defs.h b/VAX/vax6000_defs.h
+new file mode 100644
+index 0000000..70c1df9
+--- /dev/null
++++ b/VAX/vax6000_defs.h
+@@ -0,0 +1,320 @@
++/* vax6000_defs.h: VAX 6000 (XMI) model-specific definitions file
++
++   Copyright (c) 2026, Ulli (open-simh-extended); written by Claude
++   This module incorporates code from SimH, Copyright (c) 1998-2019,
++   Robert M Supnik (vaxmod_defs.h)
++
++   Permission is hereby granted, free of charge, to any person obtaining a
++   copy of this software and associated documentation files (the "Software"),
++   to deal in the Software without restriction, including without limitation
++   the rights to use, copy, modify, merge, publish, distribute, sublicense,
++   and/or sell copies of the Software, and to permit persons to whom the
++   Software is furnished to do so, subject to the following conditions:
++
++   The above copyright notice and this permission notice shall be included in
++   all copies or substantial portions of the Software.
++
++   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++   THE AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
++   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
++   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++   Except as contained in this notice, the name(s) of the author(s) shall not be
++   used in advertising or otherwise to promote the sale, use or other dealings
++   in this Software without prior written authorization from the author(s).
++
++   21-Dec-2026  Ulli    First version: VAX 6210, one KA62A (docs/VAX6000_plan.md,
++                        phase 2)
++
++   This file covers the VAX 6000 family on the XMI bus, beginning with the
++   VAX 6200 (KA62A CPU, MS62A memory; DEC: EK-620AA-TM-001, VAX 6200 System
++   Technical User's Guide; page numbers below are that manual's).
++
++   System memory map (2-12..2-15, figure 3-2, table 3-9)
++
++        0000 0000 - 1FFF FFFF           main memory (MS62A nodes, 512 MB space)
++        2000 0000                       CSR1 (KA62A, private)
++        2004 0000 - 2007 FFFF           console ROM (SYSTYPE at 2004 0004)
++        2008 0000 - 2008 7FFF           EEPROM
++        200C 0000 - 2013 FFFF           ROM and EEPROM again, not halt protected
++        2014 0000 - 2014 014F           SSC registers
++        2014 0400 - 2014 07FF           SSC battery RAM
++        2101 0000 - 2101 FFFF           interprocessor IVINTR generation
++        2102 0000 - 2102 FFFF           write error IVINTR generation
++        2180 0000 - 21FF FFFF           XMI node space (512 KB per node)
++        2200 0000 - 3FFF FFFF           XMI I/O adapter space (DWMBA, phase 3)
++
++   Private space (2000 0000 - 217F FFFF) belongs to each CPU and never goes
++   onto the XMI; everything else is an XMI transaction.
++*/
++
++#ifdef FULL_VAX                                         /* the KA62A's CVAX: the */
++#undef FULL_VAX                                         /* MicroVAX subset, as the */
++#endif                                                  /* KA655 (vaxmod_defs.h) */
++
++#ifdef CMPM_VAX                                         /* no compatibility mode */
++#undef CMPM_VAX
++#endif
++
++#ifndef _VAX_6000_DEFS_H_
++#define _VAX_6000_DEFS_H_       1
++
++/* Microcode constructs: the CVAX, as on the KA655 (vaxmod_defs.h) */
++
++#define CVAX_SID        (10 << 24)                      /* system ID: CVAX */
++#define CVAX_UREV       6                               /* ucode revision */
++#define CON_HLTPIN      0x0200                          /* external CPU halt */
++#define CON_PWRUP       0x0300                          /* powerup code */
++#define CON_HLTINS      0x0600                          /* HALT instruction */
++#define CON_BADPSL      0x4000                          /* invalid PSL flag */
++#define CON_MAPON       0x8000                          /* mapping on flag */
++#define MCHK_TBM_P0     0x05                            /* PPTE in P0 */
++#define MCHK_TBM_P1     0x06                            /* PPTE in P1 */
++#define MCHK_M0_P0      0x07                            /* PPTE in P0 */
++#define MCHK_M0_P1      0x08                            /* PPTE in P1 */
++#define MCHK_INTIPL     0x09                            /* invalid ireq */
++#define MCHK_READ       0x80                            /* read error (table 3-3); */
++#define MCHK_WRITE      0x82                            /* + 1 for SCB/PCB/SPTE */
++
++/* Machine specific IPRs (table 3-7): IPR 64-127 are reserved (reserved
++   operand fault) */
++
++#define MT_CADR         37
++#define MT_MCESR        38
++#define MT_MSER         39
++#define MT_CONPC        42                              /* SAVPC */
++#define MT_CONPSL       43                              /* SAVPSL */
++#define MT_IORESET      55
++#define MT_MAX          63                              /* last valid IPR */
++
++/* Memory system error register, cache disable register (CVAX) */
++
++#define MSER_HM         0x80                            /* hit/miss */
++#define CADR_RW         0xF3
++#define CADR_MBO        0x0C
++
++/* System models (SET CPU MODEL=): the last digit is the number of CPUs
++   (decision D-5).  Phase 2 builds one KA62A: the VAX 6210 */
++
++#define MOD_6210        0                               /* one KA62A */
++extern int32 sys_model;
++
++/* CPUs: up to 4 KA62As on a VAX 6200 (decision D-10, figure 1-6); this
++   phase runs one, context 0 */
++
++#define KA_NUM          4
++
++/* Memory: MS62A modules of 32 MB, up to 8 (256 MB, figure 1-6) */
++
++#define MS62A_SIZE      (1u << 25)                      /* 32 MB per module */
++#define MEM_NUM         8                               /* MS62A modules */
++#define MAXMEMWIDTH     28                              /* 256 MB */
++#define MAXMEMSIZE      (1 << MAXMEMWIDTH)
++#define MAXMEMWIDTH_X   28                              /* no extended memory */
++#define MAXMEMSIZE_X    (1 << MAXMEMWIDTH_X)
++#define INITMEMSIZE     (1 << 26)                       /* 64 MB: two modules */
++#define MEMSIZE         (cpu_unit.capac)
++#define ADDR_IS_MEM(x)  (((uint32) (x)) < MEMSIZE)
++#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 25), NULL,  "32M", &cpu_set_size, NULL, NULL, "Set Memory to 32M bytes (one MS62A)" },       \
++                        { UNIT_MSIZE, (2u << 25), NULL,  "64M", &cpu_set_size, NULL, NULL, "Set Memory to 64M bytes (two MS62A)" },       \
++                        { UNIT_MSIZE, (3u << 25), NULL,  "96M", &cpu_set_size, NULL, NULL, "Set Memory to 96M bytes (three MS62A)" },     \
++                        { UNIT_MSIZE, (4u << 25), NULL, "128M", &cpu_set_size, NULL, NULL, "Set Memory to 128M bytes (four MS62A)" },     \
++                        { UNIT_MSIZE, (5u << 25), NULL, "160M", &cpu_set_size, NULL, NULL, "Set Memory to 160M bytes (five MS62A)" },     \
++                        { UNIT_MSIZE, (6u << 25), NULL, "192M", &cpu_set_size, NULL, NULL, "Set Memory to 192M bytes (six MS62A)" },      \
++                        { UNIT_MSIZE, (7u << 25), NULL, "224M", &cpu_set_size, NULL, NULL, "Set Memory to 224M bytes (seven MS62A)" },    \
++                        { UNIT_MSIZE, (8u << 25), NULL, "256M", &cpu_set_size, NULL, NULL, "Set Memory to 256M bytes (eight MS62A)" },    \
++                        { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
++extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
++#define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL=6210",                              \
++                              &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" },
++
++/* KA62A private space (figure 3-2, table 3-9) */
++
++#define CSR1BASE        0x20000000                      /* CSR1 */
++#define ROMBASE         0x20040000                      /* console ROM */
++#define ROMAWIDTH       18                              /* 256 KB */
++#define ROMSIZE         (1u << ROMAWIDTH)
++#define ROMBASE2        0x200C0000                      /* the ROM, not halt protected */
++#define SYSTYPE_OFS     4                               /* SYSTYPE: ROM + 4 */
++#define EEPBASE         0x20080000                      /* EEPROM */
++#define EEPAWIDTH       15                              /* 32 KB */
++#define EEPSIZE         (1u << EEPAWIDTH)
++#define EEPBASE2        0x20100000                      /* the EEPROM, not halt protected */
++#define SSCBASE         0x20140000                      /* SSC registers */
++#define SSCSIZE         0x150
++#define NVRBASE         0x20140400                      /* SSC battery RAM */
++#define NVRAWIDTH       10                              /* 1 KB */
++#define NVRSIZE         (1u << NVRAWIDTH)
++#define IPIVBASE        0x21010000                      /* IP IVINTR generation */
++#define WEIVBASE        0x21020000                      /* WE IVINTR generation */
++#define IVSIZE          0x10000
++#define PRIVEND         0x21800000                      /* end of private space */
++
++/* Address tests the common code uses: everything that is not memory goes
++   to ReadReg/WriteReg (vax6000_ka.c) */
++
++#define ADDR_IS_IO(x)   (0)
++#define ADDR_IS_ROM(x)  (0)
++#define ADDR_IS_CDG(x)  (0)
++#define ADDR_IS_NVR(x)  (0)
++
++/* Machine specific reserved operand tests (mostly NOPs), as on the KA655 */
++
++#define ML_PA_TEST(r)
++#define ML_LR_TEST(r)
++#define ML_SBR_TEST(r)
++#define ML_PXBR_TEST(r)
++#define LP_AST_TEST(r)
++#define LP_MBZ84_TEST(r)
++#define LP_MBZ92_TEST(r)
++
++#define MT_AST_TEST(r)  if ((r) > AST_MAX) RSVD_OPND_FAULT(MT_AST_TEST)
++
++/* I/O modes (PDP-11 compatibility) */
++
++#define READ            0
++#define WRITE           (L_WORD)
++#define WRITEB          (L_BYTE)
++
++/* Common CSI flags */
++
++#define CSR_V_GO        0                               /* go */
++#define CSR_V_IE        6                               /* interrupt enable */
++#define CSR_V_DONE      7                               /* done */
++#define CSR_V_BUSY      11                              /* busy */
++#define CSR_V_ERR       15                              /* error */
++#define CSR_GO          (1u << CSR_V_GO)
++#define CSR_IE          (1u << CSR_V_IE)
++#define CSR_DONE        (1u << CSR_V_DONE)
++#define CSR_BUSY        (1u << CSR_V_BUSY)
++#define CSR_ERR         (1u << CSR_V_ERR)
++
++/* Timers */
++
++#define TMR_CLK         0                               /* 100Hz clock */
++
++/* I/O system definitions */
++
++#define MT_MAXFR        (1 << 16)                       /* magtape max rec */
++
++#define DEV_V_XMI       (DEV_V_UF + 0)                  /* XMI node */
++#define DEV_V_FFUF      (DEV_V_UF + 1)                  /* first free flag */
++#define DEV_XMI         (1u << DEV_V_XMI)
++#define DEV_UBUS        (0)
++#define DEV_QBUS        (0)
++#define DEV_Q18         (0)
++
++#define UNIBUS          FALSE
++
++#define DEV_RDX         16                              /* default device radix */
++
++/* Device information block (the console devices of vax_stddev.c use it) */
++
++#define VEC_DEVMAX      4                               /* max device vec */
++
++typedef struct {
++    uint32              ba;                             /* base addr */
++    uint32              lnt;                            /* length */
++    t_stat              (*rd)(int32 *dat, int32 ad, int32 md);
++    t_stat              (*wr)(int32 dat, int32 ad, int32 md);
++    int32               vnum;                           /* vectors: number */
++    int32               vloc;                           /* locator */
++    int32               vec;                            /* value */
++    int32               (*ack[VEC_DEVMAX])(void);       /* ack routine */
++    uint32              ulnt;                           /* IO length per-device */
++    int32               numc;                           /* Number of controllers */
++    DEVICE              *dptr;                          /* back pointer to related device */
++    } DIB;
++
++#define IOBA_AUTO       (0)                             /* Assigned by Auto Configure */
++
++/* Interrupts (table 3-1): the CPU's own hardware levels 14-17 keep their
++   requests in int_req, one bit per source; the levels above (hard errors
++   1D, soft errors 1A) are evaluated in vax6000_ka.c.  Within each level,
++   priority is right to left.
++
++   IPL 1D       hard errors (MEMERR, SCB 60)
++   IPL 17       XMI level 7 INTR (phase 3)
++   IPL 16       interval timer (SCB C0), interprocessor IVINTR (SCB 80),
++                XMI level 6 INTR
++   IPL 15       console terminal (SCB F8/FC), SSC timers (vector from the
++                SSC's TIVR), XMI level 5 INTR
++   IPL 14       XMI level 4 INTR */
++
++#define IPL_HMAX        0x17                            /* highest hwre level */
++#define IPL_HMIN        0x14                            /* lowest hwre level */
++#define IPL_HLVL        (IPL_HMAX - IPL_HMIN + 1)       /* # hardware levels */
++#define IPL_SMAX        0xF                             /* highest swre level */
++#define IPL_MEMERR      0x1D                            /* hard errors */
++
++#define INT_V_IPINT     0                               /* IPL 16: IP IVINTR */
++#define INT_V_CLK       1                               /* interval timer (lowest) */
++
++#define INT_V_TTI       0                               /* IPL 15: console */
++#define INT_V_TTO       1
++#define INT_V_TMR0      2                               /* SSC timers */
++#define INT_V_TMR1      3
++
++#define INT_IPINT       (1u << INT_V_IPINT)
++#define INT_CLK         (1u << INT_V_CLK)
++#define INT_TTI         (1u << INT_V_TTI)
++#define INT_TTO         (1u << INT_V_TTO)
++#define INT_TMR0        (1u << INT_V_TMR0)
++#define INT_TMR1        (1u << INT_V_TMR1)
++
++#define IPL_IPINT       (0x16 - IPL_HMIN)               /* relative IPL */
++#define IPL_CLK         (0x16 - IPL_HMIN)
++#define IPL_TTI         (0x15 - IPL_HMIN)
++#define IPL_TTO         (0x15 - IPL_HMIN)
++#define IPL_TMR0        (0x15 - IPL_HMIN)
++#define IPL_TMR1        (0x15 - IPL_HMIN)
++
++#define SCB_IPINT       0x80                            /* interprocessor IVINTR */
++
++/* Device vectors */
++
++#define VEC_AUTO        (0)                             /* Assigned by Auto Configure */
++#define VEC_FLOAT       (0)                             /* Assigned by Auto Configure */
++#define VEC_QBUS        0
++#define VEC_Q           0000
++
++/* Interrupt macros */
++
++#define IVCL(dv)        ((IPL_##dv * 32) + INT_V_##dv)
++#define IREQ(dv)        int_req[IPL_##dv]
++#define SET_INT(dv)     int_req[IPL_##dv] = int_req[IPL_##dv] | (INT_##dv)
++#define CLR_INT(dv)     int_req[IPL_##dv] = int_req[IPL_##dv] & ~(INT_##dv)
++#define IORETURN(f,v)   ((f)? (v): SCPE_OK)             /* cond error return */
++
++/* Boot definitions (phase 4) */
++
++#define BOOT_UDA        17
++#define BOOT_BDA        33                              /* KDB50 (BTD$K_BDA) */
++
++/* Function prototypes for I/O */
++
++int32 Map_ReadB (uint32 ba, int32 bc, uint8 *buf);
++int32 Map_ReadW (uint32 ba, int32 bc, uint16 *buf);
++int32 Map_WriteB (uint32 ba, int32 bc, const uint8 *buf);
++int32 Map_WriteW (uint32 ba, int32 bc, const uint16 *buf);
++
++#include "pdp11_io_lib.h"
++
++/* Function prototypes for system-specific unaligned support */
++
++int32 ReadIOU (uint32 pa, int32 lnt);
++int32 ReadRegU (uint32 pa, int32 lnt);
++void WriteIOU (uint32 pa, int32 val, int32 lnt);
++void WriteRegU (uint32 pa, int32 val, int32 lnt);
++
++/* MS62A memory (vax6000_mem.c) */
++
++t_stat mem_build_tab (void);                            /* register the MS62A nodes */
++
++/* Function prototypes for virtual and physical memory interface (inlined) */
++
++#include "vax_mmu.h"
++
++#endif
+diff --git a/VAX/vax6000_ka.c b/VAX/vax6000_ka.c
+new file mode 100644
+index 0000000..73bad25
+--- /dev/null
++++ b/VAX/vax6000_ka.c
+@@ -0,0 +1,1213 @@
++/* vax6000_ka.c: VAX 6000 KA62A CPU module, system registers
++
++   Copyright (c) 2026, Ulli (open-simh-extended); written by Claude
++   This module incorporates code from SimH, Copyright (c) 1998-2019,
++   Robert M Supnik (vax_sysdev.c)
++
++   Permission is hereby granted, free of charge, to any person obtaining a
++   copy of this software and associated documentation files (the "Software"),
++   to deal in the Software without restriction, including without limitation
++   the rights to use, copy, modify, merge, publish, distribute, sublicense,
++   and/or sell copies of the Software, and to permit persons to whom the
++   Software is furnished to do so, subject to the following conditions:
++
++   The above copyright notice and this permission notice shall be included in
++   all copies or substantial portions of the Software.
++
++   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++   THE AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
++   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
++   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++   Except as contained in this notice, the name(s) of the author(s) shall not be
++   used in advertising or otherwise to promote the sale, use or other dealings
++   in this Software without prior written authorization from the author(s).
++
++   ka           KA62A: private space, XMI node registers, SSC, IPRs
++   nvr          KA62A SSC battery RAM
++   eeprom       KA62A EEPROM
++
++   21-Dec-2026  Ulli    First version: one KA62A (docs/VAX6000_plan.md,
++                        phase 2)
++
++   The KA62A (DEC: EK-620AA-TM-001, chapter 3; page numbers are that
++   manual's) is a CVAX with the SSC, a second-level cache and the XMI
++   interface.  This file has what the CPU module answers itself:
++
++   - private space (table 3-9): CSR1, the console ROM page (no DEC ROM
++     image is used, decision D-2: the page returns SYSTYPE at 2004 0004
++     and zeros), the EEPROM, the SSC registers and battery RAM, and the
++     two IVINTR generation windows;
++   - its XMI node registers (table 3-10): XDEV, XBER, XFADR (vax_xmi.c),
++     XGPR and CSR2;
++   - the IPRs the CVAX passes to the module (table 3-7), the interrupt
++     evaluation (table 3-1) and the CVAX machine check frame (table 3-3);
++   - the address decode of everything that is not memory: private
++     space here, node space through vax_xmi.c, and the XMI's answer to an
++     address no node takes (command NO ACK: a machine check on a read, a
++     hard error interrupt, MEMERR at IPL 1D, on a write; 3-108).
++
++   This phase runs one KA62A (context 0, XMI node 1).  The data of a CPU
++   is kept in a KA_CTX so that the 6220-6240 (phase 5) only add contexts.
++
++   Decided by Claude, for review (the manual does not say):
++   - the CPU is XMI node 1, the MS62A nodes follow from vax6000_mem.c;
++   - XDEV revision 0; SYSTYPE 0200 0001 (KA62A, console revision 0,
++     license ID 1); SET KA SYSTYPE can change it (REG);
++   - CSR1 reads <31> console not secure (CTRL/P and BREAK halt), <29:26>
++     ones (2-66), <7> STL 1 (self-test loop off; the bit is low true),
++     <6> XMI AC LO deasserted, <5> EEPROM update enabled;
++   - a memory-space NO ACK logs length hexword (a read: cache fill) or
++     octaword (a write: the write buffer), an I/O-space one longword;
++   - IORESET (IPR 37) does nothing yet: a real XMI system reset would
++     restart every node's self-test, which needs the console (phase 4);
++   - without a console (phase 4), a console halt (CTRL/P, BREAK, NHALT,
++     a HALT with CONHALT set) stops the simulator with SAVPC/SAVPSL
++     loaded; CONTINUE resumes.
++*/
++
++#include "vax_defs.h"
++#include "vax_ssc.h"
++#include "vax_xmi.h"
++#include "sim_tmxr.h"
++
++#define KADEB_ERR       0x0040                          /* debug: errors, machine checks */
++#define KADEB_IPR       0x0080                          /* debug: model IPRs */
++#define KADEB_IVINTR    0x0100                          /* debug: IVINTR generation */
++
++/* CSR1 (2-66..3-71) */
++
++#define CSR1_NSEC       0x80000000                      /* console not secure (RO) */
++#define CSR1_LATHIT     0x40000000                      /* cache hit status (RO) */
++#define CSR1_RES        0x3C000000                      /* reserved, read as ones */
++#define CSR1_RW         0x03FFFF00                      /* <25:8>: R/W */
++#define CSR1_V_EEWADR   8                               /* EEPROM write address <1:0> */
++#define CSR1_STL        0x00000080                      /* self-test loop (low true) */
++#define CSR1_XACLO      0x00000040                      /* XMI AC LO deasserted */
++#define CSR1_FPEEUE     0x00000020                      /* EEPROM update enable */
++#define CSR1_FPBD       0x00000010                      /* boot disable */
++#define CSR1_NODE       0x0000000F                      /* node ID */
++
++/* CSR2 (3-113..3-120): the error bits <31:26> and UWP, CNAKR are W1C;
++   R/W are lockout <22:21> (powers up as 01), BP <18> (the boot
++   processor), BPD <17>, CCID, CRDID <15:14>, TOS, ERUP, ESI, ARD, WBD
++   <12:8>, force parity <6:4>; WS <16> and the gate array revision <3:0>
++   are read only (revision 0: decided by Claude, for review) */
++
++#define CSR2_W1C        0xFC180000                      /* <31:26>, UWP <20>, CNAKR <19> */
++#define CSR2_LOCKOUT    0x00200000                      /* <22:21> = 01 */
++#define CSR2_BP         0x00040000                      /* boot processor */
++#define CSR2_WS         0x00010000                      /* warm start (RO) */
++#define CSR2_RW         0x0066DF70                      /* the R/W bits */
++
++/* SYSTYPE (3-72) */
++
++#define SYSTYPE_KA62A   0x02000000                      /* <31:24> = 02 */
++#define SYSTYPE_DEF     (SYSTYPE_KA62A | 0x01)          /* see above */
++
++/* KA62A XBER: the bits a processor node implements (all of 2-44; NSES is
++   computed by vax_xmi.c) */
++
++#define KA_XBER_IMPL    (XBER_CTL | XBER_ERRS | XBER_ETF | XBER_STF)
++
++/* Machine check codes put into the frame's code longword come from the
++   common code (MCHK_READ/MCHK_WRITE + mchk_ref) */
++
++/* One KA62A */
++
++typedef struct {
++    XMI_NODE    xn;                                     /* its XMI node */
++    SSC_CTX     ssc;                                    /* its SSC */
++    uint32      csr1;                                   /* CSR1 R/W bits */
++    uint32      csr2;                                   /* CSR2 */
++    uint32      xgpr;                                   /* XGPR */
++    int32       cadr;                                   /* CVAX CADR */
++    int32       mser;                                   /* CVAX MSER */
++    int32       conpc;                                  /* SAVPC */
++    int32       conpsl;                                 /* SAVPSL */
++    int32       memerr;                                 /* MEMERR request (IPL 1D) */
++    int32       node;                                   /* XMI node ID */
++    } KA_CTX;
++
++KA_CTX ka62a[KA_NUM];
++#define KA_CUR          (&ka62a[0])                     /* the running CPU's (phase 5: */
++                                                        /* cur_cpu's context) */
++
++int32 int_req[IPL_HLVL] = { 0 };                        /* intr, IPL 14-17 */
++int32 sys_model = MOD_6210;
++uint32 sys_systype = SYSTYPE_DEF;                       /* SYSTYPE (ROM + 4) */
++uint8 *eep = NULL;                                      /* EEPROM data */
++uint32 *nvr = NULL;                                     /* battery RAM */
++static t_bool ka_powered = FALSE;                       /* first reset done */
++
++extern int32 intexc (int32 vec, int32 cc, int32 ipl, int ei);
++extern int32 iccs_rd (void);
++extern int32 todr_rd (void);
++extern int32 rxcs_rd (void);
++extern int32 rxdb_rd (void);
++extern int32 txcs_rd (void);
++extern void iccs_wr (int32 dat);
++extern void todr_wr (int32 dat);
++extern void rxcs_wr (int32 dat);
++extern void txcs_wr (int32 dat);
++extern void txdb_wr (int32 dat);
++
++t_stat ka_reset (DEVICE *dptr);
++t_stat ka_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++const char *ka_description (DEVICE *dptr);
++t_stat nvr_ex (t_value *vptr, t_addr exta, UNIT *uptr, int32 sw);
++t_stat nvr_dep (t_value val, t_addr exta, UNIT *uptr, int32 sw);
++t_stat nvr_reset (DEVICE *dptr);
++t_stat nvr_attach (UNIT *uptr, CONST char *cptr);
++t_stat nvr_detach (UNIT *uptr);
++t_stat nvr_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++const char *nvr_description (DEVICE *dptr);
++t_stat eep_ex (t_value *vptr, t_addr exta, UNIT *uptr, int32 sw);
++t_stat eep_dep (t_value val, t_addr exta, UNIT *uptr, int32 sw);
++t_stat eep_reset (DEVICE *dptr);
++t_stat eep_attach (UNIT *uptr, CONST char *cptr);
++t_stat eep_detach (UNIT *uptr);
++t_stat eep_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++const char *eep_description (DEVICE *dptr);
++static void ka_ssc_tmr_int (SSC_CTX *ssc, int32 tmr, t_bool set);
++static int32 ka_ssc_ipr_rd (SSC_CTX *ssc, int32 rg);
++static void ka_ssc_ipr_wr (SSC_CTX *ssc, int32 rg, int32 val);
++static t_bool ka_xmi_rd (XMI_NODE *xn, uint32 ofs, uint32 *val);
++static t_bool ka_xmi_wr (XMI_NODE *xn, uint32 ofs, uint32 val, int32 lnt);
++static void ka_xmi_ctl (XMI_NODE *xn, uint32 bit);
++static void ka_ctx_init (int32 c);
++int32 tmr0_inta (void);
++int32 tmr1_inta (void);
++
++/* KA data structures
++
++   ka_dev       KA device descriptor
++   ka_unit      KA units: the SSC's two timers
++   ka_reg       KA register list
++*/
++
++DIB ka_dib = {
++    0, 0, NULL, NULL,
++    2, IVCL (TMR0), 0, { &tmr0_inta, &tmr1_inta }
++    };
++
++UNIT ka_unit[] = {
++    { UDATA (&ssc_tmr_svc, 0, 0) },                     /* SSC timer 0 */
++    { UDATA (&ssc_tmr_svc, 0, 0) }                      /* SSC timer 1 */
++    };
++
++REG ka_reg[] = {
++    { HRDATAD (CSR1,    ka62a[0].csr1,      32, "control and status register 1 (R/W bits)") },
++    { HRDATAD (CSR2,    ka62a[0].csr2,      32, "control and status register 2") },
++    { HRDATAD (XDEV,    ka62a[0].xn.xdev,   32, "XMI device register") },
++    { HRDATAD (XBER,    ka62a[0].xn.xber,   32, "XMI bus error register") },
++    { HRDATAD (XFADR,   ka62a[0].xn.xfadr,  32, "XMI failing address register") },
++    { HRDATAD (XGPR,    ka62a[0].xgpr,      32, "XMI general purpose register") },
++    { HRDATAD (SYSTYPE, sys_systype,        32, "system type (ROM + 4): <31:24> 02 KA62A, <23:16> console revision, <7:0> license ID") },
++    { HRDATAD (CADR,    ka62a[0].cadr,       8, "cache disable register") },
++    { HRDATAD (MSER,    ka62a[0].mser,       8, "memory system error register") },
++    { HRDATAD (SAVPC,   ka62a[0].conpc,     32, "PC at console halt") },
++    { HRDATAD (SAVPSL,  ka62a[0].conpsl,    32, "PSL at console halt") },
++    { FLDATAD (MEMERRINT, ka62a[0].memerr,   0, "hard error (MEMERR) interrupt request, IPL 1D") },
++    { HRDATAD (NODE,    ka62a[0].node,       4, "XMI node ID"), REG_RO },
++    { HRDATAD (IPL17,   int_req[3],         32, "IPL 17 interrupt flags"), REG_RO },
++    { HRDATAD (IPL16,   int_req[2],         32, "IPL 16 interrupt flags"), REG_RO },
++    { HRDATAD (IPL15,   int_req[1],         32, "IPL 15 interrupt flags"), REG_RO },
++    { HRDATAD (IPL14,   int_req[0],         32, "IPL 14 interrupt flags"), REG_RO },
++    { HRDATAD (BASE,    ka62a[0].ssc.base,  29, "SSC base address register") },
++    { HRDATADF (CNF,    ka62a[0].ssc.cnf,   32, "SSC configuration register", ssc_cnf_bits) },
++    { HRDATAD (BTO,     ka62a[0].ssc.bto,   32, "SSC bus timeout register") },
++    { HRDATAD (CONSEL,  ka62a[0].ssc.otp,    4, "SSC output port (console select)") },
++    { HRDATADF (TCSR0,  ka62a[0].ssc.tmr_csr[0], 32, "SSC timer 0 control/status register", tmr_csr_bits) },
++    { HRDATAD (TIR0,    ka62a[0].ssc.tmr_tir[0], 32, "SSC timer 0 interval register") },
++    { HRDATAD (TNIR0,   ka62a[0].ssc.tmr_tnir[0], 32, "SSC timer 0 next interval register") },
++    { HRDATAD (TIVEC0,  ka62a[0].ssc.tmr_tivr[0], 9, "SSC timer 0 interrupt vector register") },
++    { FLDATAD (TINST0,  ka62a[0].ssc.tmr_inst[0], 0, "SSC timer 0 last wait instructions") },
++    { HRDATADF (TCSR1,  ka62a[0].ssc.tmr_csr[1], 32, "SSC timer 1 control/status register", tmr_csr_bits) },
++    { HRDATAD (TIR1,    ka62a[0].ssc.tmr_tir[1], 32, "SSC timer 1 interval register") },
++    { HRDATAD (TNIR1,   ka62a[0].ssc.tmr_tnir[1], 32, "SSC timer 1 next interval register") },
++    { HRDATAD (TIVEC1,  ka62a[0].ssc.tmr_tivr[1], 9, "SSC timer 1 interrupt vector register") },
++    { FLDATAD (TINST1,  ka62a[0].ssc.tmr_inst[1], 0, "SSC timer 1 last wait instructions") },
++    { HRDATAD (ADSM0,   ka62a[0].ssc.adsm[0], 32, "SSC address strobe 0 match (CSR1 base)") },
++    { HRDATAD (ADSK0,   ka62a[0].ssc.adsk[0], 32, "SSC address strobe 0 mask") },
++    { HRDATAD (ADSM1,   ka62a[0].ssc.adsm[1], 32, "SSC address strobe 1 match (EEPROM base)") },
++    { HRDATAD (ADSK1,   ka62a[0].ssc.adsk[1], 32, "SSC address strobe 1 mask") },
++    { NULL }
++    };
++
++MTAB ka_mod[] = {
++    { 0 }
++    };
++
++DEBTAB ka_deb[] = {
++    { "REGR",   SSC_DBG_REGR,  "SSC timer register reads" },
++    { "REGW",   SSC_DBG_REGW,  "SSC timer register writes" },
++    { "INT",    SSC_DBG_INT,   "SSC timer interrupts" },
++    { "SCHD",   SSC_DBG_SCHD,  "SSC timer scheduling" },
++    { "TODR",   SSC_DBG_TODR,  "TODR accesses" },
++    { "CNF",    SSC_DBG_CNF,   "SSC configuration register accesses" },
++    { "ERR",    KADEB_ERR,     "bus timeouts, NO ACKs, machine checks, MEMERR" },
++    { "IPR",    KADEB_IPR,     "accesses to the model-specific IPRs" },
++    { "IVINTR", KADEB_IVINTR,  "writes to the IVINTR generation windows" },
++    { NULL, 0 }
++    };
++
++DEVICE ka_dev = {
++    "KA", ka_unit, ka_reg, ka_mod,
++    2, 16, 16, 1, 16, 8,
++    NULL, NULL, &ka_reset,
++    NULL, NULL, NULL,
++    &ka_dib, DEV_DEBUG, 0, ka_deb, NULL, NULL, &ka_help, NULL, NULL,
++    &ka_description
++    };
++
++/* NVR (SSC battery RAM) data structures */
++
++UNIT nvr_unit = { UDATA (NULL, UNIT_FIX+UNIT_BINK, NVRSIZE) };
++
++REG nvr_reg[] = {
++    { NULL }
++    };
++
++MTAB nvr_mod[] = {
++    { MTAB_XTD|MTAB_VDV, 0, "ADDRESS", NULL, NULL, &show_mapped_addr, (void *) NVRBASE, "Display base address" },
++    { 0 }
++    };
++
++DEVICE nvr_dev = {
++    "NVR", &nvr_unit, nvr_reg, nvr_mod,
++    1, 16, NVRAWIDTH, 4, 16, 32,
++    &nvr_ex, &nvr_dep, &nvr_reset,
++    NULL, &nvr_attach, &nvr_detach,
++    NULL, 0, 0, NULL, NULL, NULL, &nvr_help, NULL, NULL,
++    &nvr_description
++    };
++
++/* EEPROM data structures */
++
++UNIT eep_unit = { UDATA (NULL, UNIT_FIX+UNIT_BINK, EEPSIZE) };
++
++REG eep_reg[] = {
++    { NULL }
++    };
++
++MTAB eep_mod[] = {
++    { MTAB_XTD|MTAB_VDV, 0, "ADDRESS", NULL, NULL, &show_mapped_addr, (void *) EEPBASE, "Display base address" },
++    { 0 }
++    };
++
++DEVICE eep_dev = {
++    "EEPROM", &eep_unit, eep_reg, eep_mod,
++    1, 16, EEPAWIDTH, 1, 16, 8,
++    &eep_ex, &eep_dep, &eep_reset,
++    NULL, &eep_attach, &eep_detach,
++    NULL, 0, 0, NULL, NULL, NULL, &eep_help, NULL, NULL,
++    &eep_description
++    };
++
++/* Interrupts (table 3-1)
++
++   halt         CTRL/P or BREAK (console not secure), node halt (NHALT)
++   IPL 1D       hard errors: a write NO ACK and other MEMERR conditions
++   IPL 17-14    int_req: interval timer and IP IVINTR at 16, console
++                and SSC timers at 15 (XMI INTR levels: phase 3)
++*/
++
++int32 eval_int (void)
++{
++int32 ipl = PSL_GETIPL (PSL);
++int32 i, t;
++KA_CTX *ka = KA_CUR;
++
++static const int32 sw_int_mask[IPL_SMAX] = {
++    0xFFFE, 0xFFFC, 0xFFF8, 0xFFF0,                     /* 0 - 3 */
++    0xFFE0, 0xFFC0, 0xFF80, 0xFF00,                     /* 4 - 7 */
++    0xFE00, 0xFC00, 0xF800, 0xF000,                     /* 8 - B */
++    0xE000, 0xC000, 0x8000                              /* C - E */
++    };
++
++if (hlt_pin)                                            /* hlt pin int */
++    return IPL_HLTPIN;
++if ((ipl < IPL_MEMERR) && ka->memerr)                   /* hard error */
++    return IPL_MEMERR;
++for (i = IPL_HMAX; i >= IPL_HMIN; i--) {                /* chk hwre int */
++    if (i <= ipl)                                       /* at ipl? no int */
++        return 0;
++    if (int_req[i - IPL_HMIN])                          /* req != 0? int */
++        return i;
++    }
++if (ipl >= IPL_SMAX)                                    /* ipl >= sw max? */
++    return 0;
++if ((t = SISR & sw_int_mask[ipl]) == 0)
++    return 0;                                           /* eligible req */
++for (i = IPL_SMAX; i > ipl; i--) {                      /* check swre int */
++    if ((t >> i) & 1)                                   /* req != 0? int */
++        return i;
++    }
++return 0;
++}
++
++/* Return vector for highest priority hardware interrupt at IPL lvl; a
++   request is cleared when the CPU takes it */
++
++int32 get_vector (int32 lvl)
++{
++KA_CTX *ka = KA_CUR;
++int32 l = lvl - IPL_HMIN;
++
++if (lvl == IPL_MEMERR) {                                /* hard error */
++    ka->memerr = 0;
++    return SCB_MEMERR;
++    }
++if ((lvl > IPL_HMAX) || (lvl < IPL_HMIN))               /* error req lvl? */
++    ABORT (STOP_UIPL);                                  /* unknown intr */
++if ((l == IPL_IPINT) && (int_req[l] & INT_IPINT)) {     /* IP IVINTR */
++    int_req[l] = int_req[l] & ~INT_IPINT;
++    return SCB_IPINT;
++    }
++if ((l == IPL_CLK) && (int_req[l] & INT_CLK)) {         /* interval timer */
++    int_req[l] = int_req[l] & ~INT_CLK;
++    return SCB_INTTIM;
++    }
++if ((l == IPL_TTI) && (int_req[l] & INT_TTI)) {         /* console input */
++    int_req[l] = int_req[l] & ~INT_TTI;
++    return SCB_TTI;
++    }
++if ((l == IPL_TTO) && (int_req[l] & INT_TTO)) {         /* console output */
++    int_req[l] = int_req[l] & ~INT_TTO;
++    return SCB_TTO;
++    }
++if ((l == IPL_TMR0) && (int_req[l] & INT_TMR0)) {       /* SSC timer 0 */
++    int_req[l] = int_req[l] & ~INT_TMR0;
++    return tmr0_inta ();
++    }
++if ((l == IPL_TMR1) && (int_req[l] & INT_TMR1)) {       /* SSC timer 1 */
++    int_req[l] = int_req[l] & ~INT_TMR1;
++    return tmr1_inta ();
++    }
++return 0;                                               /* passive release */
++}
++
++/* Read KA62A-specific IPRs (table 3-7): class 3 registers (not
++   implemented) and class 5 ones (console storage: unpredictable) read 0 */
++
++int32 ReadIPR (int32 rg)
++{
++KA_CTX *ka = KA_CUR;
++int32 val;
++
++switch (rg) {
++
++    case MT_ICCS:                                       /* ICCS */
++        val = iccs_rd ();
++        break;
++
++    case MT_RXCS:                                       /* RXCS */
++        val = rxcs_rd ();
++        break;
++
++    case MT_RXDB:                                       /* RXDB */
++        val = rxdb_rd ();
++        break;
++
++    case MT_TXCS:                                       /* TXCS */
++        val = txcs_rd ();
++        break;
++
++    case MT_TODR:                                       /* TODR */
++        val = todr_rd ();
++        sim_debug (SSC_DBG_TODR, &ka_dev, "ReadIPR() = 0x%X\n", val);
++        break;
++
++    case MT_CADR:                                       /* CADR */
++        val = ka->cadr & 0xFF;
++        break;
++
++    case MT_MSER:                                       /* MSER */
++        val = ka->mser & 0xFF;
++        break;
++
++    case MT_CONPC:                                      /* SAVPC */
++        val = ka->conpc;
++        break;
++
++    case MT_CONPSL:                                     /* SAVPSL */
++        val = ka->conpsl;
++        break;
++
++    case MT_SID:                                        /* SID */
++        val = CVAX_SID | CVAX_UREV;
++        break;
++
++    default:                                            /* class 3 or 5 */
++        val = 0;
++        break;
++        }
++sim_debug (KADEB_IPR, &ka_dev, "MFPR %02X -> %08X, PC %08X\n", rg, val, fault_PC);
++return val;
++}
++
++/* Write KA62A-specific IPRs */
++
++void WriteIPR (int32 rg, int32 val)
++{
++KA_CTX *ka = KA_CUR;
++
++sim_debug (KADEB_IPR, &ka_dev, "MTPR %02X <- %08X, PC %08X\n", rg, val, fault_PC);
++switch (rg) {
++
++    case MT_ICCS:                                       /* ICCS */
++        iccs_wr (val);
++        break;
++
++    case MT_TODR:                                       /* TODR */
++        sim_debug (SSC_DBG_TODR, &ka_dev, "WriteIPR(val=0x%X)\n", val);
++        todr_wr (val);
++        break;
++
++    case MT_RXCS:                                       /* RXCS */
++        rxcs_wr (val);
++        break;
++
++    case MT_TXCS:                                       /* TXCS */
++        txcs_wr (val);
++        break;
++
++    case MT_TXDB:                                       /* TXDB */
++        txdb_wr (val);
++        break;
++
++    case MT_CADR:                                       /* CADR */
++        ka->cadr = (val & CADR_RW) | CADR_MBO;
++        break;
++
++    case MT_MSER:                                       /* MSER */
++        ka->mser = ka->mser & MSER_HM;
++        break;
++
++    case MT_SID:                                        /* read only */
++    case MT_CONPC:
++    case MT_CONPSL:
++        RSVD_OPND_FAULT (WriteIPR);
++
++    case MT_IORESET:                                    /* XMI reset: see above */
++    default:                                            /* class 3 or 5: NOP */
++        break;
++        }
++}
++
++/* The SSC's console IPR mirrors (SSC register numbers 1B-23): TODR and
++   the console terminal of vax_stddev.c; the console storage registers
++   are not implemented on the KA62A (class 5) */
++
++static int32 ka_ssc_ipr_rd (SSC_CTX *ssc, int32 rg)
++{
++switch (rg) {
++
++    case 0x1B:                                          /* TODR */
++        return todr_rd ();
++
++    case 0x20:                                          /* RXCS */
++        return rxcs_rd ();
++
++    case 0x21:                                          /* RXDB */
++        return rxdb_rd ();
++
++    case 0x22:                                          /* TXCS */
++        return txcs_rd ();
++        }
++return 0;
++}
++
++static void ka_ssc_ipr_wr (SSC_CTX *ssc, int32 rg, int32 val)
++{
++switch (rg) {
++
++    case 0x1B:                                          /* TODR */
++        todr_wr (val);
++        break;
++
++    case 0x20:                                          /* RXCS */
++        rxcs_wr (val);
++        break;
++
++    case 0x22:                                          /* TXCS */
++        txcs_wr (val);
++        break;
++
++    case 0x23:                                          /* TXDB */
++        txdb_wr (val);
++        break;
++        }
++}
++
++/* SSC timer interrupt requests (IPL 15, table 3-1) */
++
++static void ka_ssc_tmr_int (SSC_CTX *ssc, int32 tmr, t_bool set)
++{
++if (set) {
++    if (tmr)
++        SET_INT (TMR1);
++    else SET_INT (TMR0);
++    }
++else {
++    if (tmr)
++        CLR_INT (TMR1);
++    else CLR_INT (TMR0);
++    }
++}
++
++int32 tmr0_inta (void)
++{
++return ssc_tmr_inta (&KA_CUR->ssc, 0);
++}
++
++int32 tmr1_inta (void)
++{
++return ssc_tmr_inta (&KA_CUR->ssc, 1);
++}
++
++/* Console halt enable for vax_stddev.c (BREAK): CTRL/P and BREAK halt the
++   CPU while the console is not secure (CSR1 <31>, the front panel key) */
++
++int32 sysd_hlt_enb (void)
++{
++return 1;                                               /* CSR1<31> reads 1 */
++}
++
++/* CSR1 as read (3-66..3-71) */
++
++static uint32 ka_csr1_rd (KA_CTX *ka)
++{
++return CSR1_NSEC | CSR1_RES | (ka->csr1 & CSR1_RW) | CSR1_STL |
++       CSR1_XACLO | CSR1_FPEEUE | (ka->node & CSR1_NODE);
++}
++
++/* The KA62A's node registers beyond XDEV/XBER/XFADR (table 3-10) */
++
++static t_bool ka_xmi_rd (XMI_NODE *xn, uint32 ofs, uint32 *val)
++{
++KA_CTX *ka = (KA_CTX *) xn->ctx;
++
++switch (ofs) {
++
++    case 0x0C:                                          /* XGPR */
++        *val = ka->xgpr;
++        return TRUE;
++
++    case 0x10:                                          /* CSR2 */
++        *val = ka->csr2;
++        return TRUE;
++        }
++return FALSE;                                           /* no such register */
++}
++
++/* Writes: the KA62A ignores the byte mask on its CSRs (3-49, item 1):
++   a byte or word write is a longword write of the data as positioned by
++   vax_xmi.c */
++
++static t_bool ka_xmi_wr (XMI_NODE *xn, uint32 ofs, uint32 val, int32 lnt)
++{
++KA_CTX *ka = (KA_CTX *) xn->ctx;
++
++switch (ofs) {
++
++    case 0x0C:                                          /* XGPR */
++        ka->xgpr = val;
++        return TRUE;
++
++    case 0x10:                                          /* CSR2 */
++        ka->csr2 = ((ka->csr2 & ~(val & CSR2_W1C)) &    /* W1C bits, */
++            ~CSR2_RW) | (val & CSR2_RW);                /* R/W bits */
++        return TRUE;
++        }
++return FALSE;
++}
++
++/* NRST or NHALT written to the KA62A's XBER: NHALT halts the CPU into
++   console mode (2-45); NRST, a node reset, needs the console's self-test
++   (phase 4) and is only logged */
++
++static void ka_xmi_ctl (XMI_NODE *xn, uint32 bit)
++{
++KA_CTX *ka = (KA_CTX *) xn->ctx;
++
++if (bit == XBER_NHALT) {
++    sim_debug (KADEB_ERR, &ka_dev, "node %X: NHALT set, PC %08X\n", ka->node, fault_PC);
++    if (ka == KA_CUR)                                   /* this CPU: halt */
++        hlt_pin = 1;
++    }
++else sim_debug (KADEB_ERR, &ka_dev, "node %X: NRST set (no self-test model yet)\n", ka->node);
++}
++
++/* IVINTR generation (table 3-9): a write into the window sends an
++   implied vector interrupt to the nodes whose bits are set in address
++   <15:0>.  IP (2101 xxxx): the interprocessor interrupt of each CPU named
++   (IPL 16, SCB 80); WE (2102 xxxx): the write error interrupt, which sets
++   XBER WEI in the CPU and requests MEMERR (3-104) */
++
++static void ka_ivintr (uint32 pa, t_bool we)
++{
++uint32 mask = pa & 0xFFFF;
++int32 c;
++
++sim_debug (KADEB_IVINTR, &ka_dev, "%s IVINTR to node mask %04X, PC %08X\n",
++           we? "WE": "IP", mask, fault_PC);
++for (c = 0; c < KA_NUM; c++) {
++    KA_CTX *ka = &ka62a[c];
++
++    if ((ka->node == 0) || (xmi_tab[ka->node] != &ka->xn) ||
++        ((mask & (1u << ka->node)) == 0))
++        continue;
++    if (we) {
++        ka->xn.xber = ka->xn.xber | XBER_WEI;
++        ka->memerr = 1;
++        }
++    else if (ka == KA_CUR)                              /* (phase 5: the others) */
++        SET_INT (IPINT);
++    }
++}
++
++/* The commander's view of a NO ACK: CNAK logged by vax_xmi.c; a read
++   machine checks (code 80/81, 3-108), a write requests MEMERR (IPL 1D) */
++
++static void ka_noack (uint32 pa, int32 lnt, t_bool wr)
++{
++KA_CTX *ka = KA_CUR;
++int32 len;
++
++if (pa < 0x20000000)                                    /* memory space */
++    len = wr? XMI_LEN_OCTA: XMI_LEN_HEX;
++else len = XMI_LEN_LONG;
++xmi_cnak (&ka->xn, wr? XMI_CMD_WMASK: XMI_CMD_READ, len, pa);
++sim_debug (KADEB_ERR, &ka_dev, "NO ACK on %s of %08X, PC %08X\n",
++           wr? "write": "read", pa, fault_PC);
++if (wr) {
++    ka->memerr = 1;
++    SET_IRQL;
++    }
++else MACH_CHECK (MCHK_READ);
++}
++
++/* Private space nobody answers: the SSC's CDAL bus timeout */
++
++static void ka_bto (uint32 pa, t_bool wr)
++{
++KA_CTX *ka = KA_CUR;
++
++ka->ssc.bto = ka->ssc.bto | SSCBTO_BTO | SSCBTO_RWT;
++sim_debug (KADEB_ERR, &ka_dev, "bus timeout on %s of %08X, PC %08X\n",
++           wr? "write": "read", pa, fault_PC);
++MACH_CHECK (wr? MCHK_WRITE: MCHK_READ);
++}
++
++/* ReadReg - read register space (everything that is not memory)
++
++   Inputs:
++        pa      =       physical address
++        lnt     =       length (BWLQ)
++   Output:
++        longword of data
++*/
++
++int32 ReadReg (uint32 pa, int32 lnt)
++{
++KA_CTX *ka = KA_CUR;
++uint32 val;
++
++if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
++    if ((pa & ~3u) == CSR1BASE)
++        return (int32) ka_csr1_rd (ka);
++    if (((pa - ROMBASE) < ROMSIZE) || ((pa - ROMBASE2) < ROMSIZE))
++        return (((pa & (ROMSIZE - 1)) & ~3u) == SYSTYPE_OFS)? (int32) sys_systype: 0;
++    if (((pa - EEPBASE) < EEPSIZE) || ((pa - EEPBASE2) < EEPSIZE)) {
++        uint32 a = pa & (EEPSIZE - 1) & ~3u;
++        return eep[a] | (eep[a + 1] << 8) | (eep[a + 2] << 16) | (eep[a + 3] << 24);
++        }
++    if ((pa - SSCBASE) < SSCSIZE)
++        return ssc_reg_rd (&ka->ssc, (pa - SSCBASE) >> 2);
++    if ((pa - NVRBASE) < NVRSIZE)
++        return nvr[(pa - NVRBASE) >> 2];
++    ka_bto (pa, FALSE);                                 /* nobody: timeout */
++    return 0;
++    }
++if (xmi_rd (pa, &val))                                  /* XMI node space */
++    return (int32) val;
++ka_noack (pa, lnt, FALSE);                              /* no XMI node answered */
++return 0;
++}
++
++/* ReadRegU - read register space, unaligned: the longword (vax_sysdev.c) */
++
++int32 ReadRegU (uint32 pa, int32 lnt)
++{
++return ReadReg (pa & ~03, L_LONG);
++}
++
++/* WriteReg - write register space
++
++   Inputs:
++        pa      =       physical address
++        val     =       data to write, right justified in 32b longword
++        lnt     =       length (BWLQ)
++*/
++
++void WriteReg (uint32 pa, int32 val, int32 lnt)
++{
++KA_CTX *ka = KA_CUR;
++
++if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
++    if ((pa & ~3u) == CSR1BASE) {                       /* CSR1: full longword */
++        ka->csr1 = val & CSR1_RW;                       /* (3-49, item 1) */
++        return;
++        }
++    if (((pa - ROMBASE) < ROMSIZE) || ((pa - ROMBASE2) < ROMSIZE)) {
++        ka_bto (pa, TRUE);                              /* ROM: machine check (3-19) */
++        return;
++        }
++    if (((pa - EEPBASE) < EEPSIZE) || ((pa - EEPBASE2) < EEPSIZE)) {
++        uint32 a = (pa & (EEPSIZE - 1) & ~3u) |         /* a byte; the low address */
++            ((ka->csr1 >> CSR1_V_EEWADR) & 3);          /* bits from CSR1 <9:8> */
++        eep[a] = (uint8) (val & 0xFF);                  /* (3-19, data on DAL<7:0>) */
++        return;
++        }
++    if ((pa - SSCBASE) < SSCSIZE) {
++        ssc_reg_wr (&ka->ssc, (pa - SSCBASE) >> 2, val, lnt, (int32) pa);
++        return;
++        }
++    if ((pa - NVRBASE) < NVRSIZE) {
++        int32 rg = (pa - NVRBASE) >> 2;
++        if (lnt < L_LONG) {                             /* byte or word: merge */
++            int32 sc = (pa & 3) << 3;
++            int32 mask = (lnt == L_WORD)? 0xFFFF: 0xFF;
++            nvr[rg] = ((val & mask) << sc) | (nvr[rg] & ~(mask << sc));
++            }
++        else nvr[rg] = val;
++        return;
++        }
++    if ((pa - IPIVBASE) < IVSIZE) {                     /* IP IVINTR */
++        ka_ivintr (pa, FALSE);
++        SET_IRQL;
++        return;
++        }
++    if ((pa - WEIVBASE) < IVSIZE) {                     /* WE IVINTR */
++        ka_ivintr (pa, TRUE);
++        SET_IRQL;
++        return;
++        }
++    ka_bto (pa, TRUE);                                  /* nobody: timeout */
++    return;
++    }
++if (xmi_wr (pa, (uint32) val, lnt)) {                   /* XMI node space */
++    SET_IRQL;
++    return;
++    }
++ka_noack (pa, lnt, TRUE);                               /* no XMI node answered */
++}
++
++/* WriteRegU - write register space, unaligned (vax_sysdev.c) */
++
++void WriteRegU (uint32 pa, int32 val, int32 lnt)
++{
++int32 sc = (pa & 03) << 3;
++int32 dat = ReadReg (pa & ~03, L_LONG);
++
++dat = (dat & ~(insert[lnt] << sc)) | ((val & insert[lnt]) << sc);
++WriteReg (pa & ~03, dat, L_LONG);
++}
++
++/* ReadIO/WriteIO: the VAX 6000 has no address the common code sends to
++   them (ADDR_IS_IO is 0); they exist for the linker and pass to the
++   register space */
++
++int32 ReadIO (uint32 pa, int32 lnt)
++{
++return ReadReg (pa, lnt);
++}
++
++int32 ReadIOU (uint32 pa, int32 lnt)
++{
++return ReadRegU (pa, lnt);
++}
++
++void WriteIO (uint32 pa, int32 val, int32 lnt)
++{
++WriteReg (pa, val, lnt);
++}
++
++void WriteIOU (uint32 pa, int32 val, int32 lnt)
++{
++WriteRegU (pa, val, lnt);
++}
++
++/* Machine check: the CVAX frame (table 3-3), as on the KA655 */
++
++int32 machine_check (int32 p1, int32 opc, int32 cc, int32 delta)
++{
++KA_CTX *ka = KA_CUR;
++int32 i, st1, st2, p2, hsir, acc;
++
++if (in_ie)                                              /* in exc? panic */
++    ABORT (STOP_INIE);
++if (p1 & 0x80)                                          /* mref? set v/p */
++    p1 = p1 + mchk_ref;
++p2 = mchk_va + 4;                                       /* save vap */
++for (i = hsir = 0; i < 16; i++) {                       /* find hsir */
++    if ((SISR >> i) & 1)
++        hsir = i;
++    }
++st1 = ((((uint32) opc) & 0xFF) << 24) |
++    (hsir << 16) |
++    ((ka->cadr & 0xFF) << 8) |
++    (ka->mser & 0xFF);
++st2 = 0x00C07000 + (delta & 0xFF);
++sim_debug (KADEB_ERR, &ka_dev, "machine check %02X, VA %08X, PC %08X\n", p1, p2, fault_PC);
++cc = intexc (SCB_MCHK, cc, 0, IE_SVE);                  /* take exception */
++acc = ACC_MASK (KERN);                                  /* in kernel mode */
++in_ie = 1;
++SP = SP - 20;                                           /* push 5 words */
++Write (SP, 16, L_LONG, WA);                             /* # bytes */
++Write (SP + 4, p1, L_LONG, WA);                         /* mcheck type */
++Write (SP + 8, p2, L_LONG, WA);                         /* address */
++Write (SP + 12, st1, L_LONG, WA);                       /* state 1 */
++Write (SP + 16, st2, L_LONG, WA);                       /* state 2 */
++in_ie = 0;
++return cc;
++}
++
++/* Console entry: the CVAX saves PC and PSL in SAVPC/SAVPSL as on the
++   KA655.  There is no console yet (phase 4): the simulator stops, with
++   PC and PSL unchanged, so that CONTINUE goes on where the CPU stopped */
++
++int32 con_halt (int32 code, int32 cc)
++{
++KA_CTX *ka = KA_CUR;
++int32 temp;
++
++ka->conpc = PC;                                         /* save PC */
++ka->conpsl = ((PSL | cc) & 0xFFFF00FF) | code;          /* PSL, param */
++temp = (PSL >> PSL_V_CUR) & 0x7;                        /* get is'cur */
++if (temp > 4)                                           /* invalid? */
++    ka->conpsl = ka->conpsl | CON_BADPSL;
++if (mapen)                                              /* mapping on? */
++    ka->conpsl = ka->conpsl | CON_MAPON;
++sim_printf ("\r\n%%SIM-INFO: KA62A console halt (%s), PC: %08X, PSL: %08X\r\n",
++            (code == CON_HLTINS)? "HALT instruction": "CTRL/P, BREAK or node halt",
++            PC, PSL | cc);
++ABORT (STOP_HALT);
++return cc;                                              /* not reached */
++}
++
++/* Bootstrap: the native console and BOOT come in phase 4 */
++
++t_stat cpu_boot (int32 unitno, DEVICE *dptr)
++{
++return sim_messagef (SCPE_NOFNC, "The VAX 6000 console and BOOT are not built yet\n");
++}
++
++/* Build the XMI node table: the KA62A, then the MS62A nodes */
++
++t_stat build_dib_tab (void)
++{
++t_stat r;
++int32 c;
++
++if (ka62a[0].node == 0) {                               /* before the first reset */
++    for (c = 0; c < KA_NUM; c++)                        /* (the CPU's reset builds */
++        ka_ctx_init (c);                                /* the table first) */
++    }
++xmi_init_tab ();
++if ((r = xmi_add_node (&ka62a[0].xn, ka62a[0].node)) != SCPE_OK)
++    return r;
++return mem_build_tab ();
++}
++
++/* One KA62A context: its XMI node and its SSC */
++
++static void ka_ctx_init (int32 c)
++{
++KA_CTX *ka = &ka62a[c];
++
++ka->node = c + 1;                                       /* see above */
++ka->xn.name = "KA62A";
++ka->xn.dev = &ka_dev;
++ka->xn.xber_impl = KA_XBER_IMPL;
++ka->xn.cmdr = TRUE;
++ka->xn.rd = &ka_xmi_rd;
++ka->xn.wr = &ka_xmi_wr;
++ka->xn.ctl = &ka_xmi_ctl;
++ka->xn.nses = NULL;
++ka->xn.ctx = ka;
++if (c == 0)                                             /* the timer units belong */
++    ssc_ctx_init (&ka->ssc, &ka_dev, ka_unit, SSCBASE,  /* to CPU 0's SSC (phase 5: */
++        &ka_ssc_tmr_int, &ka_ssc_ipr_rd, &ka_ssc_ipr_wr,/* a unit pair per CPU) */
++        NULL);                                          /* no ROM code runs */
++else ka->ssc.reset_base = SSCBASE;
++}
++
++/* Power-up state of a KA62A after a successful self-test, as the
++   console leaves it: XBER test bits clear, XBAD released, the boot
++   processor marked in CSR2 */
++
++static void ka_powerup (int32 c)
++{
++KA_CTX *ka = &ka62a[c];
++
++ka->xn.xdev = XDEV_KA62A;                               /* revision 0 */
++ka->xn.xber = 0;
++ka->xn.xfadr = 0;
++ka->xgpr = 0;
++ka->csr1 = 0;
++ka->csr2 = CSR2_LOCKOUT | ((c == 0)? CSR2_BP: 0);
++ka->cadr = CADR_MBO;
++ka->mser = 0;
++ka->memerr = 0;
++ssc_ctx_powerup (&ka->ssc);
++}
++
++t_stat ka_reset (DEVICE *dptr)
++{
++int32 c;
++
++for (c = 0; c < KA_NUM; c++)
++    ka_ctx_init (c);
++if (!ka_powered || (sim_switches & SWMASK ('P'))) {     /* powerup? */
++    for (c = 0; c < KA_NUM; c++)
++        ka_powerup (c);
++    ka_powered = TRUE;
++    }
++ssc_ctx_reset (&ka62a[0].ssc);                          /* SSC timers */
++ka62a[0].memerr = 0;
++int_req[IPL_IPINT] = int_req[IPL_IPINT] & ~INT_IPINT;
++return SCPE_OK;
++}
++
++t_stat ka_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "KA62A CPU module (KA)\n\n");
++fprintf (st, "The KA device holds the registers of the KA62A CPU module that are not\n");
++fprintf (st, "VAX architecture: CSR1, CSR2, the XMI registers of the CPU's node (XDEV,\n");
++fprintf (st, "XBER, XFADR, XGPR), SYSTYPE, the CVAX's CADR, MSER, SAVPC and SAVPSL, and\n");
++fprintf (st, "the SSC (configuration, bus timeout, console select, two timers).  The\n");
++fprintf (st, "CPU is XMI node 1.\n\n");
++fprintf (st, "SYSTYPE (2004 0004) gives the system type (<31:24> 02, the KA62A), the\n");
++fprintf (st, "console revision (<23:16>) and the license ID (<7:0>); VMS checks it:\n\n");
++fprintf (st, "   sim> DEPOSIT KA SYSTYPE 02000001\n\n");
++fprintf (st, "A read of an address no XMI node answers is a machine check (code 80, or\n");
++fprintf (st, "81 for a PTE, SCB or PCB reference) with CNAK in XBER and the address in\n");
++fprintf (st, "XFADR; a write sets CNAK and requests a hard error interrupt (IPL 1D, SCB\n");
++fprintf (st, "vector 60).  A private-space address nobody answers is an SSC bus timeout\n");
++fprintf (st, "(machine check 80 or 82).\n\n");
++fprintf (st, "There is no console yet: a console halt (BREAK on the console, NHALT set\n");
++fprintf (st, "in XBER, a HALT instruction with SET CPU CONHALT) stops the simulator with\n");
++fprintf (st, "SAVPC and SAVPSL loaded; CONTINUE resumes.\n\n");
++fprint_set_help (st, dptr);
++fprint_show_help (st, dptr);
++fprint_reg_help (st, dptr);
++return SCPE_OK;
++}
++
++const char *ka_description (DEVICE *dptr)
++{
++return "KA62A CPU module (CSRs, XMI registers, SSC)";
++}
++
++/* NVR: the SSC's 1 KB battery RAM (as on the KA655) */
++
++t_stat nvr_ex (t_value *vptr, t_addr exta, UNIT *uptr, int32 sw)
++{
++uint32 addr = (uint32) exta;
++
++if ((vptr == NULL) || (addr & 03))
++    return SCPE_ARG;
++if (addr >= NVRSIZE)
++    return SCPE_NXM;
++*vptr = nvr[addr >> 2];
++return SCPE_OK;
++}
++
++t_stat nvr_dep (t_value val, t_addr exta, UNIT *uptr, int32 sw)
++{
++uint32 addr = (uint32) exta;
++
++if (addr & 03)
++    return SCPE_ARG;
++if (addr >= NVRSIZE)
++    return SCPE_NXM;
++nvr[addr >> 2] = (uint32) val;
++return SCPE_OK;
++}
++
++t_stat nvr_reset (DEVICE *dptr)
++{
++if (nvr == NULL) {
++    nvr = (uint32 *) calloc (NVRSIZE >> 2, sizeof (uint32));
++    nvr_unit.filebuf = nvr;
++    }
++if (nvr == NULL)
++    return SCPE_MEM;
++return SCPE_OK;
++}
++
++t_stat nvr_attach (UNIT *uptr, CONST char *cptr)
++{
++t_stat r;
++
++uptr->flags = uptr->flags | (UNIT_ATTABLE | UNIT_BUFABLE);
++r = attach_unit (uptr, cptr);
++if (r != SCPE_OK)
++    uptr->flags = uptr->flags & ~(UNIT_ATTABLE | UNIT_BUFABLE);
++else uptr->hwmark = (uint32) uptr->capac;
++return r;
++}
++
++t_stat nvr_detach (UNIT *uptr)
++{
++t_stat r;
++
++r = detach_unit (uptr);
++if ((uptr->flags & UNIT_ATT) == 0)
++    uptr->flags = uptr->flags & ~(UNIT_ATTABLE | UNIT_BUFABLE);
++return r;
++}
++
++t_stat nvr_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "SSC battery RAM (NVR)\n\n");
++fprintf (st, "The NVR is the 1 KB battery-backed RAM in the KA62A's SSC (2014 0400).  It\n");
++fprintf (st, "is cleared when the simulator starts and saved and restored with the\n");
++fprintf (st, "other memory; it can be attached to a file to keep it between runs:\n\n");
++fprintf (st, "   sim> ATTACH NVR ka62a_nvr.bin\n");
++return SCPE_OK;
++}
++
++const char *nvr_description (DEVICE *dptr)
++{
++return "SSC battery RAM";
++}
++
++/* EEPROM: 32 KB, byte wide (3-19): read with any length, written one byte
++   at a time with the byte address's low bits from CSR1 <9:8> */
++
++t_stat eep_ex (t_value *vptr, t_addr exta, UNIT *uptr, int32 sw)
++{
++if (vptr == NULL)
++    return SCPE_ARG;
++if ((uint32) exta >= EEPSIZE)
++    return SCPE_NXM;
++*vptr = eep[exta];
++return SCPE_OK;
++}
++
++t_stat eep_dep (t_value val, t_addr exta, UNIT *uptr, int32 sw)
++{
++if ((uint32) exta >= EEPSIZE)
++    return SCPE_NXM;
++eep[exta] = (uint8) val;
++return SCPE_OK;
++}
++
++t_stat eep_reset (DEVICE *dptr)
++{
++if (eep == NULL) {
++    eep = (uint8 *) calloc (EEPSIZE, sizeof (uint8));
++    eep_unit.filebuf = eep;
++    }
++if (eep == NULL)
++    return SCPE_MEM;
++return SCPE_OK;
++}
++
++t_stat eep_attach (UNIT *uptr, CONST char *cptr)
++{
++t_stat r;
++
++uptr->flags = uptr->flags | (UNIT_ATTABLE | UNIT_BUFABLE);
++r = attach_unit (uptr, cptr);
++if (r != SCPE_OK)
++    uptr->flags = uptr->flags & ~(UNIT_ATTABLE | UNIT_BUFABLE);
++else uptr->hwmark = (uint32) uptr->capac;
++return r;
++}
++
++t_stat eep_detach (UNIT *uptr)
++{
++t_stat r;
++
++r = detach_unit (uptr);
++if ((uptr->flags & UNIT_ATT) == 0)
++    uptr->flags = uptr->flags & ~(UNIT_ATTABLE | UNIT_BUFABLE);
++return r;
++}
++
++t_stat eep_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "KA62A EEPROM (EEPROM)\n\n");
++fprintf (st, "The EEPROM holds 32 KB of console parameters and ROM patches (2008 0000).\n");
++fprintf (st, "It is cleared when the simulator starts and saved and restored with the\n");
++fprintf (st, "other memory; it can be attached to a file to keep it between runs:\n\n");
++fprintf (st, "   sim> ATTACH EEPROM ka62a_eeprom.bin\n");
++return SCPE_OK;
++}
++
++const char *eep_description (DEVICE *dptr)
++{
++return "KA62A EEPROM";
++}
++
++/* CPU model */
++
++t_stat cpu_set_model (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
++{
++if ((cptr == NULL) || (strcmp (cptr, "6210") != 0))
++    return sim_messagef (SCPE_ARG, "The VAX 6000 simulator offers MODEL=6210 so far\n");
++sys_model = MOD_6210;
++return SCPE_OK;
++}
++
++t_stat cpu_print_model (FILE *st)
++{
++fprintf (st, "VAX 6210");
++return SCPE_OK;
++}
++
++t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "Initial memory size is 64MB (two MS62A modules of 32MB).\n\n");
++fprintf (st, "The simulator is booted with the BOOT command (not built yet).\n\n");
++return SCPE_OK;
++}
++
++/* Interrupt vector display for the console devices (vax_stddev.c).  The
++   Unibus/Qbus library (pdp11_io_lib.c) that has these routines comes
++   with the VAX 6000's VAXBI and Unibus devices */
++
++t_stat show_vec (FILE *st, UNIT *uptr, int32 arg, CONST void *desc)
++{
++DEVICE *dptr;
++DIB *dibp;
++
++if (uptr == NULL)
++    return SCPE_IERR;
++dptr = find_dev_from_unit (uptr);
++if (dptr == NULL)
++    return SCPE_IERR;
++dibp = (DIB *) dptr->ctxt;
++if (dibp == NULL)
++    return SCPE_IERR;
++fprintf (st, "vector=%X", dibp->vec);
++return SCPE_OK;
++}
++
++t_stat show_mapped_addr (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
++{
++fprintf (st, "address=%08X", (uint32) ((size_t) desc));
++return SCPE_OK;
++}
++
++t_stat auto_config (const char *name, int32 nctrl)
++{
++return SCPE_OK;
++}
+diff --git a/VAX/vax6000_mem.c b/VAX/vax6000_mem.c
+new file mode 100644
+index 0000000..2d790f7
+--- /dev/null
++++ b/VAX/vax6000_mem.c
+@@ -0,0 +1,336 @@
++/* vax6000_mem.c: VAX 6000 MS62A memory modules
++
++   Copyright (c) 2026, Ulli (open-simh-extended); written by Claude
++
++   Permission is hereby granted, free of charge, to any person obtaining a
++   copy of this software and associated documentation files (the "Software"),
++   to deal in the Software without restriction, including without limitation
++   the rights to use, copy, modify, merge, publish, distribute, sublicense,
++   and/or sell copies of the Software, and to permit persons to whom the
++   Software is furnished to do so, subject to the following conditions:
++
++   The above copyright notice and this permission notice shall be included in
++   all copies or substantial portions of the Software.
++
++   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++   THE AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
++   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
++   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++   Except as contained in this notice, the name(s) of the author(s) shall not be
++   used in advertising or otherwise to promote the sale, use or other dealings
++   in this Software without prior written authorization from the author(s).
++
++   mem          MS62A memory modules
++
++   21-Dec-2026  Ulli    First version (docs/VAX6000_plan.md, phase 2)
++
++   The MS62A (DEC: EK-620AA-TM-001, chapter 4; page numbers are that
++   manual's) is a 32 MB memory module on the XMI.  Main memory itself is
++   the CPU's memory array (SET CPU 32M..256M, one module per 32 MB); this
++   file gives each module its XMI node and its registers (table 4-1):
++
++        +00  XDEV    4001
++        +04  XBER    the bits a memory implements: NRST, STF, the
++                     responder errors (all zero: no errors are modelled)
++        +10  SEADR   start address <15:8>, end address <29:21> (2 MB
++                     units), interleave (4-24)
++        +14  MCTL1   size <28:18> in 256 KB units (32 MB: 128), error and
++                     diagnostic bits (4-14)
++        +18  MECER   ECC error register (4-21)
++        +1C  MECEA   ECC error address (4-20)
++        +30  MCTL2   refresh error, arbitration controls (4-18)
++        +34  TCY     tester register (4-26)
++        +20..+10C    interlock flags 0-15 (4-12; at +20, 24, 28, 2C, 40,
++                     44, 48, 4C, 80, 84, 88, 8C, 100, 104, 108, 10C)
++
++   As the console does after a reset (4-5), every module gets its own
++   contiguous range without interleave: module 0 from 0, module 1 from
++   32 MB and so on.  The address decode itself stays the CPU's: a write of
++   SEADR is kept and read back, but does not move memory.  Interlock
++   reads are not modelled (no interlock flag is ever set).
++
++   Decided by Claude, for review (the manual leaves it to the console):
++   - the modules sit at XMI nodes 9, A, 8, 7, 6, 5, B, C in this order
++     (memory may use nodes 2-D, table 1-2; this leaves 1-4 for CPUs and
++     D, E for the first DWMBAs);
++   - MCTL1 RAM type <17:16> 0, MEMVAL <14> set (memory has been written).
++*/
++
++#include "vax_defs.h"
++#include "vax_xmi.h"
++
++#define MEMDEB_REG      0x01                            /* debug: register accesses */
++
++#define MS62A_SEADR     0x10
++#define MS62A_MCTL1     0x14
++#define MS62A_MECER     0x18
++#define MS62A_MECEA     0x1C
++#define MS62A_MCTL2     0x30
++#define MS62A_TCY       0x34
++
++#define SEADR_V_END     21                              /* end address <29:21> */
++#define SEADR_V_START   8                               /* start address <15:8>, */
++#define SEADR_RW        0x3FE0FFE3                      /* 2 MB units; interleave */
++#define MCTL1_V_SIZE    18                              /* size, 256 KB units */
++#define MCTL1_MEMVAL    0x00004000                      /* memory valid */
++#define MCTL1_RW        0x6000A0FF                      /* <30:29>, <15>, <13>, <7:0> */
++#define MCTL1_W1C       0x00001C00                      /* <12:10> */
++#define MCTL1_ERRS      0x00001C00
++#define MECER_W1C       0xE0000000                      /* RERER, HIERR, CRDER (W1C) */
++#define MCTL2_W1C       0x00010000                      /* refresh error */
++#define MCTL2_RW        0x0000003F                      /* <5:0> */
++#define MS62A_XBER_IMPL (XBER_NRST | XBER_STF | XBER_PE | XBER_WSE | \
++                        XBER_RIDNAK | XBER_CC)          /* responder bits */
++
++typedef struct {
++    XMI_NODE    xn;                                     /* its XMI node */
++    uint32      seadr;
++    uint32      mctl1;
++    uint32      mecer;
++    uint32      mecea;
++    uint32      mctl2;
++    uint32      tcy;
++    } MS62A_CTX;
++
++static const int32 mem_node_tab[MEM_NUM] = {            /* see above */
++    0x9, 0xA, 0x8, 0x7, 0x6, 0x5, 0xB, 0xC
++    };
++
++MS62A_CTX ms62a[MEM_NUM];
++
++t_stat mem_reset (DEVICE *dptr);
++t_stat mem_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
++const char *mem_description (DEVICE *dptr);
++static t_bool mem_xmi_rd (XMI_NODE *xn, uint32 ofs, uint32 *val);
++static t_bool mem_xmi_wr (XMI_NODE *xn, uint32 ofs, uint32 val, int32 lnt);
++static void mem_ctx_init (void);
++
++/* MEM data structures
++
++   mem_dev      MEM device descriptor
++   mem_unit     MEM unit
++   mem_reg      MEM register list
++*/
++
++UNIT mem_unit = { UDATA (NULL, 0, 0) };
++
++REG mem_reg[] = {
++    { STRDATAD (XDEV,  ms62a[0].xn.xdev, 16, 32, 0, MEM_NUM, sizeof (MS62A_CTX), 0, "device register, per module") },
++    { STRDATAD (XBER,  ms62a[0].xn.xber, 16, 32, 0, MEM_NUM, sizeof (MS62A_CTX), 0, "bus error register, per module") },
++    { STRDATAD (SEADR, ms62a[0].seadr,   16, 32, 0, MEM_NUM, sizeof (MS62A_CTX), 0, "starting and ending address, per module") },
++    { STRDATAD (MCTL1, ms62a[0].mctl1,   16, 32, 0, MEM_NUM, sizeof (MS62A_CTX), 0, "memory control register 1, per module") },
++    { STRDATAD (MECER, ms62a[0].mecer,   16, 32, 0, MEM_NUM, sizeof (MS62A_CTX), 0, "ECC error register, per module") },
++    { STRDATAD (MECEA, ms62a[0].mecea,   16, 32, 0, MEM_NUM, sizeof (MS62A_CTX), 0, "ECC error address, per module") },
++    { STRDATAD (MCTL2, ms62a[0].mctl2,   16, 32, 0, MEM_NUM, sizeof (MS62A_CTX), 0, "memory control register 2, per module") },
++    { STRDATAD (TCY,   ms62a[0].tcy,     16, 32, 0, MEM_NUM, sizeof (MS62A_CTX), 0, "TCY tester register, per module") },
++    { NULL }
++    };
++
++DEBTAB mem_deb[] = {
++    { "REG",   MEMDEB_REG,  "accesses to the MS62A registers" },
++    { NULL, 0 }
++    };
++
++DEVICE mem_dev = {
++    "MEM", &mem_unit, mem_reg, NULL,
++    1, 16, 16, 1, 16, 8,
++    NULL, NULL, &mem_reset,
++    NULL, NULL, NULL,
++    NULL, DEV_DEBUG, 0, mem_deb, NULL, NULL, &mem_help, NULL, NULL,
++    &mem_description
++    };
++
++/* Number of modules for the memory size (32 MB each) */
++
++static int32 mem_count (void)
++{
++int32 n = (int32) (MEMSIZE / MS62A_SIZE);
++
++return (n > MEM_NUM)? MEM_NUM: n;
++}
++
++/* Register the modules' XMI nodes (the system's build_dib_tab) */
++
++t_stat mem_build_tab (void)
++{
++int32 i, n = mem_count ();
++t_stat r;
++
++if (mem_dev.flags & DEV_DIS)
++    return SCPE_OK;
++if (ms62a[0].xn.name == NULL)                           /* before the first reset */
++    mem_ctx_init ();
++for (i = 0; i < n; i++) {
++    if ((r = xmi_add_node (&ms62a[i].xn, mem_node_tab[i])) != SCPE_OK)
++        return r;
++    }
++return SCPE_OK;
++}
++
++static t_bool mem_xmi_rd (XMI_NODE *xn, uint32 ofs, uint32 *val)
++{
++MS62A_CTX *m = (MS62A_CTX *) xn->ctx;
++
++switch (ofs) {
++
++    case MS62A_SEADR:
++        *val = m->seadr;
++        break;
++
++    case MS62A_MCTL1:
++        *val = m->mctl1 |                               /* ERRSUM <31>: the errors */
++            (((m->mctl1 & MCTL1_ERRS) || (m->mctl2 & MCTL2_W1C) || /* of MCTL1, */
++              (m->mecer & MECER_W1C))? 0x80000000: 0);  /* MCTL2, MECER (4-14) */
++        break;
++
++    case MS62A_MECER:
++        *val = m->mecer;
++        break;
++
++    case MS62A_MECEA:
++        *val = m->mecea;
++        break;
++
++    case MS62A_MCTL2:
++        *val = m->mctl2;
++        break;
++
++    case MS62A_TCY:
++        *val = m->tcy;
++        break;
++
++    case 0x20: case 0x24: case 0x28: case 0x2C:         /* interlock flags */
++    case 0x40: case 0x44: case 0x48: case 0x4C:
++    case 0x80: case 0x84: case 0x88: case 0x8C:
++    case 0x100: case 0x104: case 0x108: case 0x10C:
++        *val = 0;                                       /* never set */
++        break;
++
++    default:
++        return FALSE;
++        }
++sim_debug (MEMDEB_REG, &mem_dev, "node %X +%02X -> %08X\n", xn->node, ofs, *val);
++return TRUE;
++}
++
++/* The MS62A's CSRs take only full longword writes (4-6) */
++
++static t_bool mem_xmi_wr (XMI_NODE *xn, uint32 ofs, uint32 val, int32 lnt)
++{
++MS62A_CTX *m = (MS62A_CTX *) xn->ctx;
++
++sim_debug (MEMDEB_REG, &mem_dev, "node %X +%02X <- %08X\n", xn->node, ofs, val);
++switch (ofs) {
++
++    case MS62A_SEADR:                                   /* kept, not decoded */
++        m->seadr = val & SEADR_RW;
++        break;
++
++    case MS62A_MCTL1:
++        m->mctl1 = ((m->mctl1 & ~(val & MCTL1_W1C)) & ~MCTL1_RW) | (val & MCTL1_RW);
++        break;
++
++    case MS62A_MECER:
++        m->mecer = m->mecer & ~(val & MECER_W1C);
++        break;
++
++    case MS62A_MECEA:                                   /* read only */
++        break;
++
++    case MS62A_MCTL2:
++        m->mctl2 = ((m->mctl2 & ~(val & MCTL2_W1C)) & ~MCTL2_RW) | (val & MCTL2_RW);
++        break;
++
++    case MS62A_TCY:
++        m->tcy = val;
++        break;
++
++    case 0x20: case 0x24: case 0x28: case 0x2C:         /* interlock flags (W1C) */
++    case 0x40: case 0x44: case 0x48: case 0x4C:
++    case 0x80: case 0x84: case 0x88: case 0x8C:
++    case 0x100: case 0x104: case 0x108: case 0x10C:
++        break;
++
++    default:
++        return FALSE;
++        }
++return TRUE;
++}
++
++/* Reset: the console's memory set-up after a reset (see above) */
++
++static void mem_ctx_init (void)
++{
++int32 i;
++
++for (i = 0; i < MEM_NUM; i++) {
++    MS62A_CTX *m = &ms62a[i];
++
++    m->xn.name = "MS62A";
++    m->xn.dev = &mem_dev;
++    m->xn.xber_impl = MS62A_XBER_IMPL;
++    m->xn.cmdr = FALSE;
++    m->xn.rd = &mem_xmi_rd;
++    m->xn.wr = &mem_xmi_wr;
++    m->xn.ctl = NULL;
++    m->xn.nses = NULL;
++    m->xn.ctx = m;
++    }
++}
++
++t_stat mem_reset (DEVICE *dptr)
++{
++int32 i;
++
++mem_ctx_init ();
++for (i = 0; i < MEM_NUM; i++) {
++    MS62A_CTX *m = &ms62a[i];
++    uint32 start = (uint32) i * MS62A_SIZE;
++    uint32 end = start + MS62A_SIZE;
++
++    m->xn.xdev = XDEV_MS62A;
++    m->xn.xber = 0;
++    m->seadr = ((end >> 21) << SEADR_V_END) | ((start >> 21) << SEADR_V_START);
++    m->mctl1 = ((MS62A_SIZE >> 18) << MCTL1_V_SIZE) | MCTL1_MEMVAL;
++    m->mecer = 0;
++    m->mecea = 0;
++    m->mctl2 = 0;
++    m->tcy = 0;
++    }
++return SCPE_OK;
++}
++
++/* SHOW CPU MEMORY */
++
++t_stat cpu_show_memory (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
++{
++int32 i, n = mem_count ();
++
++for (i = 0; i < n; i++)
++    fprintf (st, "MS62A at XMI node %X: %3dMB from %08X\n", mem_node_tab[i],
++             MS62A_SIZE >> 20, i * MS62A_SIZE);
++fprintf (st, "Total memory: %dMB\n", (int32) (MEMSIZE >> 20));
++return SCPE_OK;
++}
++
++t_stat mem_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
++{
++fprintf (st, "MS62A memory modules (MEM)\n\n");
++fprintf (st, "Each 32MB of memory (SET CPU 32M to 256M) is one MS62A module with its\n");
++fprintf (st, "own XMI node: the first at node 9, then A, 8, 7, 6, 5, B, C.  The modules\n");
++fprintf (st, "answer their XMI registers (XDEV 4001, XBER, SEADR, MCTL1, MECER, MECEA,\n");
++fprintf (st, "MCTL2, TCY, interlock flags); module n has memory from n * 32MB.\n\n");
++fprintf (st, "   sim> SET CPU 128M\n");
++fprintf (st, "   sim> SHOW CPU MEMORY\n");
++fprintf (st, "   sim> SHOW XMI CONFIG\n\n");
++fprint_reg_help (st, dptr);
++return SCPE_OK;
++}
++
++const char *mem_description (DEVICE *dptr)
++{
++return "MS62A memory modules";
++}
+diff --git a/VAX/vax6000_syslist.c b/VAX/vax6000_syslist.c
+new file mode 100644
+index 0000000..c72c4d3
+--- /dev/null
++++ b/VAX/vax6000_syslist.c
+@@ -0,0 +1,99 @@
++/* vax6000_syslist.c: VAX 6000 (XMI) device list
++
++   Copyright (c) 2026, Ulli (open-simh-extended); written by Claude
++   This module incorporates code from SimH, Copyright (c) 1998-2008,
++   Robert M Supnik (vax_syslist.c)
++
++   Permission is hereby granted, free of charge, to any person obtaining a
++   copy of this software and associated documentation files (the "Software"),
++   to deal in the Software without restriction, including without limitation
++   the rights to use, copy, modify, merge, publish, distribute, sublicense,
++   and/or sell copies of the Software, and to permit persons to whom the
++   Software is furnished to do so, subject to the following conditions:
++
++   The above copyright notice and this permission notice shall be included in
++   all copies or substantial portions of the Software.
++
++   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++   THE AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
++   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
++   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++   Except as contained in this notice, the name(s) of the author(s) shall not be
++   used in advertising or otherwise to promote the sale, use or other dealings
++   in this Software without prior written authorization from the author(s).
++
++   21-Dec-2026  Ulli    First version: CPU, XMI, KA62A, MS62A, console
++                        terminal and clock (docs/VAX6000_plan.md, phase 2)
++*/
++
++#include "vax_defs.h"
++
++char sim_name[] = "VAX 6000 (KA62A)";
++
++void vax_init(void)
++{
++sim_savename = "VAX6000";
++}
++
++extern DEVICE cpu_dev;
++extern DEVICE tlb_dev;
++extern DEVICE xmi_dev;
++extern DEVICE ka_dev;
++extern DEVICE nvr_dev;
++extern DEVICE eep_dev;
++extern DEVICE mem_dev;
++extern DEVICE clk_dev;
++extern DEVICE tti_dev, tto_dev;
++extern UNIT cpu_unit;
++extern void WriteB (uint32 pa, int32 val);
++
++DEVICE *sim_devices[] = {
++    &cpu_dev,
++    &tlb_dev,
++    &xmi_dev,                                   /* XMI bus: node table, node space */
++    &ka_dev,                                    /* KA62A: CSRs, XMI registers, SSC */
++    &nvr_dev,                                   /* SSC battery RAM */
++    &eep_dev,                                   /* EEPROM */
++    &mem_dev,                                   /* MS62A memory modules */
++    &clk_dev,                                   /* interval timer, TODR */
++    &tti_dev,                                   /* console terminal */
++    &tto_dev,
++    NULL
++    };
++
++/* Binary loader
++
++   The binary loader handles absolute system images, that is, system
++   images linked /SYSTEM.  These are simply a byte stream, with no
++   origin or relocation information.
++
++   -o           for memory, specify origin
++*/
++
++t_stat sim_load (FILE *fileref, CONST char *cptr, CONST char *fnam, int flag)
++{
++t_stat r;
++int32 val;
++uint32 origin, limit;
++
++if (flag)                                               /* dump? */
++    return sim_messagef (SCPE_NOFNC, "Command Not Implemented\n");
++origin = 0;                                             /* memory */
++limit = (uint32) cpu_unit.capac;
++if (sim_switches & SWMASK ('O')) {                      /* origin? */
++    origin = (int32) get_uint (cptr, 16, 0xFFFFFFFF, &r);
++    if (r != SCPE_OK)
++        return SCPE_ARG;
++    }
++
++while ((val = Fgetc (fileref)) != EOF) {                /* read byte stream */
++    if (origin >= limit)                                /* NXM? */
++        return SCPE_NXM;
++    WriteB (origin, val);                               /* memory */
++    origin = origin + 1;
++    }
++return SCPE_OK;
++}
+diff --git a/VAX/vax_defs.h b/VAX/vax_defs.h
+index 06e9212..84ed628 100644
+--- a/VAX/vax_defs.h
++++ b/VAX/vax_defs.h
+@@ -1017,6 +1017,8 @@ extern int32 cpu_instruction_set;
+ #include "vax860_defs.h"
+ #elif defined (VAX_8800)
+ #include "vax8800_defs.h"
++#elif defined (VAX_6000)
++#include "vax6000_defs.h"
+ #else /* VAX 3900 */
+ #include "vaxmod_defs.h"
+ #endif
+diff --git a/cmake/simgen/packaging.py b/cmake/simgen/packaging.py
+index cbbcc6b..74867c1 100644
+--- a/cmake/simgen/packaging.py
++++ b/cmake/simgen/packaging.py
+@@ -242,6 +242,7 @@ package_info["vax780"] = SIMHPackaging(vax_family)
+ package_info["vax8200"] = SIMHPackaging(vax_family)
+ package_info["vax8600"] = SIMHPackaging(vax_family)
+ package_info["vax8800"] = SIMHPackaging(vax_family)
++package_info["vax6000"] = SIMHPackaging(vax_family)
+ package_info["vaxstation3100m30"] = SIMHPackaging(vax_family)
+ package_info["vaxstation3100m38"] = SIMHPackaging(vax_family)
+ package_info["vaxstation3100m76"] = SIMHPackaging(vax_family)
+diff --git a/cmake/simh-packaging.cmake b/cmake/simh-packaging.cmake
+index 39dd953..bd43c3a 100644
+--- a/cmake/simh-packaging.cmake
++++ b/cmake/simh-packaging.cmake
+@@ -99,5 +99,5 @@ cpack_add_component(swtp_family
+ )
+ cpack_add_component(vax_family
+     DISPLAY_NAME "DEC VAX simulator collection"
+-    DESCRIPTION "The Digital Equipment Corporation VAX (plural: VAXen) simulator family. Simulators: infoserver100, infoserver1000, infoserver150vxt, microvax1, microvax2, microvax2000, microvax3100, microvax3100e, microvax3100m80, rtvax1000, vax, vax730, vax750, vax780, vax8200, vax8600, vax8800, vaxstation3100m30, vaxstation3100m38, vaxstation3100m76, vaxstation4000m60, vaxstation4000vlc"
++    DESCRIPTION "The Digital Equipment Corporation VAX (plural: VAXen) simulator family. Simulators: infoserver100, infoserver1000, infoserver150vxt, microvax1, microvax2, microvax2000, microvax3100, microvax3100e, microvax3100m80, rtvax1000, vax, vax6000, vax730, vax750, vax780, vax8200, vax8600, vax8800, vaxstation3100m30, vaxstation3100m38, vaxstation3100m76, vaxstation4000m60, vaxstation4000vlc"
+ )
+diff --git a/makefile b/makefile
+index 496b62a..ac1a367 100644
+--- a/makefile
++++ b/makefile
+@@ -1774,6 +1774,14 @@ VAX8800 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
+ VAX8800_OPT = -DVM_VAX -DVAX_8800 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${AIO_CCDEFS}
+ 
+ 
++VAX6000 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
++	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c  ${VAXD}/vax_cmode.c \
++	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c  ${VAXD}/vax_syscm.c \
++	${VAXD}/vax_stddev.c ${VAXD}/vax_ssc.c ${VAXD}/vax_xmi.c \
++	${VAXD}/vax6000_ka.c ${VAXD}/vax6000_mem.c ${VAXD}/vax6000_syslist.c
++VAX6000_OPT = -DVM_VAX -DVAX_6000 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${AIO_CCDEFS}
++
++
+ VAX8600 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
+ 	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c  ${VAXD}/vax_cmode.c \
+ 	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c  ${VAXD}/vax_syscm.c \
+@@ -2307,7 +2315,7 @@ PDQ3_OPT = -I ${PDQ3D}
+ #
+ ALL = pdp1 pdp4 pdp7 pdp8 pdp9 pdp15 pdp11 pdp10 \
+ 	vax microvax3900 microvax1 rtvax1000 microvax2 vax730 vax750 vax780 \
+-	vax8200 vax8600 vax8800 besm6 \
++	vax8200 vax8600 vax8800 vax6000 besm6 \
+ 	microvax2000 infoserver100 infoserver150vxt microvax3100 microvax3100e \
+ 	vaxstation3100m30 vaxstation3100m38 vaxstation3100m76 vaxstation4000m60 \
+ 	microvax3100m80 vaxstation4000vlc infoserver1000 \
+@@ -2653,6 +2661,15 @@ ifneq (,$(call find_test,${VAXD},vax-diag))
+ 	$@ $(call find_test,${VAXD},vax-diag) ${TEST_ARG}
+ endif
+ 
++vax6000 : ${BIN}vax6000${EXE}
++
++${BIN}vax6000${EXE} : ${VAX6000} ${SIM} ${BUILD_ROMS}
++	${MKDIRBIN}
++	${CC} ${VAX6000} ${SIM} ${VAX6000_OPT} ${CC_OUTSPEC} ${LDFLAGS}
++ifneq (,$(call find_test,${VAXD},vax-diag))
++	$@ $(call find_test,${VAXD},vax-diag) ${TEST_ARG}
++endif
++
+ vax8600 : ${BIN}vax8600${EXE}
+ 
+ ${BIN}vax8600${EXE} : ${VAX8600} ${SIM} ${BUILD_ROMS}
+-- 
+2.43.0
+
+
+From 47d3c446eec4b14a5da9ea9c229b724bf7fe3903 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:04:03 +0100
+Subject: [PATCH 2/2] VAX 6000: MS62A modules in DEC's slot order A, 9, 8, 7,
+ 6, 5, B, C
+
+EK-620AA-MG-001 (VAX 6200 Options and Maintenance, table 4-1) gives the
+order the memory modules go into the XMI card cage: A, 9, 8, 7, 6, 5,
+B, C.  Phase 2 had 9 and A swapped (decided without that manual).
+
+Tested: tests/vax6000_phase2 (nodes.ini v2) all passed, save/restore,
+vax-diag EHKAA.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ VAX/vax6000_mem.c | 19 +++++++++++--------
+ 1 file changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/VAX/vax6000_mem.c b/VAX/vax6000_mem.c
+index 2d790f7..04a891a 100644
+--- a/VAX/vax6000_mem.c
++++ b/VAX/vax6000_mem.c
+@@ -25,6 +25,7 @@
+ 
+    mem          MS62A memory modules
+ 
++   21-Dec-2026  Ulli    Memory nodes in DEC's order A, 9, 8, ... (EK-620AA-MG-001)
+    21-Dec-2026  Ulli    First version (docs/VAX6000_plan.md, phase 2)
+ 
+    The MS62A (DEC: EK-620AA-TM-001, chapter 4; page numbers are that
+@@ -52,11 +53,13 @@
+    SEADR is kept and read back, but does not move memory.  Interlock
+    reads are not modelled (no interlock flag is ever set).
+ 
+-   Decided by Claude, for review (the manual leaves it to the console):
+-   - the modules sit at XMI nodes 9, A, 8, 7, 6, 5, B, C in this order
+-     (memory may use nodes 2-D, table 1-2; this leaves 1-4 for CPUs and
+-     D, E for the first DWMBAs);
+-   - MCTL1 RAM type <17:16> 0, MEMVAL <14> set (memory has been written).
++   The modules sit at XMI nodes A, 9, 8, 7, 6, 5, B, C in this order, the
++   order DEC prescribes (EK-620AA-MG-001, VAX 6200 Options and
++   Maintenance, table 4-1).
++
++   Decided by Claude, for review (the manuals leave it to the console):
++   - MCTL1 RAM type <17:16> 0 (the MS62A uses 1 Mbit DRAMs; the code for
++     them is not given), MEMVAL <14> set (memory has been written).
+ */
+ 
+ #include "vax_defs.h"
+@@ -95,8 +98,8 @@ typedef struct {
+     uint32      tcy;
+     } MS62A_CTX;
+ 
+-static const int32 mem_node_tab[MEM_NUM] = {            /* see above */
+-    0x9, 0xA, 0x8, 0x7, 0x6, 0x5, 0xB, 0xC
++static const int32 mem_node_tab[MEM_NUM] = {            /* table 4-1 */
++    0xA, 0x9, 0x8, 0x7, 0x6, 0x5, 0xB, 0xC
+     };
+ 
+ MS62A_CTX ms62a[MEM_NUM];
+@@ -320,7 +323,7 @@ t_stat mem_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cpt
+ {
+ fprintf (st, "MS62A memory modules (MEM)\n\n");
+ fprintf (st, "Each 32MB of memory (SET CPU 32M to 256M) is one MS62A module with its\n");
+-fprintf (st, "own XMI node: the first at node 9, then A, 8, 7, 6, 5, B, C.  The modules\n");
++fprintf (st, "own XMI node: the first at node A, then 9, 8, 7, 6, 5, B, C.  The modules\n");
+ fprintf (st, "answer their XMI registers (XDEV 4001, XBER, SEADR, MCTL1, MECER, MECEA,\n");
+ fprintf (st, "MCTL2, TCY, interlock flags); module n has memory from n * 32MB.\n\n");
+ fprintf (st, "   sim> SET CPU 128M\n");
+-- 
+2.43.0
+
