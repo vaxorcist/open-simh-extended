@@ -1,0 +1,156 @@
+<!-- open-simh-extended/docs/VAX6000_plan.md  v3, 2026-12-21 (v3: phase 0 done, section 10; details in docs/VAX6000_console_design.md v1; branches and the notes branch decided by Claude on Ulli's request; v2: Ulli's decisions D-1..D-11 recorded in section 9; v1: first plan for the VAX 6000 XMI-1 family, beginning with the VAX 6200; from EK-620AA-TM-001, EK-600EA-TM-001, EK-660EA-TM-001 and the fork's integration branch) -->
+# VAX 6000 (XMI-1) simulator: implementation plan (v3)
+
+Plan for a new simulator of the VAX 6000 family on the XMI bus in `vaxorcist/open-simh-extended`, beginning with the VAX 6200 (KA62A, "Calypso"). Phase 0 is done (section 10); no simulator code is written yet. Decisions **D-n** (section 9) are Ulli's.
+
+## 1. Material used, and how far it was read
+
+| Material | Read |
+|---|---|
+| EK-620AA-TM-001, VAX 6200 System Technical User's Guide (May 1988, 363 pp.) | Text layer (good quality; only a few figures garbled). **Completely:** ch. 1-6, including the DWMBA register pages 5-14..5-54 (read in phase 0). **Not read:** the index |
+| EK-600EA-TM-001, VAX 6000 Platform Technical User's Guide (May 1991, 275 pp.) | ch. 1 (PDF pp. 17-30), contents, the start of ch. 2 (cache protocols) and 2.2 (30-/32-bit addressing, PDF pp. 42-48). **Not read:** the rest of ch. 2 (XMI-2 transactions), ch. 3 (DWMBB), ch. 4 |
+| EK-660EA-TM-001, VAX 6000 Model 600 System Technical User's Guide (Jan 1992, 414 pp.) | contents, ch. 1 (PDF pp. 18-28), 2.1.3, the start of 2.6 (XMI interface); searched for platform/protocol terms. **Not read otherwise** |
+
+Before any value goes into code it is checked on the page image (Ulli's rule); the values the first phases need were checked in phase 0 (`docs/VAX6000_console_design.md` section 8). DEC copyright: facts only, in our own words; nothing from the manuals goes into the fork.
+
+## 2. Which models are "XMI-1"
+
+| Model | CPU module | XMI protocol / caches | Address mode | VAXBI adapter | Platform |
+|---|---|---|---|---|---|
+| 6200 (6210-6240) | KA62A (CVAX, 1 KB I-cache + 256 KB write-through) | write-through | 30-bit | DWMBA | XMI-1 cabinet |
+| 6300 | KA62B (a faster KA62A according to a classiccmp mailing-list post, unchecked; **no manual here**) | ? | 30-bit | DWMBA | XMI-1 |
+| 6400 | KA64A (Rigel; **no manual here**) | ? | 30-bit | DWMBA | XMI-1; also XMI-2 with the H7242 inhibit cable (platform guide 1-8) |
+| 6500 | KA65A (**no manual here**) | ? | 30-bit (platform guide 2-12) | ? | needs +3.3 V? (platform guide 1-2: "required voltage for later model processors") |
+| 6600 | KA66A (NVAX, write-back B-cache) | **write-back** ("two XMI protocols ... cannot be mixed", 600 guide 2-54; platform guide 2-2) | 32-bit (I/O at E000 0000) | DWMBB, DWMVA | XMI-2 |
+
+So the 6600 is **not** an XMI-1 model: it uses the ownership-read/disown-write protocol, MS65A memory and 32-bit addresses. It is left out of this plan (D-1). The 6300/6400/6500 need their own manuals (D-9).
+
+## 3. The VAX 6200: facts the simulator must reproduce
+
+All from EK-620AA-TM-001; page numbers are the manual's.
+
+### 3.1 XMI bus and address space (2-12..2-15)
+- 30-bit physical addresses: memory 0000 0000-1FFF FFFF (512 MB), I/O 2000 0000-3FFF FFFF.
+- I/O space: XMI private space 2000 0000-217F FFFF (24 MB, local to each node, never on the bus); XMI node space 2180 0000 + node * 80000 (512 KB per node, nodes 1-E: 2188 0000-21F7 FFFF); I/O adapter space 32 MB per adapter for XMI nodes 1-4 (2200 0000, 2400 0000, 2600 0000, 2800 0000) and B-E (3600 0000, 3800 0000, 3A00 0000, 3C00 0000).
+- In adapter space, VAXBI address = 2000 0000 + offset; VAXBI node n at offset n * 2000 (e.g. XMI node D, VAXBI node 6: 3A00 C000).
+- 14 slots = node IDs 1-E. Slot rules (table 1-2): CPU anywhere; memory in 2-D; I/O (DWMBA) in 1-4 and B-E. Up to 4 CPUs, 8 memories (256 MB), 6 DWMBAs (figure 1-6).
+- Every node: XDEV at +0 (<31:16> revision, <15:0> type: KA62A 8001, MS62A 4001, DWMBA/A 2001), XBER at +4 (error bits, NRST <30>, NHALT <29>, XBAD <28>, STF <10>, ETF <11>, FCID/FCMD), XFADR at +8 (commanders).
+- Transactions the model needs: longword I/O read/write (byte/word through D<1:0> on the VAXBI), interlock read/unlock write (memory: interlock flags with LOC response; I/O: as read/write), INTR with destination mask and IPL 4-7 (CPU IPL 14-17), IDENT (first CPU wins, the others clear their pending bit; passive release), IVINTR: interprocessor (vector 80) and write error (IPL 1D, vector 60, sets XBER WEI).
+- Error recovery: a command NO ACK (non-existent address) after the retries → XBER CNAK, XFADR; demand read → machine check, write → MEMERR (IPL 1D, SCB 60).
+
+### 3.2 KA62A CPU module (ch. 3)
+- CVAX + CFPA (MicroVAX instruction subset, as SIMH's MicroVAX 3900), SSC, 1 KB first-level I-cache (CADR), 256 KB second-level cache (CSR1 FMISS/FCI/...), octaword write buffer, duplicate tag store. No cache model is needed for VMS (D-8 of the 8800: same choice proposed), but CADR, MSER, CSR1 and CSR2 must keep and return their bits.
+- SID (IPR 3E): <31:24> 0A (CVAX), <7:0> microcode revision.
+- SYSTYPE at 2004 0004 (in the console ROM): <31:24> 02 (KA62A), <23:16> console revision x.y, <7:0> license ID.
+- Private space (figure 3-2, table 3-9): CSR1 2000 0000; console ROM 2004 0000-2007 FFFF (two 128 KB PROMs), double mapped at 200C 0000 (not halt protected); EEPROM 2008 0000-2008 7FFF (32 KB); SSC registers 2014 0000 (SSCBR, SSCCR +10, CBTCR +20, CONSEL +30, timers +100..+11C, CSR1BADR/ADMR +130/134, EEBADR/ADMR +140/144), SSC battery RAM 2014 0400-07FF (1 KB); IP IVINTR generation 2101 0000-2101 FFFF and WE IVINTR generation 2102 0000-2102 FFFF (a byte write; A<15:0> = destination node mask).
+- Node space: XDEV 8001, XBER, XFADR, XGPR +0C, CSR2 +10 (errors <31:26>, lockout <22:21>, UWP, CNAKR, BP <18> boot processor, BPD <17>, WS <16> warm start, CCID, CRDID, TOS, ERUP, ESI, ARD, WBD, force parity, gate array revision).
+- CSR1: <31> console not secure, <30> LATHIT, <25> LCKOUTDIS, cache control <23:17>, LEDs, <10> DLCKOUTEN, <9:8> EEPROM write address, <7> STL, <6> XMI AC LO, <5> EEPROM update enable (front panel), <4> boot disable, <3:0> node ID.
+- IPRs (table 3-7): the architectural ones; ICCS (CVAX interval timer, IPL 16, SCB C0; NICR/ICR not implemented); TODR (SSC TOY); RXCS/RXDB/TXCS/TXDB (SSC, IPL 15, SCB F8/FC; RXDB <11> break = CTRL/P); CADR, MSER, SAVPC, SAVPSL, IORESET (IPR 37 = 55 dec.: asserts XMI RESET, a system reset); SBI registers read 0; MCESR, TBDR not implemented.
+- Interrupts (table 3-1): CTRL/P and NHALT halt (non-maskable); 1E XMI AC LO; 1D hard errors; 1A soft errors (CRD); 17 XMI level 7; 16 interval timer, interprocessor IVINTR, XMI level 6; 15 console, SSC timers, XMI level 5; 14 XMI level 4. SCB (table 3-4): 54 CRD, 60 memory error, 78/7C SSC timers, 80 interprocessor, C0 interval timer, F8/FC console, 100-FFFC XMI/VAXBI devices.
+- Machine check frame (table 3-3): byte count 10, code (1-4 FPA, 5-8 PTE, 9/A, 80 read error, 81 SCB/PCB/SPTE read, 82 write, 83 SCB/PCB/SPTE write), VAP, state 1 (opcode, CADR, MSER), state 2, PC, PSL. The CVAX frame SIMH already builds for the KA655.
+- Halt: the microcode saves PC in SAVPC, PSL/MAPEN/restart code in SAVPSL, PSL 041F 0000, enters the console at 2004 0000.
+
+### 3.3 MS62A memory (ch. 4)
+32 MB per module; registers XDEV (4001), XBER, SEADR +10 (start/end address on 2 MB boundaries, interleave), MCTL1 +14 (<28:18> size in 256 KB units, error/diagnostic bits), MECER +18, MECEA +1C, MCTL2 +30, TCY +34, interlock flags IFLG0-15 at +20..+10C. The console sets SEADR and the interleave; the simulator gives each module its address range from `SET MEMn` settings or from the console's configuration (phase 2).
+
+### 3.4 DWMBA XMI-to-VAXBI adapter (ch. 5)
+- DWMBA/A on the XMI (node space: XDEV 2001, XBER, XFADR, AREAR +0C, AESR +10, AIMR +14, AIVINTR +18, ADG1 +1C) and DWMBA/B on its VAXBI (node space of the XMI node +40..+5C: BCSR, BESR, BIDR, BTIM, BVOR, BVR, BDCR1; plus a normal BIIC on the VAXBI with its device type).
+- CPU longword I/O → VAXBI read/IRCI/WMCI/UWMCI; interlock read retried on the VAXBI → LOC to the XMI; writes are disconnected (failure → WE IVINTR to the nodes in AIVINTR).
+- DMA: VAXBI transactions between the BIIC's starting and ending address go to XMI memory (two DMA buffers, ordered).
+- Interrupts: VAXBI INTR at level 4-7 → XMI INTR at IPL 14-17 (destination BIDR); on IDENT the DWMBA returns the VAXBI vector, ORing its BVOR into <15:9> when the device's vector has <13:9> = 0; its own error interrupt (IPL 17) comes first; IPINTR to the DWMBA becomes an IPL 16 INTR through the BIIC's UINTRCSR vector.
+- Registers' bit layouts: pp. 5-14..5-54, read in phase 0 (summary in `docs/VAX6000_console_design.md` section 9). AIVINTR is at + 18 (page image; the text layer's + 78 is an OCR error). The DWMBA/B's VAXBI device type is 2107, written by the console.
+
+### 3.5 Initialization, boot and the console communications area (3.7, 3.8)
+- Power-up/system reset: all CPUs self-test, the boot processor (lowest node ID with STF clear and BPD clear) drives the console line (CONSEL), configures memory (SEADR, interleave), builds the CCA and the memory bitmap in the highest good memory, sets CSR2 BP; the secondaries find the CCA and wait in console mode.
+- Boot (table 3-11): R0 device type, R1 <7:4> XMI node of the DWMBA, <3:0> VAXBI node (TK: <31:28>/<27:24>), R2 HSC nodes (/NODE), R3 unit, R4 LBN, R5 boot flags, **R7 the CCA's physical address**, R10/R11/AP halt PC/PSL/code, SP = a 256 KB block of good memory + 512. Boot primitives read the boot block; VMB follows. Supported: KDB50, TBK50, DEBNA (also for the TK drive), CIBCA-A/B.
+- Restart: RPB search (page with its own address, restart address, checksum of 31 longwords), R10 halt PC, R11 halt PSL, AP halt code, SP = RPB + 512; per-CPU restart-in-progress flags in the CCA.
+- CCA (3-139..3-147): base page "CC", size 3200, checksum, NPROC, HFLAGS (BOOTIP, USE_ICACHE, USE_ECACHE, REBOOT, ...), READY/CONSOLE/ENABLED/SECSTART/RESTARTIP/USER_HALTED quadword masks, bitmap address/size, TK50 node, serial number, hardware revisions (incl. MDIE: a non-boot CPU takes interrupts), then 16 buffers of A8 bytes (flags RXRDY/ZDEST/ZSRC/ZALT, TX/RX 80-byte messages, ZRXCD for "Z" character mode). The primary sends complete console commands into a secondary's RX buffer; a secondary answers through its TX buffer, the READY bit and an IP IVINTR to the primary.
+- The console commands VMS sends were not in the manual; phase 0 traced them in VMS (section 10).
+
+### 3.6 Conflicts and slips found in EK-620AA-TM-001 (checked on the page images in phase 0)
+1. **IPL of the interprocessor IVINTR:** 2.1.4 and 2.5.6 say IPL 14 (hex), vector 80; table 3-1, the SCB table 3-4 and 3.5.5 say IPL 16. Chapter 3 describes the KA62A itself, so the simulator takes 16 (decided by Claude, for review); VMS will confirm.
+2. Chapter 4 (table 4-1 footnote) gives the node base as 2180 0000 + node ID x 8000; 2.2.2.2 and table 2-6 give x 80000 (the latter is consistent).
+3. SYSTYPE's heading says "2004 0004 (EEPROM)", its text "implemented in the KA62A CPU module ROM"; 2004 0004 is ROM space, and VMS maps the ROM page for it.
+
+## 4. What the fork already has (integration branch, checked 2026-12-21)
+
+- `VAX/vax_cpu.c`: `VAX_MP` with `CPU_CTX cpu_ctx[KA_NUM]`, round-robin CPU switch (VAX 8300, 8800/8840 up to 4 CPUs).
+- `VAX/vax_bi.c`, `vax_bi.h`, `vax_bi_dma.c`: shared VAXBI model with several VAXBIs, nexus = BI * 16 + node, `SET dev BI=b` (from the 8800 work); BI devices KDB50 (`pdp11_rq.c`), DWBUA (`vax820_uba.c`), KLESI-B, DEBNA, DMB32.
+- `VAX/vax_sysdev.c`: the KA655's SSC (base, configuration, bus timeout, timers, address strobes, battery RAM), CVAX IPRs (CADR, MSER, CONPC/CONPSL, IORESET, TODR) – tied to the MicroVAX 3900 (CMCTL, CQBIC in the same file).
+- `VAX/vax8800_*`: the pattern for a SIMH-native console (BOOT with R0-R5, attached or built-in VMB, secondary start, per-CPU console registers).
+- `VAX/vax_vmb_exe.h`: SIMH's built-in VMB (X-25) contains VMB_XMI and VMB_9CC.
+- The MicroVAX 3900 runs DEC's KA655 ROM (patched, `ka655_patch.com`): the pattern if a real KA62A ROM is ever used (D-2).
+
+## 5. Architecture of the new simulator
+
+Name and model scheme (D-5): `vax6000`, `SET CPU MODEL=6210|6220|6230|6240`, the last digit the number of CPUs, as the 88x0 models; later 63x0/64x0.
+
+| File | Content |
+|---|---|
+| `VAX/vax_ssc.c`, `vax_ssc.h` (new, shared) | the SSC taken out of `vax_sysdev.c`: base/configuration/bus timeout registers, two timers, address strobes, battery RAM, TOY, console UART; one instance per CPU; the MicroVAX 3900 switched to it (D-6) |
+| `VAX/vax_xmi.c`, `vax_xmi.h` (new) | XMI bus: node table (1-E), node-space dispatch, common XDEV/XBER/XFADR handling, INTR/IDENT with destination masks and first-IDENT-wins, IVINTR, NXM → CNAK/NRR, system reset (IORESET) and node reset (NRST), NHALT, `SHOW XMI` (like the console's SHOW CONFIGURATION). Written so that later XMI options (DEMNA, KDM70, CIXMI) can be nodes (D-7) |
+| `VAX/vax6000_defs.h` | address map, IPRs, IPLs, SCB offsets, model table |
+| `VAX/vax6000_ka.c` | KA62A per CPU: private space (CSR1, ROM page with SYSTYPE, EEPROM file, SSC, IVINTR generation), node registers (XDEV, XBER, XFADR, XGPR, CSR2), CVAX IPRs, machine check, interrupt evaluation per CPU |
+| `VAX/vax6000_mem.c` | MS62A nodes: SEADR/interleave decode, MCTL1/2, MECER/MECEA, interlock flags, `SET MEMn SIZE`, node placement |
+| `VAX/vax6000_xbi.c` | DWMBA: XMI side (A registers, adapter space window), VAXBI side (B registers, BIIC as the VAXBI's node for DMA and interrupts) on top of `vax_bi.c`; several DWMBAs |
+| `VAX/vax6000_stddev.c` | console: terminal through the SSC UART of the boot CPU, the native console (BOOT, CCA and bitmap, RPB restart, the secondaries' command interpreter on the CCA, D-2), TODR |
+| `VAX/vax6000_syslist.c` | device list, BOOT |
+
+## 6. Booting (D-2, D-3)
+
+SIMH's `BOOT` does what the KA62A console does after its reset: build the CCA and bitmap at the top of memory, set the MS62A address ranges, load VMB (an attached `VMB.EXE`, or SIMH's built-in VMB, which has VMB_9CC) at good memory + 200, set R0-R5 from the device and switches (`BOOT KDB0`, `/R5:n`, `/R2:` for CI later), R7 = CCA, SP = good memory + 512, start the boot CPU. A ROM page at 2004 0000 returns SYSTYPE. DEC's KA62A ROM is not used (Ulli has no images).
+
+## 7. Phases and tests
+
+| Phase | Work | Test |
+|---|---|---|
+| 0 | **Done 2026-12-21** (section 10) | `docs/VAX6000_console_design.md` v1 |
+| 1 | Shared SSC (`vax_ssc.c`), MicroVAX 3900 switched to it | 3900 built-in diagnostics (vax-diag), KA655 ROM self-test, VMS boot and SHUTDOWN on the 3900 |
+| 2 | Skeleton `vax6000`, one KA62A: XMI bus, private space, node registers, MS62A nodes, CVAX IPRs, SSC console, interval timer, machine check, makefile/CMake | vax-diag CPU tests (which DEC diagnostic suits SID 0A on an XMI system: to be found); EXAMINE of node space; NXM machine check with XBER/XFADR; HALT/CONTINUE |
+| 3 | DWMBA, one VAXBI, KDB50 on it; INTR/IDENT with BVOR; DMA window; WE IVINTR | probing of empty adapter/BI nodes as VMS does |
+| 4 | Native console and BOOT (section 6), RPB restart, HELP | VMS V5.5 from the KDB50: boot to login, SHUTDOWN, SHUTDOWN with reboot, CTRL/P halt and CONTINUE |
+| 5 | 6220-6240: CPU contexts, IP IVINTR (2101 xxxx), INTR routing (BIDR, MDIE), the secondaries' console (CCA commands), NHALT/NRST | V5.5 SMP on 2, 3, 4 CPUs; STOP/CPU and START/CPU of every secondary; SHUTDOWN; also at THROTTLE 400K; repeated runs |
+| 6 | Several DWMBAs (XMI nodes 1-4, B-E); DWBUA, DEBNA, DMB32, KLESI-B on the 6200; HELP for every new command | boot test for every bootable device (KDB50, KLESI-B tape, DEBNA where VMB can); SYSGEN SHOW/ADAPTER, AUTOCONFIGURE; DECnet pair 6200 - MicroVAX II (needs a disk with a DECnet license); DDCMP modes on the DMB32 |
+| 7 | Dropped (no KA62A ROM images); revived only if images turn up | - |
+| 8 | 6300 / 6400 (/6500) per their manuals (D-9) | per model |
+| 9 | Optional: CIBCA from CI-Mulligan (BOOT CI via HSC70), sound | per option |
+
+Every phase: known issues into `docs/SIMH_known_issues.md`, HELP checked, `git show --stat` and remote checks after commits/pushes, patch files.
+
+## 8. Risks
+
+- **Interrupt routing with several CPUs** (destination masks, MDIE, first IDENT wins, passive release) is new for SIMH's VAX_MP; VMS's behaviour under it must be traced.
+- **Interprocessor IPL conflict** (section 3.6 item 1).
+- No manuals here for the KA62B, KA64A, KA65A (section 2).
+- The console protocol risk of v1 is mostly gone: phase 0 traced the secondary start in VMS (section 10).
+
+## 9. Decisions for Ulli
+
+**Ulli's answers (2026-12-21):** D-1 6200, 6300 and 6400; the 6600 a separate project later. D-2 a SIMH-native console first, as for the 8200/8800; Ulli has no KA62A ROM or EEPROM images (phase 7 dropped unless images turn up). D-3 both: an attached VMB.EXE and SIMH's built-in VMB. D-4 yes: disassemble VMS V5.5's 6200 code and its VMB (facts only). D-5 `vax6000` with `MODEL=6210`..`6240`. D-6 shared SSC module, as it is more DRY. D-7 XMI bus general enough for later XMI options (Ulli's answer ended with "?"; taken as yes, to be confirmed). D-8 only the V5.5 disk for now; other VMS versions later. D-9 Ulli will look for the 6300/6400/6500 manuals and the 6200 Owner's Manual and send them. D-10 up to 4 CPUs on the 6200. D-11 two patches: shared SSC/XMI first, then `vax6000`.
+
+Left to Claude by Ulli (2026-12-21): the topic branches `ssc-shared` and `vax6000` start from `integration` (it already carries the 8800 and the shared VAXBI code); the plan and the phase 0 design doc also go into the fork's notes branch (`docs/`).
+
+The questions as asked:
+
+- **D-1 Scope.** "XMI-1 models" = 6200, 6300, 6400 (and 6500 if its manual shows the write-through protocol); the 6600 (write-back XMI protocol, DWMBB, 32-bit) as a separate later project. Proposal: yes.
+- **D-2 Console.** (a) SIMH-native console and BOOT (as the 8200/8800), or (b) DEC's KA62A ROM and EEPROM (needs Ulli's images; self-test may need ROM patches). Proposal: (a) now, (b) as phase 7 if images exist. Does Ulli have KA62A (or KA62B/KA64A) ROM/EEPROM images?
+- **D-3 VMB.** An attached `VMB.EXE` from the VMS disk, else SIMH's built-in VMB if it handles the KA62A (as the 8800 D-3).
+- **D-4 Go-ahead to disassemble** VMS V5.5's loadable image for the 6200 and its VMB (facts only, nothing into the fork), for the CCA protocol and the registers VMS uses.
+- **D-5 Name.** `vax6000` with `MODEL=6210..6240` (proposal) or `vax6200`.
+- **D-6 Shared SSC module** taken out of `vax_sysdev.c` (MicroVAX 3900 regressions) or a copy for the KA62A. Proposal: shared.
+- **D-7 XMI bus module** written for later XMI options (DEMNA, KDM70, CIXMI) or only for what the 6200 has. Proposal: general.
+- **D-8 Test material.** VMS V5.5 (VMS055.R82, confidential: workspace copies only) — which other software for the 6200: earlier VMS V5.x, ULTRIX, the VAX 6000 diagnostic kit?
+- **D-9 Manuals.** Does Ulli have the TUGs/service manuals for the 6300/6400 (EK-624EA-MG), 6500 (EK-650EA-TM), and the VAX 6200 Owner's Manual (EK-620AA-OM, console commands)?
+- **D-10 CPUs.** Up to 4 for the 6200 (figure 1-6); more for later models from their manuals.
+- **D-11 Delivery.** Two patches as for the 8800: one for the shared SSC (and XMI) module with the 3900 regressions, one for `vax6000`; topic branches on `integration`. Numbers fixed when the work starts (the project's last is 41).
+
+## 10. Phase 0 results (2026-12-21)
+
+Written up in `docs/VAX6000_console_design.md` v1. In short:
+- VMS V5.5 runs the 6200/6300 with `SYSLOA9CC.EXE` (6400: `SYSLOA9RR.EXE`); SID type 0A, system type (ROM 2004 0004 <31:24>) 2 for the KA62A, 5 for "9CI" (presumably the KA62B). VMS maps CSR1, the ROM page, the SSC page and the 64 KB IP IVINTR window.
+- **Secondary start is fully traced:** VMS node-resets and node-halts the secondary (XBER NRST+NHALT), waits for XBAD and STF/ETF to clear, sets its CCA$Q_SECSTART bit, turns its own console line off (CONSEL 0), and sends three console commands through the secondary's CCA RX buffer: `D/G C 00000003`, `D/G E <SP>`, `S <address>`; then CONSEL 0D again. The secondary checks SID type, system type, license ID, a microcode table and the CCA COM_GRP (non-zero, equal) before joining.
+- **VMB** (V5.5's and SIMH's built-in one, both with VMB_XMI/VMB_9CC) takes R7 = CCA, the CCA bitmap and TK50 node, sizes memory from every XMI node with XDEV 4001 through MCTL1 <28:18>, catches machine checks for empty nodes, finds the boot device through R1 = XMI node <7:4>, BI node <3:0>.
+- Page images checked for the values of sections 3.1-3.5 that the first phases need; the IP IVINTR IPL conflict is real in the manual (2-9: 14H; ch. 3: 16), the model takes 16 until VMS's code shows otherwise (decided by Claude, for review).
+- Not yet known (traced in the VMS runs): VMS's BI nexus numbering, the exact microcode-revision table of the secondary check, the CCA revision values COM_GRP/COPR/MDIE a real console writes. Also still open from the phase 0 list: which DEC CPU diagnostic suits SID 0A on an XMI system (moved to phase 2).
+
+Next: phase 1 (shared SSC module, MicroVAX 3900 regressions). It waits for Ulli's go-ahead.
