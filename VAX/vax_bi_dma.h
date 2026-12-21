@@ -40,6 +40,7 @@
 
    Modification history:
 
+   21-Dec-26    Ulli    bi_mem_wl (the DEBNA's adapter fields in the PQB)
    15-Nov-26    Ulli/Claude  First version (moved from vax_dmb.c)
 */
 
@@ -83,6 +84,7 @@ typedef struct {
     } BI_DMA;
 
 t_bool bi_mem_rl (uint32 pa, uint32 *val);
+t_bool bi_mem_wl (uint32 pa, uint32 val);
 void bi_dma_setup (BI_DMA *d, uint32 addr, uint32 off, uint32 count, uint32 mode,
                    BI_PT *pt, DEVICE *dptr, uint32 dbg);
 int32 bi_dma_xlate (BI_DMA *d, t_bool wr, uint32 *pa);
