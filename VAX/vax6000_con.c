@@ -1,0 +1,487 @@
+/* vax6000_con.c: VAX 6000 native console: BOOT, CCA, halts and restarts
+
+   Copyright (c) 2026, Ulli (open-simh-extended); written by Claude
+
+   Permission is hereby granted, free of charge, to any person obtaining a
+   copy of this software and associated documentation files (the "Software"),
+   to deal in the Software without restriction, including without limitation
+   the rights to use, copy, modify, merge, publish, distribute, sublicense,
+   and/or sell copies of the Software, and to permit persons to whom the
+   Software is furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+   THE AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+   Except as contained in this notice, the name(s) of the author(s) shall not be
+   used in advertising or otherwise to promote the sale, use or other dealings
+   in this Software without prior written authorization from the author(s).
+
+   22-Dec-2026  Ulli    First version (docs/VAX6000_plan.md, phase 4)
+
+   The VAX 6200's console program is in the KA62A's ROM (DEC: EK-620AA-TM-
+   001, 3.7 and 3.8); no ROM image is used (decision D-2).  This file does
+   in SIMH what the console does for VMS:
+
+   - BOOT dev{/R5:flags}: the registers of table 3-11 (R0 the VMB device
+     type, R1 <7:4> the XMI node of the DWMBA and <3:0> the VAXBI node, R2
+     the Unibus CSR for a disk behind the DWBUA, R3 the unit, R5 the boot
+     flags, R7 the CCA), the console communications area (CCA, 3.8.2) and
+     the memory bitmap at the top of memory, then VMB (an attached file,
+     SET CPU VMB=file, or SIMH's built-in VMB, decision D-3) at 200 with
+     SP = PC = 200 (the block of good memory starts at 0).
+   - Console entry (con_halt): if the operating system asked for a reboot
+     (CCA HFLAG REBOOT), the last BOOT command again.  A HALT instruction
+     is an error halt (3.7.3.1): the console restarts the operating
+     system through its restart parameter block (RPB: R10 halt PC, R11
+     halt PSL, AP halt code, SP = RPB + 200, PC the restart address),
+     unless this CPU's restart is already in progress (CCA$Q_RESTARTIP,
+     the RPB's own flag) or no RPB is found; then it boots (3.7.3.2),
+     unless a boot is in progress (CCA HFLAG BOOTIP).  CTRL/P (or a node
+     halt) stops the simulator in "console mode"; CONTINUE resumes.
+     SET CPU SIMHALT makes every HALT instruction stop the simulator.
+
+   Decided by Claude (the manual leaves it open), for review:
+   - the CCA is the top 7 pages of memory (3200 bytes, 16 node buffers),
+     the bitmap the pages below it; CCA$B_NPROC 16; CCA$B_REVISION 2
+     (VMS V5.5's SYSLOA9CC enables the second-level cache only when the
+     revision is at least 2 and HFLAG USE_ECACHE and ECACHE_CLEARABLE are
+     set; with revision 1 it prints "Secondary cache disabled");
+     the boot CPU's CCA$Q_HW_REVISION: CVAX, SSC and FPA revision 1.0,
+     COM_GRP 1 with COPR set, module revision "A1"; HFLAG USE_ICACHE,
+     USE_ECACHE and ECACHE_CLEARABLE set (phase 0: VMS enables the
+     caches only when they are);
+   - SET CPU SERIAL=n gives CCA$Q_SERIALNUM (default 0).
+*/
+
+#include "vax_defs.h"
+
+#define BOOT_CODE_FILENAME "vmb.exe"
+#include "vax_vmb_exe.h"                                /* SIMH's built-in VMB */
+
+/* CCA (EK-620AA-TM-001 figure 3-21, table 3-14; checked on the page
+   images, phase 0) */
+
+#define CCA_BASE        0x00                            /* own address */
+#define CCA_SIZE        0x04                            /* size (word) */
+#define CCA_IDENT       0x06                            /* "CC" (word) */
+#define CCA_NPROC       0x08                            /* processors (byte) */
+#define CCA_CHKSUM      0x09                            /* sum of bytes 0-8 */
+#define CCA_HFLAG       0x0A
+#define CCA_REVISION    0x0B
+#define CCA_READY       0x0C                            /* quadword masks */
+#define CCA_CONSOLE     0x14
+#define CCA_ENABLED     0x1C
+#define CCA_BITMAP_SZ   0x24
+#define CCA_BITMAP      0x28
+#define CCA_BITMAP_CK   0x2C
+#define CCA_TK50_NODE   0x30
+#define CCA_SECSTART    0x34
+#define CCA_RESTARTIP   0x3C
+#define CCA_USER_HALTED 0x50
+#define CCA_SERIALNUM   0x58
+#define CCA_HW_REV      0x60                            /* 16 quadwords */
+#define CCA_BUF         0x200                           /* node buffers */
+#define CCA_BUFSIZE     0xA8
+#define CCA_LNT         3200                            /* bytes */
+#define CCA_PAGES       ((CCA_LNT + 511) / 512)
+
+#define HF_BOOTIP       0x01                            /* HFLAG bits */
+#define HF_USE_ICACHE   0x02
+#define HF_USE_ECACHE   0x04
+#define HF_ECACHE_CLR   0x08
+#define HF_REBOOT       0x10
+#define HF_REPROMPT     0x20
+#define HF_CON_REBOOT   0x40
+
+#define COM_GRP_DEF     0x41                            /* COPR, group 1 */
+#define CCA_REV_DEF     2                               /* CCA$B_REVISION: VMS */
+                                                        /* enables the second-level
+                                                           cache only from 2 on */
+
+/* Boot devices: VMB device types (BTD$K_...) */
+
+struct boot_dev {
+    const char          *name;
+    int32               code;
+    int32               let;
+    };
+
+static struct boot_dev boot_tab[] = {
+    { "KDB", BOOT_BDA, 0 },                             /* KDB50: VAXBI node in R1 */
+    { "RQ", BOOT_UDA, 1 << 24 },                        /* UDA50 behind the DWBUA */
+    { "RQB", BOOT_UDA, 1 << 24 },
+    { "RQC", BOOT_UDA, 1 << 24 },
+    { "RQD", BOOT_UDA, 1 << 24 },
+    { NULL }
+    };
+
+char cpu_boot_cmd[CBUFSIZE] = { 0 };                    /* last BOOT command */
+static char vmb_file[CBUFSIZE] = { 0 };                 /* SET CPU VMB= */
+uint32 con_cca = 0;                                     /* CCA address, 0 = none */
+uint32 sys_serial = 0;                                  /* SET CPU SERIAL= */
+
+extern int32 ka_cur_node (void);
+extern void ka_halt_save (int32 code, int32 cc);
+extern int32 xbi_xmi_node_of_bi (int32 bi);
+extern int32 uba_node (void);
+
+t_stat vax6000_boot (int32 flag, CONST char *ptr);
+t_stat vax6000_boot_parse (int32 flag, CONST char *ptr);
+
+/* Special boot command, overrides regular boot */
+
+CTAB vax6000_cmd[] = {
+    { "BOOT", &vax6000_boot, RU_BOOT,
+      "bo{ot} <device>{/R5:flg} boot device\n"
+      "                         type HELP CPU to see bootable devices\n", NULL, &run_cmd_message },
+    { NULL }
+    };
+
+/* R1 for a device on VAXBI nexus n: <7:4> its DWMBA's XMI node, <3:0> the
+   VAXBI node */
+
+static int32 con_bi_r1 (int32 nexus)
+{
+return (xbi_xmi_node_of_bi (BI_NEXUS_BI (nexus)) << 4) | BI_NEXUS_NODE (nexus);
+}
+
+/* Is there a valid CCA at con_cca? (3.8.2's search: own address, "CC",
+   byte checksum) */
+
+static t_bool con_cca_ok (void)
+{
+uint32 i, sum;
+
+if ((con_cca == 0) || ((con_cca + CCA_LNT) > (uint32) MEMSIZE))
+    return FALSE;
+if (((uint32) ReadLP (con_cca + CCA_BASE) != con_cca) ||
+    (((ReadLP (con_cca + CCA_SIZE) >> 16) & 0xFFFF) != 0x4343))
+    return FALSE;
+for (i = sum = 0; i < CCA_CHKSUM; i++)
+    sum = sum + (uint32) ReadB (con_cca + i);
+return ((sum & 0xFF) == (uint32) ReadB (con_cca + CCA_CHKSUM));
+}
+
+static void con_cca_bit (uint32 ofs, int32 node, t_bool set)
+{
+uint32 pa = con_cca + ofs + (node >> 3);
+int32 b = ReadB (pa);
+
+b = set ? (b | (1 << (node & 7))) : (b & ~(1 << (node & 7)));
+WriteB (pa, b);
+}
+
+static t_bool con_cca_tst (uint32 ofs, int32 node)
+{
+return ((ReadB (con_cca + ofs + (node >> 3)) >> (node & 7)) & 1);
+}
+
+/* Build the CCA and the bitmap at the top of memory, as the boot CPU does
+   after a system reset (3.7.2.6) */
+
+static void con_build_cca (void)
+{
+uint32 cca = ((uint32) MEMSIZE - CCA_PAGES * 512);
+uint32 pages = (uint32) MEMSIZE >> 9;
+uint32 bmsize = (((pages + 63) >> 6) << 3);             /* bytes, even longwords */
+uint32 bitmap = (cca - bmsize) & ~0x1FFu;               /* page aligned */
+uint32 i, sum, first_used;
+int32 node = ka_cur_node ();
+
+for (i = 0; i < CCA_PAGES * 512; i = i + 4)             /* clear the CCA */
+    WriteLP (cca + i, 0);
+WriteLP (cca + CCA_BASE, cca);
+WriteLP (cca + CCA_SIZE, (0x4343 << 16) | CCA_LNT);     /* "CC", size */
+WriteLP (cca + CCA_NPROC, 16 |                         /* NPROC, HFLAG, REVISION */
+    ((HF_USE_ICACHE | HF_USE_ECACHE | HF_ECACHE_CLR) << 16) | (CCA_REV_DEF << 24));
+WriteLP (cca + CCA_BITMAP_SZ, bmsize);
+WriteLP (cca + CCA_BITMAP, bitmap);
+WriteLP (cca + CCA_SERIALNUM, sys_serial);
+WriteLP (cca + CCA_HW_REV + node * 8,                   /* CVAX, SSC, FPA 1.0, */
+    0x10 | (0x10 << 8) | (0x10 << 16) | (COM_GRP_DEF << 24)); /* COM_GRP */
+WriteLP (cca + CCA_HW_REV + node * 8 + 4, 0x20203141);  /* "A1  " */
+con_cca = cca;
+con_cca_bit (CCA_ENABLED, node, TRUE);                  /* this CPU may run */
+for (i = sum = 0; i < CCA_CHKSUM; i++)
+    sum = sum + (uint32) ReadB (cca + i);
+WriteB (cca + CCA_CHKSUM, sum & 0xFF);
+first_used = bitmap >> 9;                               /* bitmap: all pages good */
+for (i = 0; i < bmsize; i = i + 4) {                    /* but the bitmap's and */
+    uint32 w = 0, b;                                    /* the CCA's */
+    for (b = 0; b < 32; b++) {
+        uint32 pg = i * 8 + b;
+        if ((pg < pages) && (pg < first_used))
+            w = w | (1u << b);
+        }
+    WriteLP (bitmap + i, w);
+    }
+}
+
+/* Console entry (only reached with SET CPU CONHALT for a HALT
+   instruction; always for CTRL/P and node halt) */
+
+static t_stat con_reboot (void)
+{
+if ((cpu_boot_cmd[0] == 0) ||                           /* saved boot cmd? */
+    (vax6000_boot_parse (0, cpu_boot_cmd) != SCPE_OK) || /* reparse the boot cmd */
+    (reset_all (0) != SCPE_OK) ||                       /* reset the world */
+    (cpu_boot (0, NULL) != SCPE_OK))                    /* set up boot code */
+    return SCPE_IERR;
+return SCPE_OK;
+}
+
+static int32 con_find_rpb (void)                        /* RPB (figure 3-20), -1 */
+{
+uint32 pa, rst, sum, top = (con_cca != 0) ? con_cca : (uint32) MEMSIZE;
+int32 i;
+
+for (pa = 0; (pa + 0x200) <= top; pa = pa + 0x200) {
+    if ((uint32) ReadLP (pa) != pa)
+        continue;
+    rst = (uint32) ReadLP (pa + 4);
+    if ((rst == 0) || ((rst + 31 * 4) > (uint32) MEMSIZE))
+        continue;
+    for (i = 0, sum = 0; i < 31; i++)
+        sum = sum + (uint32) ReadLP (rst + 4 * i);
+    if (sum == (uint32) ReadLP (pa + 8))
+        return (int32) pa;
+    }
+return -1;
+}
+
+int32 con_halt (int32 code, int32 cc)
+{
+int32 node = ka_cur_node ();
+int32 hpc = PC, hpsl = PSL | cc, rpb;
+t_bool cca = con_cca_ok ();
+
+ka_halt_save (code, cc);                                /* SAVPC, SAVPSL */
+if (cca && (ReadB (con_cca + CCA_HFLAG) & HF_REBOOT)) { /* reboot requested */
+    WriteB (con_cca + CCA_HFLAG, ReadB (con_cca + CCA_HFLAG) & ~HF_REBOOT);
+    sim_printf ("\r\n%%SIM-INFO: VAX 6000 console: reboot requested by the operating system\r\n");
+    if (con_reboot () != SCPE_OK)
+        ABORT (STOP_BOOT);
+    return 0;
+    }
+if (code != CON_HLTINS) {                               /* CTRL/P, node halt: */
+    if (cca) {                                          /* console mode */
+        con_cca_bit (CCA_CONSOLE, node, TRUE);
+        con_cca_bit (CCA_USER_HALTED, node, TRUE);
+        }
+    sim_printf ("\r\n%%SIM-INFO: VAX 6000 console: ?02 External halt (CTRL/P, BREAK or node halt), PC: %08X, PSL: %08X\r\n",
+                hpc, hpsl);
+    ABORT (STOP_HALT);
+    }
+sim_printf ("\r\n%%SIM-INFO: VAX 6000 console: ?06 HALT instruction, PC: %08X, PSL: %08X\r\n",
+            hpc, hpsl);
+if (((rpb = con_find_rpb ()) >= 0) &&                   /* restart: RPB, not */
+    ((ReadLP (rpb + 0xC) & 1) == 0) &&                  /* in progress */
+    (!cca || !con_cca_tst (CCA_RESTARTIP, node))) {
+    if (cca)
+        con_cca_bit (CCA_RESTARTIP, node, TRUE);
+    sim_printf ("%%SIM-INFO: restarting the operating system (RPB at %08X)\r\n", rpb);
+    R[10] = hpc;                                        /* halt PC, PSL, code */
+    R[11] = hpsl;
+    R[nAP] = CON_HLTINS >> 8;
+    mapen = 0;
+    PSL = PSL_IS | PSL_IPL1F;
+    SP = rpb + 0x200;
+    zap_tb (1);
+    JUMP ((uint32) ReadLP (rpb + 4));
+    return 0;
+    }
+sim_printf ("%%SIM-INFO: restart failed (%s)\r\n", (rpb < 0) ? "no restart parameter block" :
+            "restart already in progress");
+if (cca && (ReadB (con_cca + CCA_HFLAG) & HF_BOOTIP)) {
+    sim_printf ("%%SIM-INFO: a bootstrap is in progress: no new bootstrap\r\n");
+    ABORT (STOP_HALT);
+    }
+if (con_reboot () != SCPE_OK)                           /* failing restart: boot */
+    ABORT (STOP_HALT);
+sim_printf ("%%SIM-INFO: bootstrapping\r\n");
+return 0;
+}
+
+/* BOOT dev{/R5:flags} */
+
+t_stat vax6000_boot (int32 flag, CONST char *ptr)
+{
+t_stat r;
+
+r = vax6000_boot_parse (flag, ptr);                     /* parse the boot cmd */
+if (r != SCPE_OK) {                                     /* error? */
+    if (r >= SCPE_BASE) {                               /* message available? */
+        sim_printf ("%s\n", sim_error_text (r));
+        r |= SCPE_NOMESSAGE;
+        }
+    return r;
+    }
+strlcpy (cpu_boot_cmd, ptr, sizeof (cpu_boot_cmd));     /* save for reboot */
+return run_cmd (flag, "CPU");
+}
+
+t_stat vax6000_boot_parse (int32 flag, CONST char *ptr)
+{
+char gbuf[CBUFSIZE];
+char *slptr;
+const char *regptr;
+int32 i, r5v, unitno;
+DEVICE *dptr;
+UNIT *uptr;
+DIB *dibp;
+t_stat r;
+
+if (!ptr || !*ptr)
+    return SCPE_2FARG;
+if ((ptr = get_sim_sw (ptr)) == NULL)                   /* get switches */
+    return SCPE_INVSW;
+regptr = get_glyph (ptr, gbuf, 0);                      /* get glyph */
+if ((slptr = strchr (gbuf, '/'))) {                     /* found slash? */
+    regptr = strchr (ptr, '/');                         /* locate orig */
+    *slptr = 0;                                         /* zero in string */
+    }
+dptr = find_unit (gbuf, &uptr);                         /* find device */
+if ((dptr == NULL) || (uptr == NULL))
+    return SCPE_ARG;
+if (dptr->flags & DEV_DIS)
+    return sim_messagef (SCPE_NOFNC, "%s is disabled\n", dptr->name);
+dibp = (DIB *) dptr->ctxt;
+unitno = (int32) (uptr - dptr->units);
+r5v = 0;
+/* coverity[NULL_RETURNS] */
+if ((strncmp (regptr, "/R5:", 4) == 0) ||
+    (strncmp (regptr, "/R5=", 4) == 0) ||
+    (strncmp (regptr, "/r5:", 4) == 0) ||
+    (strncmp (regptr, "/r5=", 4) == 0)) {
+    r5v = (int32) get_uint (regptr + 4, 16, LMASK, &r);
+    if (r != SCPE_OK)
+        return r;
+    }
+else if (*regptr != 0)
+    return SCPE_ARG;
+for (i = 0; boot_tab[i].name != NULL; i++) {
+    if (strcmp (dptr->name, boot_tab[i].name) == 0) {
+        R[0] = boot_tab[i].code;
+        if (boot_tab[i].code == BOOT_BDA) {             /* VAXBI disk adapter */
+            R[1] = con_bi_r1 ((int32) (dibp->ba & BI_NEXUS_MASK));
+            R[2] = 0;
+            }
+        else {                                          /* behind the DWBUA */
+            R[1] = con_bi_r1 (uba_node ());
+            R[2] = boot_tab[i].let | (dibp->ba & UBADDRMASK);
+            }
+        R[3] = unitno;
+        R[4] = 0;
+        R[5] = r5v;
+        return SCPE_OK;
+        }
+    }
+return sim_messagef (SCPE_NOFNC, "%s is not a boot device of the VAX 6000 (HELP CPU)\n", dptr->name);
+}
+
+/* Bootstrap: CCA and bitmap, VMB at 200 (R0-R5 from the BOOT command) */
+
+t_stat cpu_boot (int32 unitno, DEVICE *dptr)
+{
+t_stat r;
+int32 node;
+
+con_build_cca ();
+node = ka_cur_node ();
+WriteB (con_cca + CCA_HFLAG, ReadB (con_cca + CCA_HFLAG) | HF_BOOTIP);
+if (vmb_file[0])                                        /* SET CPU VMB=file */
+    r = cpu_load_bootcode (vmb_file, NULL, 0, FALSE, 0x200);
+else
+    r = cpu_load_bootcode (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE, FALSE, 0x200);
+if (r != SCPE_OK)
+    return r;
+R[6] = 0;
+R[7] = (int32) con_cca;                                 /* the CCA */
+R[8] = R[9] = 0;
+R[10] = R[11] = 0;                                      /* halt PC, PSL */
+R[nAP] = CON_PWRUP >> 8;                                /* halt code */
+R[nFP] = 0;
+SP = PC = 0x200;                                        /* good memory + 200 */
+sim_debug (0, &cpu_dev, "BOOT: R0 %X R1 %X R2 %X R3 %X R5 %X, CCA %08X (node %X)\n",
+           R[0], R[1], R[2], R[3], R[5], con_cca, node);
+return SCPE_OK;
+}
+
+/* SET CPU VMB=file / VMB=BUILTIN */
+
+t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+if ((cptr == NULL) || (*cptr == 0))
+    return SCPE_ARG;
+if (strcasecmp (cptr, "BUILTIN") == 0)
+    vmb_file[0] = 0;
+else {
+    FILE *f = sim_fopen (cptr, "rb");
+
+    if (f == NULL)
+        return sim_messagef (SCPE_OPENERR, "VMB file %s not found\n", cptr);
+    fclose (f);
+    strlcpy (vmb_file, cptr, sizeof (vmb_file));
+    }
+return SCPE_OK;
+}
+
+t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+fprintf (st, "VMB=%s", vmb_file[0]? vmb_file: "built-in");
+return SCPE_OK;
+}
+
+/* SET CPU SERIAL=n (CCA$Q_SERIALNUM) */
+
+t_stat cpu_set_serial (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+t_stat r;
+uint32 v;
+
+if ((cptr == NULL) || (*cptr == 0))
+    return SCPE_ARG;
+v = (uint32) get_uint (cptr, 10, 0xFFFFFFFF, &r);
+if (r != SCPE_OK)
+    return r;
+sys_serial = v;
+return SCPE_OK;
+}
+
+t_stat cpu_show_serial (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+fprintf (st, "serial=%u", sys_serial);
+return SCPE_OK;
+}
+
+/* Console part of HELP CPU */
+
+t_stat con_help (FILE *st)
+{
+fprintf (st, "Booting\n\n");
+fprintf (st, "The VAX 6000 has no console ROM image; SIMH does what the KA62A console\n");
+fprintf (st, "does to boot VMS:\n\n");
+fprintf (st, "   sim> BOOT KDB0                      the KDB50's unit 0\n");
+fprintf (st, "   sim> BOOT KDB0/R5:1                 conversational boot (VMS SYSBOOT>)\n");
+fprintf (st, "   sim> BOOT RQ0                       a UDA50 disk behind the DWBUA\n\n");
+fprintf (st, "BOOT builds the console communications area (CCA) and the memory\n");
+fprintf (st, "bitmap at the top of memory, sets R0-R5 and R7 (the CCA) as the console\n");
+fprintf (st, "does, and starts VMB at 200: SIMH's built-in VMB, or a VMB.EXE copied\n");
+fprintf (st, "from a VMS disk:\n\n");
+fprintf (st, "   sim> SET CPU VMB=file               boot with this VMB.EXE\n");
+fprintf (st, "   sim> SET CPU VMB=BUILTIN            boot with SIMH's built-in VMB\n\n");
+fprintf (st, "Halts: with SET CPU CONHALT a HALT instruction enters the console, which\n");
+fprintf (st, "restarts VMS through its restart parameter block, or boots again with\n");
+fprintf (st, "the last BOOT command when the restart fails or VMS asked for a reboot.\n");
+fprintf (st, "With SET CPU SIMHALT (the default) a HALT instruction stops the simulator.\n");
+fprintf (st, "CTRL/P on the console terminal stops the simulator (console mode);\n");
+fprintf (st, "CONTINUE resumes.  SET CPU SERIAL=n sets the system serial number.\n\n");
+return SCPE_OK;
+}

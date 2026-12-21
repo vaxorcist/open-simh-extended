@@ -29,6 +29,11 @@
    nvr          KA62A SSC battery RAM
    eeprom       KA62A EEPROM
 
+   22-Dec-2026  Ulli    Native console (phase 4): the console entry and BOOT
+                        moved to vax6000_con.c; ka_halt_save, ka_cur_node;
+                        SYSTYPE 0240 0101 (VMS: "VAX 6000-210", was
+                        "Unknown VAX 6000-200 Series"); CSR1 also at
+                        2000 0004 ff. (VMS writes it with a MOVQ)
    22-Dec-2026  Ulli    VAXBI through the DWMBA (phase 3): adapter space to
                         vax6000_xbi.c (a VAXBI read nobody answers is a
                         read error response: XBER RER and a machine check),
@@ -63,8 +68,9 @@
 
    Decided by Claude, for review (the manual does not say):
    - the CPU is XMI node 1, the MS62A nodes follow from vax6000_mem.c;
-   - XDEV revision 0; SYSTYPE 0200 0001 (KA62A, console revision 0,
-     license ID 1); SET KA SYSTYPE can change it (REG);
+   - XDEV revision 0; SYSTYPE 0240 0101 (KA62A, console revision 4.0,
+     6000-200 series, license ID 1: "VAX 6000-2n0" in VMS; see the
+     SYSTYPE definitions); DEPOSIT KA SYSTYPE can change it (REG);
    - CSR1 reads <31> console not secure (CTRL/P and BREAK halt), <29:26>
      ones (2-66), <7> STL 1 (self-test loop off; the bit is low true),
      <6> XMI AC LO deasserted, <5> EEPROM update enabled;
@@ -111,10 +117,27 @@
 #define CSR2_WS         0x00010000                      /* warm start (RO) */
 #define CSR2_RW         0x0066DF70                      /* the R/W bits */
 
+/* CSR1 answers in the whole first 256 KB of private space, up to the ROM:
+   VMS V5.5 (SYSLOA9CC, enabling the second-level cache) writes CSR1 with
+   a quadword MOVQ, the second longword at 2000 0004 being the next CSR1
+   value (a flush pulse).  Decided by Claude (the manual gives CSR1 at
+   2000 0000 only), phase 4 */
+
+#define CSR1SIZE        0x40000
+
 /* SYSTYPE (3-72) */
 
 #define SYSTYPE_KA62A   0x02000000                      /* <31:24> = 02 */
-#define SYSTYPE_DEF     (SYSTYPE_KA62A | 0x01)          /* see above */
+#define SYSTYPE_DEF     (SYSTYPE_KA62A | 0x00400101)    /* console 4.0, 6200, */
+                                                        /* license 1 */
+
+/* What VMS V5.5 takes from SYSTYPE (SYSLOA9CC, the CPU name for SHOW CPU
+   and the licenses; traced in phase 4): with <23:16> (console revision)
+   below 40 the model is "Unknown VAX 6000-200 Series" (except 31 with
+   <15:8> = 0, taken as the 200 series); <15:8> 1 is the 6000-200 series,
+   2 the 6000-300 series (0 and 3: "Unknown VAX 6000-300 Series"); <7:0>
+   1 gives "VAX 6000-2n0", 2 "VAXserver 6000-2n0" (0, 3: unknown); n is
+   the number of CPUs in VMS's CPU set. */
 
 /* KA62A XBER: the bits a processor node implements (all of 2-44; NSES is
    computed by vax_xmi.c) */
@@ -191,6 +214,8 @@ static void ka_ctx_init (int32 c);
 int32 tmr0_inta (void);
 int32 tmr1_inta (void);
 extern void uba_eval_int (void);                        /* vax820_uba.c */
+extern CTAB vax6000_cmd[];                              /* vax6000_con.c */
+t_stat con_help (FILE *st);
 
 /* KA data structures
 
@@ -767,7 +792,7 @@ uint32 val;
 int32 ival;
 
 if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
-    if ((pa & ~3u) == CSR1BASE)
+    if ((pa - CSR1BASE) < CSR1SIZE)                     /* CSR1 (and its aliases) */
         return (int32) ka_csr1_rd (ka);
     if (((pa - ROMBASE) < ROMSIZE) || ((pa - ROMBASE2) < ROMSIZE))
         return (((pa & (ROMSIZE - 1)) & ~3u) == SYSTYPE_OFS)? (int32) sys_systype: 0;
@@ -817,7 +842,7 @@ void WriteReg (uint32 pa, int32 val, int32 lnt)
 KA_CTX *ka = KA_CUR;
 
 if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
-    if ((pa & ~3u) == CSR1BASE) {                       /* CSR1: full longword */
+    if ((pa - CSR1BASE) < CSR1SIZE) {                   /* CSR1: full longword */
         ka->csr1 = val & CSR1_RW;                       /* (3-49, item 1) */
         return;
         }
@@ -915,11 +940,10 @@ in_ie = 0;
 return cc;
 }
 
-/* Console entry: the CVAX saves PC and PSL in SAVPC/SAVPSL as on the
-   KA655.  There is no console yet (phase 4): the simulator stops, with
-   PC and PSL unchanged, so that CONTINUE goes on where the CPU stopped */
+/* Console entry: the KA62A saves PC and PSL in SAVPC and SAVPSL (3.3.8),
+   the console program does the rest (vax6000_con.c) */
 
-int32 con_halt (int32 code, int32 cc)
+void ka_halt_save (int32 code, int32 cc)
 {
 KA_CTX *ka = KA_CUR;
 int32 temp;
@@ -931,18 +955,11 @@ if (temp > 4)                                           /* invalid? */
     ka->conpsl = ka->conpsl | CON_BADPSL;
 if (mapen)                                              /* mapping on? */
     ka->conpsl = ka->conpsl | CON_MAPON;
-sim_printf ("\r\n%%SIM-INFO: KA62A console halt (%s), PC: %08X, PSL: %08X\r\n",
-            (code == CON_HLTINS)? "HALT instruction": "CTRL/P, BREAK or node halt",
-            PC, PSL | cc);
-ABORT (STOP_HALT);
-return cc;                                              /* not reached */
 }
 
-/* Bootstrap: the native console and BOOT come in phase 4 */
-
-t_stat cpu_boot (int32 unitno, DEVICE *dptr)
+int32 ka_cur_node (void)                                /* the running CPU's node */
 {
-return sim_messagef (SCPE_NOFNC, "The VAX 6000 console and BOOT are not built yet\n");
+return KA_CUR->node;
 }
 
 /* Build the device tables: the VAXBI nodes and the DWBUA's Unibus
@@ -1040,6 +1057,7 @@ if (!ka_powered || (sim_switches & SWMASK ('P'))) {     /* powerup? */
 ssc_ctx_reset (&ka62a[0].ssc);                          /* SSC timers */
 ka62a[0].memerr = 0;
 cpu_int_req[IPL_IPINT] = cpu_int_req[IPL_IPINT] & ~INT_IPINT;
+sim_vm_cmd = vax6000_cmd;                               /* BOOT (vax6000_con.c) */
 return SCPE_OK;
 }
 
@@ -1235,6 +1253,5 @@ return SCPE_OK;
 t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 {
 fprintf (st, "Initial memory size is 64MB (two MS62A modules of 32MB).\n\n");
-fprintf (st, "The simulator is booted with the BOOT command (not built yet).\n\n");
-return SCPE_OK;
+return con_help (st);
 }

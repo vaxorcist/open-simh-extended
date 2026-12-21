@@ -25,6 +25,9 @@
 
    xbi          DWMBA XMI-to-VAXBI adapters (one per VAXBI)
 
+   22-Dec-2026  Ulli    xbi_xmi_node_of_bi for the console's BOOT; node 0's
+                        BICSR gives the DWMBA/B's (VMS reads its node number
+                        there) (phase 4)
    22-Dec-2026  Ulli    First version (docs/VAX6000_plan.md, phase 3)
 
    The DWMBA connects one VAXBI to the XMI (DEC: EK-620AA-TM-001, VAX 6200
@@ -84,6 +87,13 @@
      the BI devices' DMA reaches all of memory, as with the VAX 8800's NBI.
    - An IDENT that ends in passive release sets BESR <1> only (no RER to
      the CPU).
+   - A read of VAXBI node 0's BICSR (adapter offset 4), when no device is
+     node 0, gives the DWMBA/B's BICSR: VMS V5.5 (SYSLOA9CC, the DWMBA's
+     adapter initialization) reads VAXBI address 2000 0004 to learn the
+     DWMBA/B's node number from <3:0>, and stops with an unexpected
+     machine check when nobody answers (phase 4).  The other registers of
+     node 0's space are not answered, so that the node probes of VMB and
+     VMS see node 0 empty.
 */
 
 #include "vax_defs.h"
@@ -271,6 +281,13 @@ if (!ADDR_IS_ADP (pa))
     return -1;
 b = xbi_of_xmi_node (ADP_GETNODE (pa));
 return xbi_there (b) ? b : -1;
+}
+
+/* The XMI node of VAXBI bi's DWMBA (the console's R1, vax6000_con.c) */
+
+int32 xbi_xmi_node_of_bi (int32 bi)
+{
+return XBI_XMI_NODE (bi);
 }
 
 /* The VAXBIs the model can have: those whose DWMBA's XMI node is not a
@@ -686,6 +703,9 @@ ofs = pa & ADP_OFS;
 if ((ofs < BI_NODESPACE) &&
     (bi_nexus_rd (b * 16 + (int32) (ofs >> REG_V_NEXUS), val, (int32) pa, lnt) == SCPE_OK))
     return XBI_OK;
+if (((ofs & ~3u) == (BI_CSR << 2)) &&                   /* node 0's BICSR, nobody */
+    (xbib_rd (val, (int32) pa, lnt) == SCPE_OK))        /* there: the DWMBA/B's */
+    return XBI_OK;                                      /* (VMS: its node number) */
 xbi_bi_noack (b, pa, FALSE);
 return XBI_RER;
 }

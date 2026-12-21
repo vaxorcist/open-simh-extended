@@ -132,7 +132,15 @@ extern int32 sys_model;
                         { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
 extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
 #define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL=6210",                              \
-                              &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" },
+                              &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
+                            { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \
+                              &cpu_set_vmb, &cpu_show_vmb, NULL, "Set/Display the VMB used by BOOT" }, \
+                            { MTAB_XTD|MTAB_VDV, 0, "SERIAL", "SERIAL=n",                           \
+                              &cpu_set_serial, &cpu_show_serial, NULL, "Set/Display the system serial number (CCA)" },
+extern t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+extern t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+extern t_stat cpu_set_serial (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+extern t_stat cpu_show_serial (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 
 /* KA62A private space (figure 3-2, table 3-9) */
 
@@ -200,6 +208,9 @@ extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc
 #define WINOFS          0x00400000                      /* window space in the adapter */
 #define WINADDR(n)      (ADP_BASE (XBI_XMI_NODE ((int32) (n) >> 4)) + WINOFS + \
                         (((uint32) (n) & 0xF) << WINAWIDTH)) /* nexus -> window addr */
+#define BI_WINADDR(n)   (0x20000000u + WINOFS +          /* its VAXBI address (the */ \
+                        (((uint32) (n) & 0xF) << WINAWIDTH)) /* BIIC's SADR; VMS adds */
+                                                        /* the adapter space) */
 
 /* Unibus I/O registers: the DWBUA (vax820_uba.c) and the KLESI-B
    (vax820_klesib.c), as on the VAX 8200 and 8800 */
@@ -367,6 +378,7 @@ typedef struct {
 
 extern int32 cpu_int_req[IPL_HLVL];                     /* the CPU's own requests */
 #define STD_INT_REQ     cpu_int_req                     /* vax_stddev.c */
+#define STD_HALT_CHAR   0x10                            /* CTRL/P halts (3.3.8) */
 #define STD_SET_INT(dv) cpu_int_req[IPL_##dv] = cpu_int_req[IPL_##dv] | (INT_##dv)
 #define STD_CLR_INT(dv) cpu_int_req[IPL_##dv] = cpu_int_req[IPL_##dv] & ~(INT_##dv)
 
