@@ -1,6 +1,6 @@
 /* vax6000_xbi.c: VAX 6000 DWMBA XMI-to-VAXBI adapter
 
-   Copyright (c) 2026, Ulli
+   Copyright (c) 2026, Ulli (open-simh-extended); written by Claude
 
    Permission is hereby granted, free of charge, to any person obtaining a
    copy of this software and associated documentation files (the "Software"),
@@ -15,13 +15,13 @@
    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
-   THE AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
-   AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+   THE AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
    CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-   Except as contained in this notice, the name of the author shall not be
+   Except as contained in this notice, the name(s) of the author(s) shall not be
    used in advertising or otherwise to promote the sale, use or other dealings
-   in this Software without prior written authorization from the author.
+   in this Software without prior written authorization from the author(s).
 
    xbi          DWMBA XMI-to-VAXBI adapters (one per VAXBI)
 
