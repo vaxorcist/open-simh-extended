@@ -1,7 +1,7 @@
-<!-- open-simh-extended/docs/VAX6000_plan.md  v3, 2026-12-21 (v3: phase 0 done, section 10; details in docs/VAX6000_console_design.md v1; branches and the notes branch decided by Claude on Ulli's request; v2: Ulli's decisions D-1..D-11 recorded in section 9; v1: first plan for the VAX 6000 XMI-1 family, beginning with the VAX 6200; from EK-620AA-TM-001, EK-600EA-TM-001, EK-660EA-TM-001 and the fork's integration branch) -->
-# VAX 6000 (XMI-1) simulator: implementation plan (v3)
+<!-- open-simh-extended/docs/VAX6000_plan.md  v4, 2026-12-21 (v4: phase 1 done, section 11: shared SSC, branch ssc-shared, patch 42 v1; v3: phase 0 done, section 10; details in docs/VAX6000_console_design.md v1; branches and the notes branch decided by Claude on Ulli's request; v2: Ulli's decisions D-1..D-11 recorded in section 9; v1: first plan for the VAX 6000 XMI-1 family, beginning with the VAX 6200; from EK-620AA-TM-001, EK-600EA-TM-001, EK-660EA-TM-001 and the fork's integration branch) -->
+# VAX 6000 (XMI-1) simulator: implementation plan (v4)
 
-Plan for a new simulator of the VAX 6000 family on the XMI bus in `vaxorcist/open-simh-extended`, beginning with the VAX 6200 (KA62A, "Calypso"). Phase 0 is done (section 10); no simulator code is written yet. Decisions **D-n** (section 9) are Ulli's.
+Plan for a new simulator of the VAX 6000 family on the XMI bus in `vaxorcist/open-simh-extended`, beginning with the VAX 6200 (KA62A, "Calypso"). Phases 0 and 1 are done (sections 10, 11); the `vax6000` simulator itself is not written yet. Decisions **D-n** (section 9) are Ulli's.
 
 ## 1. Material used, and how far it was read
 
@@ -87,7 +87,7 @@ Name and model scheme (D-5): `vax6000`, `SET CPU MODEL=6210|6220|6230|6240`, the
 
 | File | Content |
 |---|---|
-| `VAX/vax_ssc.c`, `vax_ssc.h` (new, shared) | the SSC taken out of `vax_sysdev.c`: base/configuration/bus timeout registers, two timers, address strobes, battery RAM, TOY, console UART; one instance per CPU; the MicroVAX 3900 switched to it (D-6) |
+| `VAX/vax_ssc.c`, `vax_ssc.h` (new, shared; **done in phase 1**) | the SSC taken out of `vax_sysdev.c`: base/configuration/bus timeout registers, two timers, address strobes, one context per SSC; the battery RAM (NVR), TOY and console UART stay with the system (section 11) |
 | `VAX/vax_xmi.c`, `vax_xmi.h` (new) | XMI bus: node table (1-E), node-space dispatch, common XDEV/XBER/XFADR handling, INTR/IDENT with destination masks and first-IDENT-wins, IVINTR, NXM → CNAK/NRR, system reset (IORESET) and node reset (NRST), NHALT, `SHOW XMI` (like the console's SHOW CONFIGURATION). Written so that later XMI options (DEMNA, KDM70, CIXMI) can be nodes (D-7) |
 | `VAX/vax6000_defs.h` | address map, IPRs, IPLs, SCB offsets, model table |
 | `VAX/vax6000_ka.c` | KA62A per CPU: private space (CSR1, ROM page with SYSTYPE, EEPROM file, SSC, IVINTR generation), node registers (XDEV, XBER, XFADR, XGPR, CSR2), CVAX IPRs, machine check, interrupt evaluation per CPU |
@@ -105,7 +105,7 @@ SIMH's `BOOT` does what the KA62A console does after its reset: build the CCA an
 | Phase | Work | Test |
 |---|---|---|
 | 0 | **Done 2026-12-21** (section 10) | `docs/VAX6000_console_design.md` v1 |
-| 1 | Shared SSC (`vax_ssc.c`), MicroVAX 3900 switched to it | 3900 built-in diagnostics (vax-diag), KA655 ROM self-test, VMS boot and SHUTDOWN on the 3900 |
+| 1 | **Done 2026-12-21** (section 11): shared SSC (`vax_ssc.c`), MicroVAX 3900 switched to it | vax-diag, KA655 ROM self-test, VMS V5.5 boot and SHUTDOWN on the 3900, SAVE/RESTORE across builds |
 | 2 | Skeleton `vax6000`, one KA62A: XMI bus, private space, node registers, MS62A nodes, CVAX IPRs, SSC console, interval timer, machine check, makefile/CMake | vax-diag CPU tests (which DEC diagnostic suits SID 0A on an XMI system: to be found); EXAMINE of node space; NXM machine check with XBER/XFADR; HALT/CONTINUE |
 | 3 | DWMBA, one VAXBI, KDB50 on it; INTR/IDENT with BVOR; DMA window; WE IVINTR | probing of empty adapter/BI nodes as VMS does |
 | 4 | Native console and BOOT (section 6), RPB restart, HELP | VMS V5.5 from the KDB50: boot to login, SHUTDOWN, SHUTDOWN with reboot, CTRL/P halt and CONTINUE |
@@ -153,4 +153,28 @@ Written up in `docs/VAX6000_console_design.md` v1. In short:
 - Page images checked for the values of sections 3.1-3.5 that the first phases need; the IP IVINTR IPL conflict is real in the manual (2-9: 14H; ch. 3: 16), the model takes 16 until VMS's code shows otherwise (decided by Claude, for review).
 - Not yet known (traced in the VMS runs): VMS's BI nexus numbering, the exact microcode-revision table of the secondary check, the CCA revision values COM_GRP/COPR/MDIE a real console writes. Also still open from the phase 0 list: which DEC CPU diagnostic suits SID 0A on an XMI system (moved to phase 2).
 
-Next: phase 1 (shared SSC module, MicroVAX 3900 regressions). It waits for Ulli's go-ahead.
+Phase 1 followed on Ulli's go-ahead (section 11).
+
+## 11. Phase 1 results (2026-12-21)
+
+Branch `ssc-shared` (from `integration` 2b16653), commit 8391d55; patch `patches/opensimh_42_ssc_shared_v1.patch` (applies to `integration` with `git am --keep-cr` and gives the branch exactly). Not merged into `integration` (Ulli's call).
+
+### What was built
+- `VAX/vax_ssc.c`, `vax_ssc.h`: the SSC's own registers (base, configuration, bus timeout, output port), its two programmable timers and its two address strobes as a context `SSC_CTX`, one per SSC. The code is the KA655's, with the globals replaced by the context's fields. The system supplies, through `ssc_ctx_init`: the timer interrupt request (`tmr_int`), the SSC registers 1B-23 that mirror the console IPRs (`ipr_rd`/`ipr_wr`: TODR, console storage, RXCS..TXDB), whether the CPU runs ROM code (`in_rom`, for the KA655 self-test's instruction-counted short timer delays; NULL on a system without a ROM). A timer unit finds its SSC through `up7`.
+- `VAX/vax_sysdev.c` (MicroVAX 3900): `ka655_ssc` and the KA655's callbacks; SYSD keeps its two timer units, all register names (BASE, CNF, BTO, OTP, TCSRn, TIRn, TNIRn, TIVECn, TINSTn, ADSMn, ADSKn) and its debug flags, so SAVE files of earlier builds restore and `SET SYSD DEBUG` is unchanged. `vax_syslist.c` (LOAD -N clears battery low) and `vax_io.c` (an unused extern) follow.
+- makefile, `VAX/CMakeLists.txt`, the Visual Studio projects of `vax`: `vax_ssc.c`/`.h` added.
+- Not moved (decided by Claude, for review): the battery RAM (NVR device), the TOY and the console UART. They are already system devices (`vax_sysdev.c`, `vax_stddev.c`); the VAX 6000 links `vax_stddev.c` for the console terminal and TODR, and phase 2 shows whether VMS uses the KA62A's battery RAM at all. The plan's section 5 said "battery RAM, TOY, console UART" for `vax_ssc.c`; this is the change.
+
+### Tests (`tests/ssc_shared`, notes branch)
+- vax-diag (EHKAA): passed.
+- KA655 ROM self-test, old (`integration`) and new build alternately: old 14 of 21 "Tests completed", new 11 of 19; every failure on both is `?53 2 0A` (known issue 22, timing dependent, new observations added there). Same behaviour.
+- VMS V5.5 (a workspace copy of Ulli's disk, RA82 on RQ0): conversational boot with minimal startup, `SHOW TIME` right, SHUTDOWN completes; also after a failed self-test.
+- SAVE with the old build at `>>>`, RESTORE with the new: the 18 SSC registers identical.
+- `gcc -Wall` on the changed files: no warnings (as before).
+
+### Found on the way
+- Known issue 214 (minor, fixed): the timer bitfield table's comments for DON and ERR both said "Xmit Ready".
+- Known issue 22: the self-test error also comes on a first self-test on an idle host here (test 0A, r1 = SSC timer 1 CSR).
+
+Next: phase 2 (skeleton `vax6000` with the XMI bus, one KA62A, MS62A memory). The XMI module (`vax_xmi.c`) joins patch 42 as v2 (D-11: shared SSC/XMI first).
+
