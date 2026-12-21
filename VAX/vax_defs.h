@@ -1017,6 +1017,8 @@ extern int32 cpu_instruction_set;
 #include "vax860_defs.h"
 #elif defined (VAX_8800)
 #include "vax8800_defs.h"
+#elif defined (VAX_6000)
+#include "vax6000_defs.h"
 #else /* VAX 3900 */
 #include "vaxmod_defs.h"
 #endif

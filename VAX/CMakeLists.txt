@@ -409,6 +409,36 @@ install(
     COMPONENT vax_family)
 
 
+add_simulator(vax6000
+    SOURCES
+        vax_cpu.c
+        vax_cpu1.c
+        vax_fpa.c
+        vax_cis.c
+        vax_octa.c
+        vax_cmode.c
+        vax_mmu.c
+        vax_sys.c
+        vax_syscm.c
+        vax_stddev.c
+        vax_ssc.c
+        vax_xmi.c
+        vax6000_ka.c
+        vax6000_mem.c
+        vax6000_syslist.c
+    INCLUDES
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${PDP11D}
+    DEFINES
+        VM_VAX
+        VAX_6000
+    FEATURE_FULL64
+    USES_AIO
+    BUILDROMS
+    LABEL VAX
+    PKG_FAMILY vax_family
+    TEST vax-diag)
+
 add_simulator(vax730
     SOURCES
         vax_cpu.c
