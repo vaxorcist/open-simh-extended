@@ -29,6 +29,14 @@
    nvr          KA62A SSC battery RAM
    eeprom       KA62A EEPROM
 
+   22-Dec-2026  Ulli    VAXBI through the DWMBA (phase 3): adapter space to
+                        vax6000_xbi.c (a VAXBI read nobody answers is a
+                        read error response: XBER RER and a machine check),
+                        the XMI INTR levels and IDENTs of the DWMBAs, WE
+                        IVINTR from an adapter; the CPU's own requests in
+                        cpu_int_req (int_req is the DWBUA's); the local
+                        ReadIO, show_vec, auto_config stubs removed
+                        (vax820_uba.c, pdp11_io_lib.c)
    21-Dec-2026  Ulli    First version: one KA62A (docs/VAX6000_plan.md,
                         phase 2)
 
@@ -45,7 +53,8 @@
    - the IPRs the CVAX passes to the module (table 3-7), the interrupt
      evaluation (table 3-1) and the CVAX machine check frame (table 3-3);
    - the address decode of everything that is not memory: private
-     space here, node space through vax_xmi.c, and the XMI's answer to an
+     space here, node space through vax_xmi.c, I/O adapter space through
+     vax6000_xbi.c (DWMBA), and the XMI's answer to an
      address no node takes (command NO ACK: a machine check on a read, a
      hard error interrupt, MEMERR at IPL 1D, on a write; 3-108).
 
@@ -135,7 +144,8 @@ KA_CTX ka62a[KA_NUM];
 #define KA_CUR          (&ka62a[0])                     /* the running CPU's (phase 5: */
                                                         /* cur_cpu's context) */
 
-int32 int_req[IPL_HLVL] = { 0 };                        /* intr, IPL 14-17 */
+int32 cpu_int_req[IPL_HLVL] = { 0 };                    /* the CPU's own requests, */
+                                                        /* IPL 14-17 (int_req: DWBUA) */
 int32 sys_model = MOD_6210;
 uint32 sys_systype = SYSTYPE_DEF;                       /* SYSTYPE (ROM + 4) */
 uint8 *eep = NULL;                                      /* EEPROM data */
@@ -180,6 +190,7 @@ static void ka_xmi_ctl (XMI_NODE *xn, uint32 bit);
 static void ka_ctx_init (int32 c);
 int32 tmr0_inta (void);
 int32 tmr1_inta (void);
+extern void uba_eval_int (void);                        /* vax820_uba.c */
 
 /* KA data structures
 
@@ -212,10 +223,10 @@ REG ka_reg[] = {
     { HRDATAD (SAVPSL,  ka62a[0].conpsl,    32, "PSL at console halt") },
     { FLDATAD (MEMERRINT, ka62a[0].memerr,   0, "hard error (MEMERR) interrupt request, IPL 1D") },
     { HRDATAD (NODE,    ka62a[0].node,       4, "XMI node ID"), REG_RO },
-    { HRDATAD (IPL17,   int_req[3],         32, "IPL 17 interrupt flags"), REG_RO },
-    { HRDATAD (IPL16,   int_req[2],         32, "IPL 16 interrupt flags"), REG_RO },
-    { HRDATAD (IPL15,   int_req[1],         32, "IPL 15 interrupt flags"), REG_RO },
-    { HRDATAD (IPL14,   int_req[0],         32, "IPL 14 interrupt flags"), REG_RO },
+    { HRDATAD (IPL17,   cpu_int_req[3],     32, "IPL 17 interrupt flags of the CPU's own devices"), REG_RO },
+    { HRDATAD (IPL16,   cpu_int_req[2],     32, "IPL 16 interrupt flags of the CPU's own devices"), REG_RO },
+    { HRDATAD (IPL15,   cpu_int_req[1],     32, "IPL 15 interrupt flags of the CPU's own devices"), REG_RO },
+    { HRDATAD (IPL14,   cpu_int_req[0],     32, "IPL 14 interrupt flags of the CPU's own devices"), REG_RO },
     { HRDATAD (BASE,    ka62a[0].ssc.base,  29, "SSC base address register") },
     { HRDATADF (CNF,    ka62a[0].ssc.cnf,   32, "SSC configuration register", ssc_cnf_bits) },
     { HRDATAD (BTO,     ka62a[0].ssc.bto,   32, "SSC bus timeout register") },
@@ -311,14 +322,16 @@ DEVICE eep_dev = {
 
    halt         CTRL/P or BREAK (console not secure), node halt (NHALT)
    IPL 1D       hard errors: a write NO ACK and other MEMERR conditions
-   IPL 17-14    int_req: interval timer and IP IVINTR at 16, console
-                and SSC timers at 15 (XMI INTR levels: phase 3)
+   IPL 17-14    cpu_int_req: interval timer and IP IVINTR at 16, console
+                and SSC timers at 15; the XMI INTRs of the DWMBAs whose
+                BIDR names this CPU (vax6000_xbi.c), after the CPU's own
+                sources of the same level
 */
 
 int32 eval_int (void)
 {
 int32 ipl = PSL_GETIPL (PSL);
-int32 i, t;
+int32 i, t, xl;
 KA_CTX *ka = KA_CUR;
 
 static const int32 sw_int_mask[IPL_SMAX] = {
@@ -332,10 +345,13 @@ if (hlt_pin)                                            /* hlt pin int */
     return IPL_HLTPIN;
 if ((ipl < IPL_MEMERR) && ka->memerr)                   /* hard error */
     return IPL_MEMERR;
+uba_eval_int ();                                        /* DWBUA requests */
+xl = xbi_int_levels (ka->node);                         /* XMI INTRs of the DWMBAs */
 for (i = IPL_HMAX; i >= IPL_HMIN; i--) {                /* chk hwre int */
     if (i <= ipl)                                       /* at ipl? no int */
         return 0;
-    if (int_req[i - IPL_HMIN])                          /* req != 0? int */
+    if (cpu_int_req[i - IPL_HMIN] ||                    /* req != 0? int */
+        (xl & (1 << (i - IPL_HMIN))))
         return i;
     }
 if (ipl >= IPL_SMAX)                                    /* ipl >= sw max? */
@@ -363,30 +379,32 @@ if (lvl == IPL_MEMERR) {                                /* hard error */
     }
 if ((lvl > IPL_HMAX) || (lvl < IPL_HMIN))               /* error req lvl? */
     ABORT (STOP_UIPL);                                  /* unknown intr */
-if ((l == IPL_IPINT) && (int_req[l] & INT_IPINT)) {     /* IP IVINTR */
-    int_req[l] = int_req[l] & ~INT_IPINT;
+if ((l == IPL_IPINT) && (cpu_int_req[l] & INT_IPINT)) {     /* IP IVINTR */
+    cpu_int_req[l] = cpu_int_req[l] & ~INT_IPINT;
     return SCB_IPINT;
     }
-if ((l == IPL_CLK) && (int_req[l] & INT_CLK)) {         /* interval timer */
-    int_req[l] = int_req[l] & ~INT_CLK;
+if ((l == IPL_CLK) && (cpu_int_req[l] & INT_CLK)) {         /* interval timer */
+    cpu_int_req[l] = cpu_int_req[l] & ~INT_CLK;
     return SCB_INTTIM;
     }
-if ((l == IPL_TTI) && (int_req[l] & INT_TTI)) {         /* console input */
-    int_req[l] = int_req[l] & ~INT_TTI;
+if ((l == IPL_TTI) && (cpu_int_req[l] & INT_TTI)) {         /* console input */
+    cpu_int_req[l] = cpu_int_req[l] & ~INT_TTI;
     return SCB_TTI;
     }
-if ((l == IPL_TTO) && (int_req[l] & INT_TTO)) {         /* console output */
-    int_req[l] = int_req[l] & ~INT_TTO;
+if ((l == IPL_TTO) && (cpu_int_req[l] & INT_TTO)) {         /* console output */
+    cpu_int_req[l] = cpu_int_req[l] & ~INT_TTO;
     return SCB_TTO;
     }
-if ((l == IPL_TMR0) && (int_req[l] & INT_TMR0)) {       /* SSC timer 0 */
-    int_req[l] = int_req[l] & ~INT_TMR0;
+if ((l == IPL_TMR0) && (cpu_int_req[l] & INT_TMR0)) {       /* SSC timer 0 */
+    cpu_int_req[l] = cpu_int_req[l] & ~INT_TMR0;
     return tmr0_inta ();
     }
-if ((l == IPL_TMR1) && (int_req[l] & INT_TMR1)) {       /* SSC timer 1 */
-    int_req[l] = int_req[l] & ~INT_TMR1;
+if ((l == IPL_TMR1) && (cpu_int_req[l] & INT_TMR1)) {       /* SSC timer 1 */
+    cpu_int_req[l] = cpu_int_req[l] & ~INT_TMR1;
     return tmr1_inta ();
     }
+if (xbi_int_levels (ka->node) & (1 << l))               /* a DWMBA's XMI INTR */
+    return xbi_vector (ka->node, l);
 return 0;                                               /* passive release */
 }
 
@@ -549,13 +567,13 @@ static void ka_ssc_tmr_int (SSC_CTX *ssc, int32 tmr, t_bool set)
 {
 if (set) {
     if (tmr)
-        SET_INT (TMR1);
-    else SET_INT (TMR0);
+        STD_SET_INT (TMR1);
+    else STD_SET_INT (TMR0);
     }
 else {
     if (tmr)
-        CLR_INT (TMR1);
-    else CLR_INT (TMR0);
+        STD_CLR_INT (TMR1);
+    else STD_CLR_INT (TMR0);
     }
 }
 
@@ -648,11 +666,11 @@ else sim_debug (KADEB_ERR, &ka_dev, "node %X: NRST set (no self-test model yet)\
    (IPL 16, SCB 80); WE (2102 xxxx): the write error interrupt, which sets
    XBER WEI in the CPU and requests MEMERR (3-104) */
 
-static void ka_ivintr (uint32 pa, t_bool we)
+static void ka_ivintr (uint32 mask, t_bool we)
 {
-uint32 mask = pa & 0xFFFF;
 int32 c;
 
+mask = mask & 0xFFFF;
 sim_debug (KADEB_IVINTR, &ka_dev, "%s IVINTR to node mask %04X, PC %08X\n",
            we? "WE": "IP", mask, fault_PC);
 for (c = 0; c < KA_NUM; c++) {
@@ -666,8 +684,38 @@ for (c = 0; c < KA_NUM; c++) {
         ka->memerr = 1;
         }
     else if (ka == KA_CUR)                              /* (phase 5: the others) */
-        SET_INT (IPINT);
+        STD_SET_INT (IPINT);
     }
+}
+
+/* A write error IVINTR from an I/O adapter (a DWMBA's VAXBI write that
+   nobody took, vax6000_xbi.c) to the nodes in mask */
+
+void ka_we_ivintr (uint32 mask)
+{
+ka_ivintr (mask, TRUE);
+SET_IRQL;
+}
+
+/* The running CPU's XMI node (the commander of the adapters' errors) */
+
+XMI_NODE *ka_cur_xn (void)
+{
+return &KA_CUR->xn;
+}
+
+/* A read error response (a DWMBA's VAXBI read that nobody answered): RER
+   with the failing command and address logged, and a machine check
+   (3-108; the code is that of a read NO ACK) */
+
+static void ka_rer (uint32 pa)
+{
+KA_CTX *ka = KA_CUR;
+
+xmi_cmdr_err (&ka->xn, XBER_RER, XMI_CMD_READ, XMI_LEN_LONG, pa);
+sim_debug (KADEB_ERR, &ka_dev, "read error response on read of %08X, PC %08X\n",
+           pa, fault_PC);
+MACH_CHECK (MCHK_READ);
 }
 
 /* The commander's view of a NO ACK: CNAK logged by vax_xmi.c; a read
@@ -716,6 +764,7 @@ int32 ReadReg (uint32 pa, int32 lnt)
 {
 KA_CTX *ka = KA_CUR;
 uint32 val;
+int32 ival;
 
 if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
     if ((pa & ~3u) == CSR1BASE)
@@ -735,6 +784,15 @@ if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
     }
 if (xmi_rd (pa, &val))                                  /* XMI node space */
     return (int32) val;
+switch (xbi_rd (pa, lnt, &ival)) {                      /* I/O adapter space */
+    case XBI_OK:
+        return ival;
+    case XBI_RER:                                       /* nobody on the VAXBI */
+        ka_rer (pa);
+        return 0;
+    default:                                            /* no adapter there */
+        break;
+        }
 ka_noack (pa, lnt, FALSE);                              /* no XMI node answered */
 return 0;
 }
@@ -788,7 +846,7 @@ if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
         return;
         }
     if ((pa - IPIVBASE) < IVSIZE) {                     /* IP IVINTR */
-        ka_ivintr (pa, FALSE);
+        ka_ivintr (pa, FALSE);                          /* mask: address <15:0> */
         SET_IRQL;
         return;
         }
@@ -804,6 +862,10 @@ if (xmi_wr (pa, (uint32) val, lnt)) {                   /* XMI node space */
     SET_IRQL;
     return;
     }
+if (xbi_wr (pa, val, lnt)) {                            /* I/O adapter space */
+    SET_IRQL;
+    return;
+    }
 ka_noack (pa, lnt, TRUE);                               /* no XMI node answered */
 }
 
@@ -816,30 +878,6 @@ int32 dat = ReadReg (pa & ~03, L_LONG);
 
 dat = (dat & ~(insert[lnt] << sc)) | ((val & insert[lnt]) << sc);
 WriteReg (pa & ~03, dat, L_LONG);
-}
-
-/* ReadIO/WriteIO: the VAX 6000 has no address the common code sends to
-   them (ADDR_IS_IO is 0); they exist for the linker and pass to the
-   register space */
-
-int32 ReadIO (uint32 pa, int32 lnt)
-{
-return ReadReg (pa, lnt);
-}
-
-int32 ReadIOU (uint32 pa, int32 lnt)
-{
-return ReadRegU (pa, lnt);
-}
-
-void WriteIO (uint32 pa, int32 val, int32 lnt)
-{
-WriteReg (pa, val, lnt);
-}
-
-void WriteIOU (uint32 pa, int32 val, int32 lnt)
-{
-WriteRegU (pa, val, lnt);
 }
 
 /* Machine check: the CVAX frame (table 3-3), as on the KA655 */
@@ -907,21 +945,42 @@ t_stat cpu_boot (int32 unitno, DEVICE *dptr)
 return sim_messagef (SCPE_NOFNC, "The VAX 6000 console and BOOT are not built yet\n");
 }
 
-/* Build the XMI node table: the KA62A, then the MS62A nodes */
+/* Build the device tables: the VAXBI nodes and the DWBUA's Unibus
+   devices, then the XMI nodes (the KA62A, the MS62A modules, the DWMBAs);
+   then the VAXBI configuration rules */
 
 t_stat build_dib_tab (void)
 {
 t_stat r;
-int32 c;
+int32 c, i;
+DEVICE *dptr;
+DIB *dibp;
 
 if (ka62a[0].node == 0) {                               /* before the first reset */
     for (c = 0; c < KA_NUM; c++)                        /* (the CPU's reset builds */
         ka_ctx_init (c);                                /* the table first) */
     }
-xmi_init_tab ();
+init_nexus_tab ();                                      /* VAXBI nodes */
+init_ubus_tab ();                                       /* Unibus (DWBUA) */
+for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {     /* loop thru dev */
+    dibp = (DIB *) dptr->ctxt;                          /* get DIB */
+    if ((dptr->flags & (DEV_NEXUS | DEV_UBUS)) &&       /* a VAXBI or Unibus */
+        dibp && !(dptr->flags & DEV_DIS)) {             /* device, enabled? */
+        if (dptr->flags & DEV_NEXUS)                    /* VAXBI node */
+            r = build_nexus_tab (dptr, dibp);
+        else r = build_ubus_tab (dptr, dibp);           /* Unibus device */
+        if (r != SCPE_OK)
+            return r;
+        }
+    }
+xmi_init_tab ();                                        /* XMI nodes */
 if ((r = xmi_add_node (&ka62a[0].xn, ka62a[0].node)) != SCPE_OK)
     return r;
-return mem_build_tab ();
+if ((r = mem_build_tab ()) != SCPE_OK)
+    return r;
+if ((r = xbi_build_tab ()) != SCPE_OK)                  /* DWMBAs */
+    return r;
+return bi_count_rules ("");
 }
 
 /* One KA62A context: its XMI node and its SSC */
@@ -980,7 +1039,7 @@ if (!ka_powered || (sim_switches & SWMASK ('P'))) {     /* powerup? */
     }
 ssc_ctx_reset (&ka62a[0].ssc);                          /* SSC timers */
 ka62a[0].memerr = 0;
-int_req[IPL_IPINT] = int_req[IPL_IPINT] & ~INT_IPINT;
+cpu_int_req[IPL_IPINT] = cpu_int_req[IPL_IPINT] & ~INT_IPINT;
 return SCPE_OK;
 }
 
@@ -1177,37 +1236,5 @@ t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const cha
 {
 fprintf (st, "Initial memory size is 64MB (two MS62A modules of 32MB).\n\n");
 fprintf (st, "The simulator is booted with the BOOT command (not built yet).\n\n");
-return SCPE_OK;
-}
-
-/* Interrupt vector display for the console devices (vax_stddev.c).  The
-   Unibus/Qbus library (pdp11_io_lib.c) that has these routines comes
-   with the VAX 6000's VAXBI and Unibus devices */
-
-t_stat show_vec (FILE *st, UNIT *uptr, int32 arg, CONST void *desc)
-{
-DEVICE *dptr;
-DIB *dibp;
-
-if (uptr == NULL)
-    return SCPE_IERR;
-dptr = find_dev_from_unit (uptr);
-if (dptr == NULL)
-    return SCPE_IERR;
-dibp = (DIB *) dptr->ctxt;
-if (dibp == NULL)
-    return SCPE_IERR;
-fprintf (st, "vector=%X", dibp->vec);
-return SCPE_OK;
-}
-
-t_stat show_mapped_addr (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
-{
-fprintf (st, "address=%08X", (uint32) ((size_t) desc));
-return SCPE_OK;
-}
-
-t_stat auto_config (const char *name, int32 nctrl)
-{
 return SCPE_OK;
 }

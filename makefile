@@ -1778,7 +1778,10 @@ VAX6000 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
 	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c  ${VAXD}/vax_cmode.c \
 	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c  ${VAXD}/vax_syscm.c \
 	${VAXD}/vax_stddev.c ${VAXD}/vax_ssc.c ${VAXD}/vax_xmi.c \
-	${VAXD}/vax6000_ka.c ${VAXD}/vax6000_mem.c ${VAXD}/vax6000_syslist.c
+	${VAXD}/vax6000_ka.c ${VAXD}/vax6000_mem.c ${VAXD}/vax6000_syslist.c \
+	${VAXD}/vax6000_xbi.c ${VAXD}/vax_bi.c ${VAXD}/vax_bi_dma.c \
+	${VAXD}/vax820_uba.c ${VAXD}/vax820_klesib.c \
+	${PDP11D}/pdp11_rq.c ${PDP11D}/pdp11_tq.c ${PDP11D}/pdp11_io_lib.c
 VAX6000_OPT = -DVM_VAX -DVAX_6000 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${AIO_CCDEFS}
 
 

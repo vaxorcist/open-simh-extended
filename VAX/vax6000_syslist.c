@@ -25,6 +25,8 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    VAXBI (phase 3): XBI (DWMBA), KDB50, KLESI-B, DWBUA
+                        with RQ, RQB-RQD, TQ
    21-Dec-2026  Ulli    First version: CPU, XMI, KA62A, MS62A, console
                         terminal and clock (docs/VAX6000_plan.md, phase 2)
 */
@@ -47,6 +49,12 @@ extern DEVICE eep_dev;
 extern DEVICE mem_dev;
 extern DEVICE clk_dev;
 extern DEVICE tti_dev, tto_dev;
+extern DEVICE xbi_dev;
+extern DEVICE kdb_dev;
+extern DEVICE tb_dev;
+extern DEVICE uba_dev;
+extern DEVICE rq_dev, rqb_dev, rqc_dev, rqd_dev;
+extern DEVICE tq_dev;
 extern UNIT cpu_unit;
 extern void WriteB (uint32 pa, int32 val);
 
@@ -61,6 +69,15 @@ DEVICE *sim_devices[] = {
     &clk_dev,                                   /* interval timer, TODR */
     &tti_dev,                                   /* console terminal */
     &tto_dev,
+    &xbi_dev,                                   /* DWMBAs: XMI to VAXBI */
+    &kdb_dev,                                   /* KDB50 (VAXBI node) */
+    &tb_dev,                                    /* KLESI-B (VAXBI node) */
+    &uba_dev,                                   /* DWBUA (VAXBI node) and its */
+    &rq_dev,                                    /* Unibus devices */
+    &rqb_dev,
+    &rqc_dev,
+    &rqd_dev,
+    &tq_dev,
     NULL
     };
 

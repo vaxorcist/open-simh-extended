@@ -48,6 +48,9 @@
 #define VAX_MP          1                               /* keeps one context per CPU */
 #define VAX_BI          1                               /* VAXBI: KDB50, KLESI-B, DMB32 */
 #endif
+#if defined (VAX_6000)                                  /* VAX 6000: VAXBIs through */
+#define VAX_BI          1                               /* the DWMBA (one CPU so far) */
+#endif
 
 #ifndef VM_VAX
 #define VM_VAX          0

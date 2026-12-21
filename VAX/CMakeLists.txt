@@ -426,6 +426,14 @@ add_simulator(vax6000
         vax6000_ka.c
         vax6000_mem.c
         vax6000_syslist.c
+        vax6000_xbi.c
+        vax_bi.c
+        vax_bi_dma.c
+        vax820_uba.c
+        vax820_klesib.c
+        ${PDP11D}/pdp11_rq.c
+        ${PDP11D}/pdp11_tq.c
+        ${PDP11D}/pdp11_io_lib.c
     INCLUDES
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${PDP11D}

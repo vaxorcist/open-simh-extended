@@ -25,6 +25,10 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    VAXBI through the DWMBA (phase 3): nexus, node and
+                        window addresses, the BI and Unibus devices'
+                        definitions; the CPU's own interrupt requests apart
+                        from the Unibus ones (cpu_int_req)
    21-Dec-2026  Ulli    First version: VAX 6210, one KA62A (docs/VAX6000_plan.md,
                         phase 2)
 
@@ -152,10 +156,82 @@ extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc
 #define IVSIZE          0x10000
 #define PRIVEND         0x21800000                      /* end of private space */
 
-/* Address tests the common code uses: everything that is not memory goes
-   to ReadReg/WriteReg (vax6000_ka.c) */
+/* XMI I/O adapter space (2-14, 5-6): 32 MB per adapter at 2000 0000 +
+   XMI node * 0200 0000, for XMI nodes 1-4 and B-E.  A DWMBA passes an
+   address with <28:25> cleared to its VAXBI: VAXBI node space (8 KB per
+   node, 2000 0000 + node * 2000) and node windows (2040 0000 + node * 4
+   0000, as on the VAX 8200; the DWBUA's Unibus).  VMB computes the same
+   (docs/VAX6000_console_design.md section 6).
 
-#define ADDR_IS_IO(x)   (0)
+   VAXBIs: a BI device's "nexus" is VAXBI number * 16 + node (vax_bi.h).
+   VAXBI b belongs to the DWMBA at XMI node D, E, C, B, 1, 2 for b = 0-5,
+   DEC's order of the DWMBAs in the card cage (EK-620AA-MG-001 table
+   5-4); VAXBI 0 is always there, another one when a BI device is on it
+   (vax_bi.c) */
+
+#define BI_NUM          6                               /* VAXBIs (DWMBAs) */
+#define NEXUS_NUM       (16 * BI_NUM)                   /* number of nexus */
+#define NEXUS_HLVL      (IPL_HMAX - IPL_HMIN + 1)
+#define XBI_XMI_NODE(b) (((b) == 0)? 0xD: ((b) == 1)? 0xE: ((b) == 2)? 0xC: \
+                        ((b) == 3)? 0xB: ((b) == 4)? 0x1: 0x2) /* VAXBI -> XMI node */
+#define XBI_BI_NODE     1                               /* the DWMBA/B's VAXBI node */
+#define ADP_V_NODE      25                              /* adapter space: XMI node */
+#define ADP_BASE(n)     (0x20000000u + ((uint32) (n) << ADP_V_NODE))
+#define ADP_OFS         0x01FFFFFF                      /* offset in it (VAXBI <24:0>) */
+#define ADDR_IS_ADP(x)  ((((uint32) (x)) >= 0x22000000) && \
+                        (((((uint32) (x)) >> ADP_V_NODE) & 0xF) <= 0xE)) /* 2200 0000- */
+#define ADP_GETNODE(x)  ((int32) ((((uint32) (x)) >> ADP_V_NODE) & 0xF)) /* 3DFF FFFF */
+#define REG_V_NEXUS     13                              /* VAXBI node number */
+#define REG_M_NEXUS     0xF
+#define BI_NODESPACE    (16 << REG_V_NEXUS)             /* node space of one BI */
+#define REG_V_OFS       2                               /* register number */
+#define REG_M_OFS       0x7FF
+#define NEXUS_GETOFS(x) (((x) >> REG_V_OFS) & REG_M_OFS)
+#define NEXUS_NODEADDR(x) (ADP_BASE (XBI_XMI_NODE ((int32) (x) >> 4)) + \
+                        (((uint32) (x) & 0xF) << REG_V_NEXUS))
+#define SCB_NEXUS       0x100                           /* nexus intr base */
+
+/* VAXBI node windows: 4 0000 (hex) bytes per node from 2040 0000 of the
+   adapter's space; WINADDR is a constant expression (vax820_uba.c uses it
+   in an initializer) */
+
+#define WINAWIDTH       18                              /* VAXBI node window width */
+#define WINSIZE         (1u << WINAWIDTH)               /* VAXBI node window length */
+#define WINOFS          0x00400000                      /* window space in the adapter */
+#define WINADDR(n)      (ADP_BASE (XBI_XMI_NODE ((int32) (n) >> 4)) + WINOFS + \
+                        (((uint32) (n) & 0xF) << WINAWIDTH)) /* nexus -> window addr */
+
+/* Unibus I/O registers: the DWBUA (vax820_uba.c) and the KLESI-B
+   (vax820_klesib.c), as on the VAX 8200 and 8800 */
+
+#define UBADDRWIDTH     18                              /* Unibus addr width */
+#define UBADDRSIZE      (1u << UBADDRWIDTH)             /* Unibus addr length */
+#define UBADDRMASK      (UBADDRSIZE - 1)                /* Unibus addr mask */
+#define IOPAGEAWIDTH    13                              /* IO addr width */
+#define IOPAGESIZE      (1u << IOPAGEAWIDTH)            /* IO page length */
+#define IOPAGEMASK      (IOPAGESIZE - 1)                /* IO addr mask */
+#define UBADDRBASE      WINADDR(0)                      /* Unibus addr base (canonical) */
+#define IOPAGEBASE      (UBADDRBASE + 0x3E000)          /* IO page base */
+extern uint32 uba_win_ena;                              /* DWBUA window enabled */
+extern uint32 uba_winbase;                              /* DWBUA window (its node's) */
+extern uint32 kb_winbase;                               /* KLESI-B window, 0 = none */
+#define ADDR_IS_KB(x)   ((kb_winbase != 0) && \
+                        ((((uint32) (x)) - kb_winbase) < UBADDRSIZE))
+#define ADDR_IS_IO(x)   (((uba_win_ena != 0) && \
+                        ((((uint32) (x)) - uba_winbase) < UBADDRSIZE)) || \
+                        ADDR_IS_KB (x))
+#define ADDR_IS_IOP(x)  (((uint32) (x)) >= IOPAGEBASE)
+
+/* VAXBI configuration helpers the BI devices use (vax_bi.c, vax820_uba.c) */
+
+extern int32 uba_node (void);                           /* the DWBUA's node */
+#define TR_UBA_DEF      2                               /* DWBUA's default node: 1 is */
+                                                        /* the DWMBA/B's (decided by
+                                                           Claude, for review) */
+
+/* Other address tests the common code uses: everything else goes to
+   ReadReg/WriteReg (vax6000_ka.c) */
+
 #define ADDR_IS_ROM(x)  (0)
 #define ADDR_IS_CDG(x)  (0)
 #define ADDR_IS_NVR(x)  (0)
@@ -199,20 +275,32 @@ extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc
 
 #define MT_MAXFR        (1 << 16)                       /* magtape max rec */
 
-#define DEV_V_XMI       (DEV_V_UF + 0)                  /* XMI node */
-#define DEV_V_FFUF      (DEV_V_UF + 1)                  /* first free flag */
-#define DEV_XMI         (1u << DEV_V_XMI)
-#define DEV_UBUS        (0)
+#define DZ_MUXES        4                               /* max # of DZV muxes */
+#define VH_MUXES        4                               /* max # of DHU muxes */
+#define DLX_LINES       16                              /* max # of KL11/DL11's */
+#define DCX_LINES       16                              /* max # of DC11's */
+#define DUP_LINES       8                               /* max # of DUP11's */
+
+#define DEV_V_UBUS      (DEV_V_UF + 0)                  /* Unibus */
+#define DEV_V_MBUS      (DEV_V_UF + 1)                  /* Massbus (none) */
+#define DEV_V_NEXUS     (DEV_V_UF + 2)                  /* VAXBI node */
+#define DEV_V_FFUF      (DEV_V_UF + 3)                  /* first free flag */
+#define DEV_UBUS        (1u << DEV_V_UBUS)
+#define DEV_MBUS        (1u << DEV_V_MBUS)
+#define DEV_NEXUS       (1u << DEV_V_NEXUS)
 #define DEV_QBUS        (0)
 #define DEV_Q18         (0)
 
-#define UNIBUS          FALSE
+#define UNIBUS          TRUE                            /* Unibus only */
 
 #define DEV_RDX         16                              /* default device radix */
 
-/* Device information block (the console devices of vax_stddev.c use it) */
+/* Device information block
 
-#define VEC_DEVMAX      4                               /* max device vec */
+   For VAXBI devices,
+        ba      =       nexus (VAXBI * 16 + node) */
+
+#define VEC_DEVMAX      8                               /* max device vec (DMF32 has 8) */
 
 typedef struct {
     uint32              ba;                             /* base addr */
@@ -230,13 +318,17 @@ typedef struct {
 
 #define IOBA_AUTO       (0)                             /* Assigned by Auto Configure */
 
-/* Interrupts (table 3-1): the CPU's own hardware levels 14-17 keep their
-   requests in int_req, one bit per source; the levels above (hard errors
-   1D, soft errors 1A) are evaluated in vax6000_ka.c.  Within each level,
-   priority is right to left.
+/* Interrupts (table 3-1)
+
+   The CPU's own hardware requests at IPL 14-17 are kept in cpu_int_req,
+   one bit per source (vax_stddev.c uses them through STD_SET_INT and
+   STD_CLR_INT); int_req is the DWBUA's Unibus requests (vax820_uba.c),
+   nexus_req the VAXBI nodes' (vax6000_xbi.c), which reach the CPU through
+   their DWMBA as XMI interrupts.  Hard errors (MEMERR, IPL 1D) are a flag
+   of the CPU.  Within each level, priority is right to left.
 
    IPL 1D       hard errors (MEMERR, SCB 60)
-   IPL 17       XMI level 7 INTR (phase 3)
+   IPL 17       XMI level 7 INTR (VAXBI level 7, the DWMBAs' errors)
    IPL 16       interval timer (SCB C0), interprocessor IVINTR (SCB 80),
                 XMI level 6 INTR
    IPL 15       console terminal (SCB F8/FC), SSC timers (vector from the
@@ -273,6 +365,94 @@ typedef struct {
 
 #define SCB_IPINT       0x80                            /* interprocessor IVINTR */
 
+extern int32 cpu_int_req[IPL_HLVL];                     /* the CPU's own requests */
+#define STD_INT_REQ     cpu_int_req                     /* vax_stddev.c */
+#define STD_SET_INT(dv) cpu_int_req[IPL_##dv] = cpu_int_req[IPL_##dv] | (INT_##dv)
+#define STD_CLR_INT(dv) cpu_int_req[IPL_##dv] = cpu_int_req[IPL_##dv] & ~(INT_##dv)
+
+/* Unibus interrupt assignments (the DWBUA's devices, as on the VAX 8800);
+   within each level, priority is right to left */
+
+#define INT_V_DTA       0                               /* BR6 */
+#define INT_V_CR        1
+
+#define INT_V_DZRX      0                               /* BR5 */
+#define INT_V_DZTX      1
+#define INT_V_HK        2
+#define INT_V_RL        3
+#define INT_V_RQ        4
+#define INT_V_TQ        5
+#define INT_V_TS        6
+#define INT_V_RY        7
+#define INT_V_XU        8
+#define INT_V_DMCRX     9
+#define INT_V_DMCTX     10
+#define INT_V_DUPRX     11
+#define INT_V_DUPTX     12
+#define INT_V_RK        13
+#define INT_V_CH        14
+#define INT_V_UW        15
+
+#define INT_V_LPT       0                               /* BR4 */
+#define INT_V_PTR       1
+#define INT_V_PTP       2
+#define INT_V_VHRX      4
+#define INT_V_VHTX      5
+#define INT_V_TDRX      6
+#define INT_V_TDTX      7
+
+#define INT_DTA         (1u << INT_V_DTA)
+#define INT_CR          (1u << INT_V_CR)
+#define INT_DZRX        (1u << INT_V_DZRX)
+#define INT_DZTX        (1u << INT_V_DZTX)
+#define INT_HK          (1u << INT_V_HK)
+#define INT_RL          (1u << INT_V_RL)
+#define INT_RQ          (1u << INT_V_RQ)
+#define INT_TQ          (1u << INT_V_TQ)
+#define INT_TS          (1u << INT_V_TS)
+#define INT_RY          (1u << INT_V_RY)
+#define INT_XU          (1u << INT_V_XU)
+#define INT_LPT         (1u << INT_V_LPT)
+#define INT_VHRX        (1u << INT_V_VHRX)
+#define INT_VHTX        (1u << INT_V_VHTX)
+#define INT_PTR         (1u << INT_V_PTR)
+#define INT_PTP         (1u << INT_V_PTP)
+#define INT_DMCRX       (1u << INT_V_DMCRX)
+#define INT_DMCTX       (1u << INT_V_DMCTX)
+#define INT_DUPRX       (1u << INT_V_DUPRX)
+#define INT_DUPTX       (1u << INT_V_DUPTX)
+#define INT_RK          (1u << INT_V_RK)
+#define INT_TDRX        (1u << INT_V_TDRX)
+#define INT_TDTX        (1u << INT_V_TDTX)
+#define INT_CH          (1u << INT_V_CH)
+#define INT_UW          (1u << INT_V_UW)
+
+#define IPL_DTA         (0x16 - IPL_HMIN)
+#define IPL_CR          (0x16 - IPL_HMIN)
+#define IPL_DZRX        (0x15 - IPL_HMIN)
+#define IPL_DZTX        (0x15 - IPL_HMIN)
+#define IPL_HK          (0x15 - IPL_HMIN)
+#define IPL_RL          (0x15 - IPL_HMIN)
+#define IPL_RQ          (0x15 - IPL_HMIN)
+#define IPL_TQ          (0x15 - IPL_HMIN)
+#define IPL_TS          (0x15 - IPL_HMIN)
+#define IPL_RY          (0x15 - IPL_HMIN)
+#define IPL_XU          (0x15 - IPL_HMIN)
+#define IPL_CH          (0x15 - IPL_HMIN)
+#define IPL_LPT         (0x14 - IPL_HMIN)
+#define IPL_PTR         (0x14 - IPL_HMIN)
+#define IPL_PTP         (0x14 - IPL_HMIN)
+#define IPL_VHRX        (0x14 - IPL_HMIN)
+#define IPL_VHTX        (0x14 - IPL_HMIN)
+#define IPL_DMCRX       (0x15 - IPL_HMIN)
+#define IPL_DMCTX       (0x15 - IPL_HMIN)
+#define IPL_DUPRX       (0x15 - IPL_HMIN)
+#define IPL_DUPTX       (0x15 - IPL_HMIN)
+#define IPL_RK          (0x15 - IPL_HMIN)
+#define IPL_TDRX        (0x14 - IPL_HMIN)
+#define IPL_TDTX        (0x14 - IPL_HMIN)
+#define IPL_UW          (0x15 - IPL_HMIN)
+
 /* Device vectors */
 
 #define VEC_AUTO        (0)                             /* Assigned by Auto Configure */
@@ -280,9 +460,10 @@ typedef struct {
 #define VEC_QBUS        0
 #define VEC_Q           0000
 
-/* Interrupt macros */
+/* Interrupt macros (Unibus devices) */
 
 #define IVCL(dv)        ((IPL_##dv * 32) + INT_V_##dv)
+#define NVCL(dv)        ((IPL_##dv * 32) + TR_##dv)
 #define IREQ(dv)        int_req[IPL_##dv]
 #define SET_INT(dv)     int_req[IPL_##dv] = int_req[IPL_##dv] | (INT_##dv)
 #define CLR_INT(dv)     int_req[IPL_##dv] = int_req[IPL_##dv] & ~(INT_##dv)
@@ -290,8 +471,12 @@ typedef struct {
 
 /* Boot definitions (phase 4) */
 
+#define BOOT_MB         0                               /* device codes */
+#define BOOT_HK         1                               /* for VMB */
+#define BOOT_RL         2
 #define BOOT_UDA        17
 #define BOOT_BDA        33                              /* KDB50 (BTD$K_BDA) */
+#define BOOT_CS         64
 
 /* Function prototypes for I/O */
 
@@ -300,21 +485,43 @@ int32 Map_ReadW (uint32 ba, int32 bc, uint16 *buf);
 int32 Map_WriteB (uint32 ba, int32 bc, const uint8 *buf);
 int32 Map_WriteW (uint32 ba, int32 bc, const uint16 *buf);
 
+t_stat show_nexus (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+
 #include "pdp11_io_lib.h"
 
-/* Function prototypes for system-specific unaligned support */
+/* Function prototypes for system-specific unaligned support: the
+   registers as on the KA655 (vax6000_ka.c), the Unibus windows as on the
+   VAX 8200 */
 
-int32 ReadIOU (uint32 pa, int32 lnt);
+#define ReadIOU(p,l)        ReadIO (p,l)
+#define WriteIOU(p,v,l)     WriteIO (p, v, l)
 int32 ReadRegU (uint32 pa, int32 lnt);
-void WriteIOU (uint32 pa, int32 val, int32 lnt);
 void WriteRegU (uint32 pa, int32 val, int32 lnt);
 
 /* MS62A memory (vax6000_mem.c) */
 
 t_stat mem_build_tab (void);                            /* register the MS62A nodes */
 
+/* DWMBA (vax6000_xbi.c) */
+
+t_stat xbi_build_tab (void);                            /* DWMBAs into the XMI table */
+#define XBI_NONE        0                               /* xbi_rd: no DWMBA there */
+#define XBI_OK          1                               /* read done */
+#define XBI_RER         2                               /* read error response */
+int32 xbi_rd (uint32 pa, int32 lnt, int32 *val);        /* CPU access to adapter */
+t_bool xbi_wr (uint32 pa, int32 val, int32 lnt);        /* space: FALSE = no DWMBA */
+int32 xbi_int_levels (int32 xmi_node);                  /* XMI INTR levels to a CPU */
+int32 xbi_vector (int32 xmi_node, int32 l);             /* IDENT at IPL 14 + l */
+
+/* KA62A (vax6000_ka.c) for the adapters */
+
+void ka_we_ivintr (uint32 mask);                        /* WE IVINTR to XMI nodes */
+struct xmi_node *ka_cur_xn (void);                      /* the running CPU's XMI node */
+
 /* Function prototypes for virtual and physical memory interface (inlined) */
 
+#define BI_HELP_BI      "VAXBI number of the device (0-3: the DWMBA at XMI node D, E, C, B)"
+#include "vax_bi.h"                                     /* VAXBI: BIIC, nexus */
 #include "vax_mmu.h"
 
 #endif
