@@ -59,6 +59,7 @@
 
    Modification history:
 
+   22-Dec-26    Ulli    VAX 6000: allowed (VAXBI behind a DWMBA)
    18-Dec-26    Ulli    VAX 8800: on any of up to four VAXBIs (SET DMB BI=b);
                         the node is BI * 16 + node, its interrupt request
                         bit BI_REQ_SET/CLR (vax_bi.h)
@@ -70,8 +71,8 @@
    15-Nov-26    Ulli/Claude  First version (BI node, self-test, async lines)
 */
 
-#if !defined (VAX_820) && !defined (VAX_8800)
-#error "DMB32 is only supported on the VAX 8200/8300 and the VAX 8800 family (VAXBI)"
+#if !defined (VAX_820) && !defined (VAX_8800) && !defined (VAX_6000)
+#error "DMB32 is only supported on the VAX 8200/8300, the VAX 8800 family and the VAX 6000 (VAXBI)"
 #endif
 
 #include "vax_defs.h"
