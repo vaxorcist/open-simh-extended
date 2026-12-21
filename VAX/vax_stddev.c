@@ -32,7 +32,8 @@
                         int_req is a bus adapter's (VAX 6000: the DWBUA's);
                         int_req, SET_INT and CLR_INT by default; a model's
                         halt character (STD_HALT_CHAR, VAX 6000: CTRL/P)
-                        halts like BREAK
+                        halts like BREAK; STD_CLK_TICK, a model's hook at
+                        every clock tick
    01-Dec-26    Ulli    HELP CLK ATTACH (attach help routine) (HELP/SHOW audit)
    18-Apr-12    RMS     Revised TTI to use clock coscheduling and
                         remove IORESET bug
@@ -482,6 +483,9 @@ int32 t;
 
 if (clk_csr & CSR_IE)
     STD_SET_INT (CLK);
+#if defined (STD_CLK_TICK)                              /* the model's other */
+STD_CLK_TICK ();                                        /* processors (VAX 6000) */
+#endif
 t = sim_rtcn_calb (clk_tps, TMR_CLK);                   /* calibrate clock */
 sim_activate_after (&clk_unit, 1000000/clk_tps);        /* reactivate unit */
 tmr_poll = t;                                           /* set tmr poll */
