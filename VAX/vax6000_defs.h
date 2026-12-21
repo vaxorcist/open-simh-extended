@@ -25,6 +25,8 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    VAX 6220-6240 (phase 5): MOD_6220-6240, KA_NCPU,
+                        CPU_CTX, cpu_int_req per CPU, STD_CLK_TICK
    22-Dec-2026  Ulli    VAXBI through the DWMBA (phase 3): nexus, node and
                         window addresses, the BI and Unibus devices'
                         definitions; the CPU's own interrupt requests apart
@@ -103,6 +105,10 @@
    (decision D-5).  Phase 2 builds one KA62A: the VAX 6210 */
 
 #define MOD_6210        0                               /* one KA62A */
+#define MOD_6220        1                               /* two */
+#define MOD_6230        2                               /* three */
+#define MOD_6240        3                               /* four */
+#define KA_NCPU         (sys_model + 1)                 /* CPUs of the model */
 extern int32 sys_model;
 
 /* CPUs: up to 4 KA62As on a VAX 6200 (decision D-10, figure 1-6); this
@@ -131,7 +137,7 @@ extern int32 sys_model;
                         { UNIT_MSIZE, (8u << 25), NULL, "256M", &cpu_set_size, NULL, NULL, "Set Memory to 256M bytes (eight MS62A)" },    \
                         { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
 extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
-#define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL=6210",                              \
+#define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={6210|6220|6230|6240}",           \
                               &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
                             { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \
                               &cpu_set_vmb, &cpu_show_vmb, NULL, "Set/Display the VMB used by BOOT" }, \
@@ -376,11 +382,13 @@ typedef struct {
 
 #define SCB_IPINT       0x80                            /* interprocessor IVINTR */
 
-extern int32 cpu_int_req[IPL_HLVL];                     /* the CPU's own requests */
-#define STD_INT_REQ     cpu_int_req                     /* vax_stddev.c */
+extern int32 cpu_int_req[KA_NUM][IPL_HLVL];             /* each CPU's own requests */
+#define STD_INT_REQ     cpu_int_req[0]                  /* vax_stddev.c: CPU 0's */
 #define STD_HALT_CHAR   0x10                            /* CTRL/P halts (3.3.8) */
-#define STD_SET_INT(dv) cpu_int_req[IPL_##dv] = cpu_int_req[IPL_##dv] | (INT_##dv)
-#define STD_CLR_INT(dv) cpu_int_req[IPL_##dv] = cpu_int_req[IPL_##dv] & ~(INT_##dv)
+#define STD_SET_INT(dv) cpu_int_req[0][IPL_##dv] = cpu_int_req[0][IPL_##dv] | (INT_##dv)
+#define STD_CLR_INT(dv) cpu_int_req[0][IPL_##dv] = cpu_int_req[0][IPL_##dv] & ~(INT_##dv)
+#define STD_CLK_TICK()  ka_clk_tick ()                  /* the other CPUs' interval */
+void ka_clk_tick (void);                                /* timers, the consoles' poll */
 
 /* Unibus interrupt assignments (the DWBUA's devices, as on the VAX 8800);
    within each level, priority is right to left */
@@ -531,6 +539,24 @@ void ka_we_ivintr (uint32 mask);                        /* WE IVINTR to XMI node
 struct xmi_node *ka_cur_xn (void);                      /* the running CPU's XMI node */
 
 /* Function prototypes for virtual and physical memory interface (inlined) */
+
+#if defined (VAX_MP)
+/* The state of a processor that is not running (vax_cpu.c, cpu_mp_switch),
+   as on the VAX 8300 and 8800 */
+
+typedef struct {
+    int32       R[16];                                  /* general registers */
+    int32       STK[5];                                 /* stack pointers */
+    int32       PSL;                                    /* PSL, with the cc's */
+    int32       SCBB, PCBB;
+    int32       P0BR, P0LR, P1BR, P1LR, SBR, SLR;
+    int32       SISR, ASTLVL, mapen, pme;
+    int32       trpirq, hlt_pin, mem_err, crd_err;
+    int32       p1, p2, mxpr_cc_vc, badabo;
+    int32       mchk_va, mchk_ref;
+    } CPU_CTX;
+extern CPU_CTX cpu_ctx[];
+#endif
 
 #define BI_HELP_BI      "VAXBI number of the device (0-3: the DWMBA at XMI node D, E, C, B)"
 #include "vax_bi.h"                                     /* VAXBI: BIIC, nexus */

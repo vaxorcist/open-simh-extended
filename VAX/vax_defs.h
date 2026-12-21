@@ -49,7 +49,8 @@
 #define VAX_BI          1                               /* VAXBI: KDB50, KLESI-B, DMB32 */
 #endif
 #if defined (VAX_6000)                                  /* VAX 6000: VAXBIs through */
-#define VAX_BI          1                               /* the DWMBA (one CPU so far) */
+#define VAX_MP          1                               /* the DWMBA, up to four */
+#define VAX_BI          1                               /* KA62As */
 #endif
 
 #ifndef VM_VAX

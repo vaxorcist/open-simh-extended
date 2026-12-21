@@ -23,6 +23,9 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    The secondaries' consoles (phase 5): CCA entries for
+                        every KA62A, console mode on a halt, the CCA RX
+                        commands D/G and START, console functions F02-F04
    22-Dec-2026  Ulli    First version (docs/VAX6000_plan.md, phase 4)
 
    The VAX 6200's console program is in the KA62A's ROM (DEC: EK-620AA-TM-
@@ -127,8 +130,15 @@ static char vmb_file[CBUFSIZE] = { 0 };                 /* SET CPU VMB= */
 uint32 con_cca = 0;                                     /* CCA address, 0 = none */
 uint32 sys_serial = 0;                                  /* SET CPU SERIAL= */
 
+#define KADEB_CON       0x0200                          /* KA debug flag CON */
+extern DEVICE ka_dev;
 extern int32 ka_cur_node (void);
 extern void ka_halt_save (int32 code, int32 cc);
+extern void ka_halt_save_cpu (int32 cpu, int32 code, int32 pc, int32 psl);
+extern int32 ka_cpu_node (int32 cpu);
+extern t_bool cpu_mp_run[];
+extern void cpu_setreg (int32 cpu, int32 rg, int32 val);
+extern void cpu_start (int32 cpu, uint32 addr);
 extern int32 xbi_xmi_node_of_bi (int32 bi);
 extern int32 uba_node (void);
 
@@ -193,7 +203,7 @@ uint32 pages = (uint32) MEMSIZE >> 9;
 uint32 bmsize = (((pages + 63) >> 6) << 3);             /* bytes, even longwords */
 uint32 bitmap = (cca - bmsize) & ~0x1FFu;               /* page aligned */
 uint32 i, sum, first_used;
-int32 node = ka_cur_node ();
+int32 c;
 
 for (i = 0; i < CCA_PAGES * 512; i = i + 4)             /* clear the CCA */
     WriteLP (cca + i, 0);
@@ -204,11 +214,16 @@ WriteLP (cca + CCA_NPROC, 16 |                         /* NPROC, HFLAG, REVISION
 WriteLP (cca + CCA_BITMAP_SZ, bmsize);
 WriteLP (cca + CCA_BITMAP, bitmap);
 WriteLP (cca + CCA_SERIALNUM, sys_serial);
-WriteLP (cca + CCA_HW_REV + node * 8,                   /* CVAX, SSC, FPA 1.0, */
-    0x10 | (0x10 << 8) | (0x10 << 16) | (COM_GRP_DEF << 24)); /* COM_GRP */
-WriteLP (cca + CCA_HW_REV + node * 8 + 4, 0x20203141);  /* "A1  " */
 con_cca = cca;
-con_cca_bit (CCA_ENABLED, node, TRUE);                  /* this CPU may run */
+for (c = 0; c < KA_NCPU; c++) {                         /* every KA62A */
+    int32 n = ka_cpu_node (c);
+    WriteLP (cca + CCA_HW_REV + n * 8,                  /* CVAX, SSC, FPA 1.0, */
+        0x10 | (0x10 << 8) | (0x10 << 16) | (COM_GRP_DEF << 24)); /* COM_GRP */
+    WriteLP (cca + CCA_HW_REV + n * 8 + 4, 0x20203141); /* "A1  " */
+    con_cca_bit (CCA_ENABLED, n, TRUE);                 /* it may leave the */
+    if (c != 0)                                         /* console; the */
+        con_cca_bit (CCA_CONSOLE, n, TRUE);             /* secondaries wait */
+    }                                                   /* in it */
 for (i = sum = 0; i < CCA_CHKSUM; i++)
     sum = sum + (uint32) ReadB (cca + i);
 WriteB (cca + CCA_CHKSUM, sum & 0xFF);
@@ -409,7 +424,7 @@ R[10] = R[11] = 0;                                      /* halt PC, PSL */
 R[nAP] = CON_PWRUP >> 8;                                /* halt code */
 R[nFP] = 0;
 SP = PC = 0x200;                                        /* good memory + 200 */
-sim_debug (0, &cpu_dev, "BOOT: R0 %X R1 %X R2 %X R3 %X R5 %X, CCA %08X (node %X)\n",
+sim_debug (KADEB_CON, &ka_dev, "BOOT: R0 %X R1 %X R2 %X R3 %X R5 %X, CCA %08X (node %X)\n",
            R[0], R[1], R[2], R[3], R[5], con_cca, node);
 return SCPE_OK;
 }
@@ -462,6 +477,150 @@ return SCPE_OK;
 }
 
 /* Console part of HELP CPU */
+
+/* Console functions VMS writes to TXDB (<11:8> = F, the VAX convention
+   for console processor requests): 02 reboot (HFLAG REBOOT), 03 clear
+   this CPU's restart in progress flag (CCA$Q_RESTARTIP), 04 clear the
+   bootstrap in progress flag (HFLAG BOOTIP).  VMS V5.5 writes F03 on each
+   CPU after it has started (seen on the secondaries, phase 5). */
+
+void con_txdb_func (int32 cpu, int32 fnc)
+{
+int32 node = ka_cpu_node (cpu);
+
+sim_debug (KADEB_CON, &ka_dev, "CPU %d: console function %02X\n", cpu, fnc);
+if (!con_cca_ok ())
+    return;
+switch (fnc) {
+    case 0x02:                                          /* reboot */
+        WriteB (con_cca + CCA_HFLAG, ReadB (con_cca + CCA_HFLAG) | HF_REBOOT);
+        break;
+    case 0x03:                                          /* clear restart in progress */
+        con_cca_bit (CCA_RESTARTIP, node, FALSE);
+        break;
+    case 0x04:                                          /* clear boot in progress */
+        WriteB (con_cca + CCA_HFLAG, ReadB (con_cca + CCA_HFLAG) & ~HF_BOOTIP);
+        break;
+    default:
+        break;
+        }
+}
+
+/* The secondaries' consoles (CPUs 1-3, 3.8): a secondary that halts
+   (a HALT instruction, NHALT, NRST) enters console mode: SAVPC/SAVPSL,
+   its CCA$Q_CONSOLE bit.  rxcd_halt is the core's name for it
+   (vax_cpu.c, cpu_mp_stop). */
+
+void con_sec_halt (int32 cpu, int32 code, int32 pc)
+{
+int32 node = ka_cpu_node (cpu);
+
+ka_halt_save_cpu (cpu, code, pc, cpu_ctx[cpu].PSL);
+if (con_cca_ok ()) {
+    con_cca_bit (CCA_CONSOLE, node, TRUE);
+    if (code == CON_HLTPIN)
+        con_cca_bit (CCA_USER_HALTED, node, TRUE);
+    }
+sim_debug (KADEB_CON, &ka_dev, "CPU %d (node %X) halted, code %X, PC %08X\n", cpu, node, code >> 8, pc);
+}
+
+void rxcd_halt (int32 cpu, int32 code, int32 pc)
+{
+con_sec_halt (cpu, code, pc);
+}
+
+/* A halted secondary's console takes the commands the primary (VMS)
+   writes into its CCA RX buffer (3.8.2, table 3-15; the commands VMS
+   V5.5 sends to start a secondary were traced in phase 0):
+     D/G r v    deposit general register r (hex) = v (hex)
+     S a        start at a (kernel mode, IS, IPL 1F, memory management
+                off, as a console START)
+   Other commands are taken and ignored.  RXRDY (flags <0>) is cleared
+   when the command has been read. */
+
+static uint32 con_hex (const char **cp, t_bool *ok)
+{
+uint32 v = 0;
+const char *p = *cp;
+int32 n = 0;
+
+while (*p == ' ')
+    p++;
+while (isxdigit ((unsigned char) *p)) {
+    v = (v << 4) | (uint32) (isdigit ((unsigned char) *p) ? (*p - '0') : ((toupper ((unsigned char) *p) - 'A') + 10));
+    p++;
+    n++;
+    }
+*ok = (n > 0);
+*cp = p;
+return v;
+}
+
+static void con_sec_cmd (int32 cpu, const char *cmd)
+{
+const char *p = cmd;
+uint32 r, v;
+t_bool ok1, ok2;
+
+while (*p == ' ')
+    p++;
+if ((toupper ((unsigned char) p[0]) == 'D') &&          /* DEPOSIT /G */
+    (strchr (p, '/') != NULL) &&
+    (toupper ((unsigned char) strchr (p, '/')[1]) == 'G')) {
+    p = strchr (p, '/') + 2;
+    while (isalpha ((unsigned char) *p))                /* rest of the qualifier */
+        p++;
+    r = con_hex (&p, &ok1);
+    v = con_hex (&p, &ok2);
+    if (ok1 && ok2 && (r < 16)) {
+        cpu_setreg (cpu, (int32) r, (int32) v);
+        sim_debug (KADEB_CON, &ka_dev, "CPU %d console: D/G %X %08X\n", cpu, r, v);
+        return;
+        }
+    }
+else if (toupper ((unsigned char) p[0]) == 'S') {       /* START */
+    while (isalpha ((unsigned char) *p))
+        p++;
+    v = con_hex (&p, &ok1);
+    if (ok1) {
+        sim_debug (KADEB_CON, &ka_dev, "CPU %d console: START %08X\n", cpu, v);
+        con_cca_bit (CCA_CONSOLE, ka_cpu_node (cpu), FALSE);
+        con_cca_bit (CCA_USER_HALTED, ka_cpu_node (cpu), FALSE);
+        cpu_start (cpu, v);
+        return;
+        }
+    }
+sim_debug (KADEB_CON, &ka_dev, "CPU %d console: command ignored: %s\n", cpu, cmd);
+}
+
+void con_poll (void)
+{
+int32 c, node, len, i;
+uint32 buf;
+char cmd[81];
+
+if (!con_cca_ok ())
+    return;
+for (c = 1; c < KA_NCPU; c++) {
+    if (cpu_mp_run[c])                                  /* running: no console */
+        continue;
+    node = ka_cpu_node (c);
+    buf = con_cca + CCA_BUF + node * CCA_BUFSIZE;
+    if ((ReadB (buf) & 1) == 0)                         /* RXRDY */
+        continue;
+    len = ReadB (buf + 5);                              /* RXLEN */
+    if (len > 80)
+        len = 80;
+    for (i = 0; i < len; i++) {
+        cmd[i] = (char) ReadB (buf + 0x58 + i);
+        if ((cmd[i] == '\r') || (cmd[i] == '\n'))
+            break;
+        }
+    cmd[i] = 0;
+    WriteB (buf, ReadB (buf) & ~1);                     /* taken */
+    con_sec_cmd (c, cmd);
+    }
+}
 
 t_stat con_help (FILE *st)
 {

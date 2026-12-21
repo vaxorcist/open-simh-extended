@@ -29,6 +29,12 @@
    nvr          KA62A SSC battery RAM
    eeprom       KA62A EEPROM
 
+   22-Dec-2026  Ulli    VAX 6220-6240 (phase 5): up to four KA62As (VAX_MP,
+                        one KA_CTX each, KA_CUR the running one), each with
+                        its own interrupt requests, SSC timers and ICCS (CPUs
+                        1-3: ticked by CPU 0's clock); IP IVINTR to every
+                        CPU named; NHALT and NRST of a secondary; console
+                        functions in TXDB; SHOW KA CPUS; MODEL=6210-6240
    22-Dec-2026  Ulli    Native console (phase 4): the console entry and BOOT
                         moved to vax6000_con.c; ka_halt_save, ka_cur_node;
                         SYSTYPE 0240 0101 (VMS: "VAX 6000-210", was
@@ -63,8 +69,12 @@
      address no node takes (command NO ACK: a machine check on a read, a
      hard error interrupt, MEMERR at IPL 1D, on a write; 3-108).
 
-   This phase runs one KA62A (context 0, XMI node 1).  The data of a CPU
-   is kept in a KA_CTX so that the 6220-6240 (phase 5) only add contexts.
+   The VAX 6210-6240 have one to four KA62As (contexts 0-3, XMI nodes
+   1-4; context 0 is the boot processor).  The CPU core keeps the running
+   CPU's architectural state (vax_cpu.c, VAX_MP); this file keeps the
+   module's state per CPU in a KA_CTX.  CPUs 1-3 have no console line:
+   their RXCS/RXDB read 0, TXCS reads ready, a character written to TXDB
+   goes to the console terminal (as if CONSEL had given them the line).
 
    Decided by Claude, for review (the manual does not say):
    - the CPU is XMI node 1, the MS62A nodes follow from vax6000_mem.c;
@@ -91,6 +101,7 @@
 #define KADEB_ERR       0x0040                          /* debug: errors, machine checks */
 #define KADEB_IPR       0x0080                          /* debug: model IPRs */
 #define KADEB_IVINTR    0x0100                          /* debug: IVINTR generation */
+#define KADEB_CON       0x0200                          /* debug: console (vax6000_con.c) */
 
 /* CSR1 (2-66..3-71) */
 
@@ -160,14 +171,20 @@ typedef struct {
     int32       conpc;                                  /* SAVPC */
     int32       conpsl;                                 /* SAVPSL */
     int32       memerr;                                 /* MEMERR request (IPL 1D) */
+    int32       iccs;                                   /* ICCS <6> IE (CPUs 1-3; */
+                                                        /* CPU 0: vax_stddev.c) */
     int32       node;                                   /* XMI node ID */
     } KA_CTX;
 
 KA_CTX ka62a[KA_NUM];
-#define KA_CUR          (&ka62a[0])                     /* the running CPU's (phase 5: */
-                                                        /* cur_cpu's context) */
+extern int32 cur_cpu;                                   /* vax_cpu.c (VAX_MP) */
+extern t_bool cpu_mp_run[KA_NUM];
+extern t_bool cpu_mp_stop (int32 cpu, int32 code);
+extern void cpu_start (int32 cpu, uint32 addr);
+#define KA_CUR          (&ka62a[cur_cpu])               /* the running CPU's */
+#define CIR             cpu_int_req[cur_cpu]            /* its own requests */
 
-int32 cpu_int_req[IPL_HLVL] = { 0 };                    /* the CPU's own requests, */
+int32 cpu_int_req[KA_NUM][IPL_HLVL] = { { 0 } };                    /* the CPU's own requests, */
                                                         /* IPL 14-17 (int_req: DWBUA) */
 int32 sys_model = MOD_6210;
 uint32 sys_systype = SYSTYPE_DEF;                       /* SYSTYPE (ROM + 4) */
@@ -216,6 +233,8 @@ int32 tmr1_inta (void);
 extern void uba_eval_int (void);                        /* vax820_uba.c */
 extern CTAB vax6000_cmd[];                              /* vax6000_con.c */
 t_stat con_help (FILE *st);
+extern void con_sec_halt (int32 cpu, int32 code, int32 pc);
+extern void con_txdb_func (int32 cpu, int32 fnc);
 
 /* KA data structures
 
@@ -229,9 +248,15 @@ DIB ka_dib = {
     2, IVCL (TMR0), 0, { &tmr0_inta, &tmr1_inta }
     };
 
-UNIT ka_unit[] = {
-    { UDATA (&ssc_tmr_svc, 0, 0) },                     /* SSC timer 0 */
-    { UDATA (&ssc_tmr_svc, 0, 0) }                      /* SSC timer 1 */
+UNIT ka_unit[2 * KA_NUM] = {                            /* SSC timers 0 and 1 */
+    { UDATA (&ssc_tmr_svc, 0, 0) },                     /* of CPU 0 */
+    { UDATA (&ssc_tmr_svc, 0, 0) },
+    { UDATA (&ssc_tmr_svc, 0, 0) },                     /* CPU 1 */
+    { UDATA (&ssc_tmr_svc, 0, 0) },
+    { UDATA (&ssc_tmr_svc, 0, 0) },                     /* CPU 2 */
+    { UDATA (&ssc_tmr_svc, 0, 0) },
+    { UDATA (&ssc_tmr_svc, 0, 0) },                     /* CPU 3 */
+    { UDATA (&ssc_tmr_svc, 0, 0) }
     };
 
 REG ka_reg[] = {
@@ -248,10 +273,10 @@ REG ka_reg[] = {
     { HRDATAD (SAVPSL,  ka62a[0].conpsl,    32, "PSL at console halt") },
     { FLDATAD (MEMERRINT, ka62a[0].memerr,   0, "hard error (MEMERR) interrupt request, IPL 1D") },
     { HRDATAD (NODE,    ka62a[0].node,       4, "XMI node ID"), REG_RO },
-    { HRDATAD (IPL17,   cpu_int_req[3],     32, "IPL 17 interrupt flags of the CPU's own devices"), REG_RO },
-    { HRDATAD (IPL16,   cpu_int_req[2],     32, "IPL 16 interrupt flags of the CPU's own devices"), REG_RO },
-    { HRDATAD (IPL15,   cpu_int_req[1],     32, "IPL 15 interrupt flags of the CPU's own devices"), REG_RO },
-    { HRDATAD (IPL14,   cpu_int_req[0],     32, "IPL 14 interrupt flags of the CPU's own devices"), REG_RO },
+    { HRDATAD (IPL17,   cpu_int_req[0][3],  32, "IPL 17 interrupt flags of CPU 0's own devices"), REG_RO },
+    { HRDATAD (IPL16,   cpu_int_req[0][2],  32, "IPL 16 interrupt flags of CPU 0's own devices"), REG_RO },
+    { HRDATAD (IPL15,   cpu_int_req[0][1],  32, "IPL 15 interrupt flags of CPU 0's own devices"), REG_RO },
+    { HRDATAD (IPL14,   cpu_int_req[0][0],  32, "IPL 14 interrupt flags of CPU 0's own devices"), REG_RO },
     { HRDATAD (BASE,    ka62a[0].ssc.base,  29, "SSC base address register") },
     { HRDATADF (CNF,    ka62a[0].ssc.cnf,   32, "SSC configuration register", ssc_cnf_bits) },
     { HRDATAD (BTO,     ka62a[0].ssc.bto,   32, "SSC bus timeout register") },
@@ -273,7 +298,11 @@ REG ka_reg[] = {
     { NULL }
     };
 
+t_stat ka_show_cpus (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+
 MTAB ka_mod[] = {
+    { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "CPUS", NULL, NULL, &ka_show_cpus, NULL,
+      "Display the KA62As: node, running or console mode, PC, PSL" },
     { 0 }
     };
 
@@ -287,12 +316,13 @@ DEBTAB ka_deb[] = {
     { "ERR",    KADEB_ERR,     "bus timeouts, NO ACKs, machine checks, MEMERR" },
     { "IPR",    KADEB_IPR,     "accesses to the model-specific IPRs" },
     { "IVINTR", KADEB_IVINTR,  "writes to the IVINTR generation windows" },
+    { "CON",    KADEB_CON,     "console: BOOT, halts, restarts, the secondaries' CCA commands" },
     { NULL, 0 }
     };
 
 DEVICE ka_dev = {
     "KA", ka_unit, ka_reg, ka_mod,
-    2, 16, 16, 1, 16, 8,
+    2 * KA_NUM, 16, 16, 1, 16, 8,
     NULL, NULL, &ka_reset,
     NULL, NULL, NULL,
     &ka_dib, DEV_DEBUG, 0, ka_deb, NULL, NULL, &ka_help, NULL, NULL,
@@ -375,7 +405,7 @@ xl = xbi_int_levels (ka->node);                         /* XMI INTRs of the DWMB
 for (i = IPL_HMAX; i >= IPL_HMIN; i--) {                /* chk hwre int */
     if (i <= ipl)                                       /* at ipl? no int */
         return 0;
-    if (cpu_int_req[i - IPL_HMIN] ||                    /* req != 0? int */
+    if (CIR[i - IPL_HMIN] ||                    /* req != 0? int */
         (xl & (1 << (i - IPL_HMIN))))
         return i;
     }
@@ -404,28 +434,28 @@ if (lvl == IPL_MEMERR) {                                /* hard error */
     }
 if ((lvl > IPL_HMAX) || (lvl < IPL_HMIN))               /* error req lvl? */
     ABORT (STOP_UIPL);                                  /* unknown intr */
-if ((l == IPL_IPINT) && (cpu_int_req[l] & INT_IPINT)) {     /* IP IVINTR */
-    cpu_int_req[l] = cpu_int_req[l] & ~INT_IPINT;
+if ((l == IPL_IPINT) && (CIR[l] & INT_IPINT)) {     /* IP IVINTR */
+    CIR[l] = CIR[l] & ~INT_IPINT;
     return SCB_IPINT;
     }
-if ((l == IPL_CLK) && (cpu_int_req[l] & INT_CLK)) {         /* interval timer */
-    cpu_int_req[l] = cpu_int_req[l] & ~INT_CLK;
+if ((l == IPL_CLK) && (CIR[l] & INT_CLK)) {         /* interval timer */
+    CIR[l] = CIR[l] & ~INT_CLK;
     return SCB_INTTIM;
     }
-if ((l == IPL_TTI) && (cpu_int_req[l] & INT_TTI)) {         /* console input */
-    cpu_int_req[l] = cpu_int_req[l] & ~INT_TTI;
+if ((l == IPL_TTI) && (CIR[l] & INT_TTI)) {         /* console input */
+    CIR[l] = CIR[l] & ~INT_TTI;
     return SCB_TTI;
     }
-if ((l == IPL_TTO) && (cpu_int_req[l] & INT_TTO)) {         /* console output */
-    cpu_int_req[l] = cpu_int_req[l] & ~INT_TTO;
+if ((l == IPL_TTO) && (CIR[l] & INT_TTO)) {         /* console output */
+    CIR[l] = CIR[l] & ~INT_TTO;
     return SCB_TTO;
     }
-if ((l == IPL_TMR0) && (cpu_int_req[l] & INT_TMR0)) {       /* SSC timer 0 */
-    cpu_int_req[l] = cpu_int_req[l] & ~INT_TMR0;
+if ((l == IPL_TMR0) && (CIR[l] & INT_TMR0)) {       /* SSC timer 0 */
+    CIR[l] = CIR[l] & ~INT_TMR0;
     return tmr0_inta ();
     }
-if ((l == IPL_TMR1) && (cpu_int_req[l] & INT_TMR1)) {       /* SSC timer 1 */
-    cpu_int_req[l] = cpu_int_req[l] & ~INT_TMR1;
+if ((l == IPL_TMR1) && (CIR[l] & INT_TMR1)) {       /* SSC timer 1 */
+    CIR[l] = CIR[l] & ~INT_TMR1;
     return tmr1_inta ();
     }
 if (xbi_int_levels (ka->node) & (1 << l))               /* a DWMBA's XMI INTR */
@@ -441,6 +471,14 @@ int32 ReadIPR (int32 rg)
 KA_CTX *ka = KA_CUR;
 int32 val;
 
+if ((cur_cpu != 0) &&                                   /* CPUs 1-3: their own */
+    ((rg == MT_ICCS) || (rg == MT_RXCS) ||              /* interval timer; no */
+     (rg == MT_RXDB) || (rg == MT_TXCS))) {             /* console line (it is */
+    val = (rg == MT_ICCS) ? ka->iccs :                  /* CPU 0's, CONSEL; */
+        ((rg == MT_TXCS) ? CSR_DONE : 0);               /* transmitter ready) */
+    sim_debug (KADEB_IPR, &ka_dev, "CPU %d: MFPR %02X -> %08X, PC %08X\n", cur_cpu, rg, val, fault_PC);
+    return val;
+    }
 switch (rg) {
 
     case MT_ICCS:                                       /* ICCS */
@@ -499,6 +537,24 @@ void WriteIPR (int32 rg, int32 val)
 KA_CTX *ka = KA_CUR;
 
 sim_debug (KADEB_IPR, &ka_dev, "MTPR %02X <- %08X, PC %08X\n", rg, val, fault_PC);
+if (cur_cpu != 0) {                                     /* CPUs 1-3 */
+    if (rg == MT_ICCS) {                                /* interval timer: IE */
+        if ((val & CSR_IE) == 0)
+            CIR[IPL_CLK] = CIR[IPL_CLK] & ~INT_CLK;
+        ka->iccs = val & CSR_IE;
+        return;
+        }
+    if ((rg == MT_TXDB) && ((val & 0xF00) == 0xF00)) {  /* console function */
+        con_txdb_func (cur_cpu, val & 0xFF);
+        return;
+        }
+    if (rg == MT_TXDB) {                                /* a character: to the */
+        sim_putchar (val & 0xFF);                       /* console terminal (as */
+        return;                                         /* if CONSEL gave it */
+        }                                               /* the line) */
+    if ((rg == MT_RXCS) || (rg == MT_TXCS))
+        return;                                         /* no console line */
+    }
 switch (rg) {
 
     case MT_ICCS:                                       /* ICCS */
@@ -519,7 +575,9 @@ switch (rg) {
         break;
 
     case MT_TXDB:                                       /* TXDB */
-        txdb_wr (val);
+        if ((val & 0xF00) == 0xF00)                     /* console function */
+            con_txdb_func (cur_cpu, val & 0xFF);        /* (vax6000_con.c) */
+        else txdb_wr (val);
         break;
 
     case MT_CADR:                                       /* CADR */
@@ -590,21 +648,17 @@ switch (rg) {
 
 static void ka_ssc_tmr_int (SSC_CTX *ssc, int32 tmr, t_bool set)
 {
-if (set) {
-    if (tmr)
-        STD_SET_INT (TMR1);
-    else STD_SET_INT (TMR0);
-    }
-else {
-    if (tmr)
-        STD_CLR_INT (TMR1);
-    else STD_CLR_INT (TMR0);
-    }
+int32 c = (int32) (((char *) ssc - (char *) &ka62a[0].ssc) / sizeof (KA_CTX));
+int32 bit = tmr ? INT_TMR1 : INT_TMR0;                  /* the SSC's CPU */
+
+if (set)
+    cpu_int_req[c][IPL_TMR0] = cpu_int_req[c][IPL_TMR0] | bit;
+else cpu_int_req[c][IPL_TMR0] = cpu_int_req[c][IPL_TMR0] & ~bit;
 }
 
 int32 tmr0_inta (void)
 {
-return ssc_tmr_inta (&KA_CUR->ssc, 0);
+return ssc_tmr_inta (&KA_CUR->ssc, 0);                  /* the CPU's own SSC */
 }
 
 int32 tmr1_inta (void)
@@ -669,20 +723,59 @@ switch (ofs) {
 return FALSE;
 }
 
-/* NRST or NHALT written to the KA62A's XBER: NHALT halts the CPU into
-   console mode (2-45); NRST, a node reset, needs the console's self-test
-   (phase 4) and is only logged */
+/* NRST or NHALT written to the KA62A's XBER (2-45).  NHALT halts the CPU
+   into console mode.  NRST, a node reset, halts a secondary (CPU 1-3)
+   and gives it a self-test that passes at once: XBER NRST, XBAD, STF and
+   ETF read clear, its interrupt requests are gone, and it waits in
+   console mode for the CCA commands of VMS (3.7.2, 3.8; VMS's secondary
+   start, docs/VAX6000_console_design.md section 4).  NRST of the boot
+   processor is only logged (it would need the whole system reset). */
+
 
 static void ka_xmi_ctl (XMI_NODE *xn, uint32 bit)
 {
 KA_CTX *ka = (KA_CTX *) xn->ctx;
+int32 c = (int32) (ka - ka62a);
 
 if (bit == XBER_NHALT) {
     sim_debug (KADEB_ERR, &ka_dev, "node %X: NHALT set, PC %08X\n", ka->node, fault_PC);
-    if (ka == KA_CUR)                                   /* this CPU: halt */
-        hlt_pin = 1;
+    if (c == 0) {                                       /* boot processor */
+        if (cur_cpu == 0)
+            hlt_pin = 1;
+        else cpu_ctx[0].hlt_pin = 1;
+        }
+    else cpu_mp_stop (c, CON_HLTPIN);                   /* secondary: console mode */
+    return;
     }
-else sim_debug (KADEB_ERR, &ka_dev, "node %X: NRST set (no self-test model yet)\n", ka->node);
+if (c == 0) {
+    sim_debug (KADEB_ERR, &ka_dev, "node %X: NRST set (boot processor: not modelled)\n", ka->node);
+    return;
+    }
+sim_debug (KADEB_ERR, &ka_dev, "node %X: NRST, node reset, PC %08X\n", ka->node, fault_PC);
+if (!cpu_mp_stop (c, CON_PWRUP))                        /* halt it (if running) */
+    con_sec_halt (c, CON_PWRUP, 0);                     /* (console mode anyway) */
+ka->xn.xber = ka->xn.xber & ~(XBER_NRST | XBER_XBAD | XBER_STF | XBER_ETF);
+ka->memerr = 0;
+ka->iccs = 0;
+memset (cpu_int_req[c], 0, sizeof (cpu_int_req[c]));
+ka->csr2 = CSR2_LOCKOUT;
+}
+
+/* A clock tick (vax_stddev.c, CPU 0's interval timer): the interval
+   timers of the running CPUs 1-3, then the consoles of the halted
+   secondaries look into their CCA buffers (vax6000_con.c) */
+
+extern void con_poll (void);
+
+void ka_clk_tick (void)
+{
+int32 c;
+
+for (c = 1; c < KA_NCPU; c++) {
+    if (cpu_mp_run[c] && (ka62a[c].iccs & CSR_IE))
+        cpu_int_req[c][IPL_CLK] = cpu_int_req[c][IPL_CLK] | INT_CLK;
+    }
+con_poll ();
 }
 
 /* IVINTR generation (table 3-9): a write into the window sends an
@@ -708,8 +801,8 @@ for (c = 0; c < KA_NUM; c++) {
         ka->xn.xber = ka->xn.xber | XBER_WEI;
         ka->memerr = 1;
         }
-    else if (ka == KA_CUR)                              /* (phase 5: the others) */
-        STD_SET_INT (IPINT);
+    else cpu_int_req[c][IPL_IPINT] =                    /* IPL 16 on that CPU */
+        cpu_int_req[c][IPL_IPINT] | INT_IPINT;
     }
 }
 
@@ -962,6 +1055,17 @@ int32 ka_cur_node (void)                                /* the running CPU's nod
 return KA_CUR->node;
 }
 
+int32 ka_cpu_node (int32 cpu)                           /* a CPU's XMI node */
+{
+return ka62a[cpu].node;
+}
+
+void ka_halt_save_cpu (int32 cpu, int32 code, int32 pc, int32 psl)  /* a */
+{                                                       /* secondary's SAVPC, */
+ka62a[cpu].conpc = pc;                                  /* SAVPSL */
+ka62a[cpu].conpsl = (psl & 0xFFFF00FF) | code;
+}
+
 /* Build the device tables: the VAXBI nodes and the DWBUA's Unibus
    devices, then the XMI nodes (the KA62A, the MS62A modules, the DWMBAs);
    then the VAXBI configuration rules */
@@ -991,8 +1095,10 @@ for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {     /* loop thru dev */
         }
     }
 xmi_init_tab ();                                        /* XMI nodes */
-if ((r = xmi_add_node (&ka62a[0].xn, ka62a[0].node)) != SCPE_OK)
-    return r;
+for (c = 0; c < KA_NCPU; c++) {                         /* the model's KA62As */
+    if ((r = xmi_add_node (&ka62a[c].xn, ka62a[c].node)) != SCPE_OK)
+        return r;
+    }
 if ((r = mem_build_tab ()) != SCPE_OK)
     return r;
 if ((r = xbi_build_tab ()) != SCPE_OK)                  /* DWMBAs */
@@ -1016,11 +1122,9 @@ ka->xn.wr = &ka_xmi_wr;
 ka->xn.ctl = &ka_xmi_ctl;
 ka->xn.nses = NULL;
 ka->xn.ctx = ka;
-if (c == 0)                                             /* the timer units belong */
-    ssc_ctx_init (&ka->ssc, &ka_dev, ka_unit, SSCBASE,  /* to CPU 0's SSC (phase 5: */
-        &ka_ssc_tmr_int, &ka_ssc_ipr_rd, &ka_ssc_ipr_wr,/* a unit pair per CPU) */
-        NULL);                                          /* no ROM code runs */
-else ka->ssc.reset_base = SSCBASE;
+ssc_ctx_init (&ka->ssc, &ka_dev, &ka_unit[2 * c],      /* each CPU's SSC has */
+    SSCBASE, &ka_ssc_tmr_int, &ka_ssc_ipr_rd,           /* its own timer units */
+    &ka_ssc_ipr_wr, NULL);                              /* (no ROM code runs) */
 }
 
 /* Power-up state of a KA62A after a successful self-test, as the
@@ -1054,9 +1158,12 @@ if (!ka_powered || (sim_switches & SWMASK ('P'))) {     /* powerup? */
         ka_powerup (c);
     ka_powered = TRUE;
     }
-ssc_ctx_reset (&ka62a[0].ssc);                          /* SSC timers */
-ka62a[0].memerr = 0;
-cpu_int_req[IPL_IPINT] = cpu_int_req[IPL_IPINT] & ~INT_IPINT;
+for (c = 0; c < KA_NUM; c++) {                          /* SSC timers */
+    ssc_ctx_reset (&ka62a[c].ssc);
+    ka62a[c].memerr = 0;
+    }
+for (c = 0; c < KA_NUM; c++)                            /* IP IVINTRs */
+    cpu_int_req[c][IPL_IPINT] = cpu_int_req[c][IPL_IPINT] & ~INT_IPINT;
 sim_vm_cmd = vax6000_cmd;                               /* BOOT (vax6000_con.c) */
 return SCPE_OK;
 }
@@ -1067,19 +1174,21 @@ fprintf (st, "KA62A CPU module (KA)\n\n");
 fprintf (st, "The KA device holds the registers of the KA62A CPU module that are not\n");
 fprintf (st, "VAX architecture: CSR1, CSR2, the XMI registers of the CPU's node (XDEV,\n");
 fprintf (st, "XBER, XFADR, XGPR), SYSTYPE, the CVAX's CADR, MSER, SAVPC and SAVPSL, and\n");
-fprintf (st, "the SSC (configuration, bus timeout, console select, two timers).  The\n");
-fprintf (st, "CPU is XMI node 1.\n\n");
+fprintf (st, "the SSC (configuration, bus timeout, console select, two timers) of CPU\n");
+fprintf (st, "0, the boot processor, XMI node 1.  The VAX 6220-6240 (SET CPU MODEL=)\n");
+fprintf (st, "have KA62As at XMI nodes 2-4 too; VMS starts them through the console\n");
+fprintf (st, "communications area:\n\n");
+fprintf (st, "   sim> SHOW KA CPUS                   each KA62A: running or console mode\n\n");
 fprintf (st, "SYSTYPE (2004 0004) gives the system type (<31:24> 02, the KA62A), the\n");
-fprintf (st, "console revision (<23:16>) and the license ID (<7:0>); VMS checks it:\n\n");
-fprintf (st, "   sim> DEPOSIT KA SYSTYPE 02000001\n\n");
+fprintf (st, "console revision (<23:16>), the series (<15:8>: 1 the 6000-200) and the\n");
+fprintf (st, "license ID (<7:0>: 1 VAX, 2 VAXserver); VMS names the CPU from it:\n\n");
+fprintf (st, "   sim> DEPOSIT KA SYSTYPE 02400102    a VAXserver 6000-2n0\n\n");
 fprintf (st, "A read of an address no XMI node answers is a machine check (code 80, or\n");
 fprintf (st, "81 for a PTE, SCB or PCB reference) with CNAK in XBER and the address in\n");
 fprintf (st, "XFADR; a write sets CNAK and requests a hard error interrupt (IPL 1D, SCB\n");
 fprintf (st, "vector 60).  A private-space address nobody answers is an SSC bus timeout\n");
 fprintf (st, "(machine check 80 or 82).\n\n");
-fprintf (st, "There is no console yet: a console halt (BREAK on the console, NHALT set\n");
-fprintf (st, "in XBER, a HALT instruction with SET CPU CONHALT) stops the simulator with\n");
-fprintf (st, "SAVPC and SAVPSL loaded; CONTINUE resumes.\n\n");
+fprintf (st, "Console halts, BOOT and restarts: HELP CPU.\n\n");
 fprint_set_help (st, dptr);
 fprint_show_help (st, dptr);
 fprint_reg_help (st, dptr);
@@ -1234,24 +1343,55 @@ const char *eep_description (DEVICE *dptr)
 return "KA62A EEPROM";
 }
 
+/* SHOW KA CPUS: each KA62A of the model (CPU 0 is the boot processor; its
+   registers are the CPU device's) */
+
+t_stat ka_show_cpus (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+int32 c;
+
+for (c = 0; c < KA_NCPU; c++) {
+    int32 pc = (c == 0) ? PC : cpu_ctx[c].R[nPC];
+    int32 psl = (c == 0) ? PSL : cpu_ctx[c].PSL;
+
+    fprintf (st, "CPU %d  XMI node %X  %-12s PC %08X  PSL %08X  SAVPC %08X  SAVPSL %08X\n",
+             c, ka62a[c].node, cpu_mp_run[c] ? "running" : "console mode",
+             pc, psl, ka62a[c].conpc, ka62a[c].conpsl);
+    }
+return SCPE_OK;
+}
+
 /* CPU model */
 
 t_stat cpu_set_model (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
-if ((cptr == NULL) || (strcmp (cptr, "6210") != 0))
-    return sim_messagef (SCPE_ARG, "The VAX 6000 simulator offers MODEL=6210 so far\n");
-sys_model = MOD_6210;
+static const char *names[] = { "6210", "6220", "6230", "6240" };
+int32 m;
+
+if (cptr == NULL)
+    return SCPE_ARG;
+for (m = 0; m < KA_NUM; m++) {
+    if (strcmp (cptr, names[m]) == 0)
+        break;
+    }
+if (m >= KA_NUM)
+    return sim_messagef (SCPE_ARG, "MODEL=6210, 6220, 6230 or 6240 (the last digit is the number of KA62As)\n");
+sys_model = m;
+reset_all (0);                                          /* the KA62A nodes, halted */
 return SCPE_OK;
 }
 
 t_stat cpu_print_model (FILE *st)
 {
-fprintf (st, "VAX 6210");
+fprintf (st, "VAX 62%d0", KA_NCPU);
 return SCPE_OK;
 }
 
 t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 {
 fprintf (st, "Initial memory size is 64MB (two MS62A modules of 32MB).\n\n");
+fprintf (st, "Models: SET CPU MODEL=6210, 6220, 6230 or 6240, the last digit the number\n");
+fprintf (st, "of KA62A CPUs (XMI nodes 1-4).  The CPUs take turns on the host,\n");
+fprintf (st, "CPU register QUANTUM instructions at a time; SHOW KA CPUS shows them.\n\n");
 return con_help (st);
 }
