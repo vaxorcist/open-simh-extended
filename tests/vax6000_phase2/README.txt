@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax6000_phase2/README.txt  v2
+open-simh-extended/tests/vax6000_phase2/README.txt  v3
 
 Phase 2 of docs/VAX6000_plan.md: the skeleton vax6000 simulator (VAX 6210,
 one KA62A, MS62A memory, the XMI bus).  Branch vax6000, commits 503441d
@@ -27,3 +27,7 @@ Results of 2026-12-21:
   NVR, EEPROM and memory contents, memory size 128 MB).
 - Not tested: a console halt by BREAK on the console terminal (the code
   path is vax_stddev.c's, as on the MicroVAX 3900).
+
+2026-12-22 (phase 3): nodes.ini v3 expects one XMI node more (the DWMBA of
+VAXBI 0 at node D: 4 nodes at 64 MB, 10 at 256 MB); all phase 2 tests
+rerun on the phase 3 build: all PASSED.
