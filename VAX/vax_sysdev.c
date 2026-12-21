@@ -33,6 +33,10 @@
    cmctl        memory controller
    sysd         system devices (SSC miscellany)
 
+   21-Dec-26    Ulli    SSC registers and timers moved to vax_ssc.c (an SSC_CTX,
+                        ka655_ssc), shared with the VAX 6000; SYSD keeps its
+                        units, registers and debug flags (SAVE files and
+                        SET SYSD DEBUG unchanged)
    01-Dec-26    Ulli    HELP NVR ATTACH (attach help routine); CSI and CSO descriptions (HELP/SHOW audit)
    01-Dec-26    Ulli    SHOW CPU NOAUTOBOOT ends its line (known issue 156)
    05-May-19    RMS     Removed Qbus memory space from register space
@@ -58,6 +62,7 @@
 */
 
 #include "vax_defs.h"
+#include "vax_ssc.h"
 
 #include <math.h>
 
@@ -141,91 +146,7 @@ CTAB vax_cmd[] = {
 #define CACR_W1C        (CACR_CPE)
 #define CACR_RW         (CACR_CEN | CACR_DPE | CACR_WWP | CACR_DIAG)
 
-/* SSC base register */
-
-#define SSCBASE_MBO     0x20000000                      /* must be one */
-#define SSCBASE_RW      0x1FFFFC00                      /* base address */
-
-/* SSC configuration register */
-
-#define SSCCNF_BLO      0x80000000                      /* batt low W1C */
-#define SSCCNF_IVD      0x08000000                      /* int dsbl NI */
-#define SSCCNF_IPL      0x03000000                      /* int IPL NI */
-#define SSCCNF_ROM      0x00F70000                      /* ROM param NI */
-#define SSCCNF_CTLP     0x00008000                      /* ctrl P enb */
-#define SSCCNF_BAUD     0x00007700                      /* baud rates NI */
-#define SSCCNF_ADS      0x00000077                      /* addr strb NI */
-#define SSCCNF_W1C      SSCCNF_BLO
-#define SSCCNF_RW       0x0BF7F777
-
-static BITFIELD ssc_cnf_bits[] = {
-    BITF(ADS1,3),                       /* addr strb-1 NI */
-    BITNC,                              /* unused */
-    BITF(ADS2,3),                       /* addr strb-2 NI */
-    BITNC,                              /* unused */
-    BITF(BAUD1,3),                      /* baud rate-1 NI */
-    BITNC,                              /* unused */
-    BITF(BAUD2,3),                      /* baud rate-2 NI */
-    BIT(CTLP),                          /* ctrl P enb */
-    BITF(ROM,8),                        /* ROM param NI */
-    BITF(IPL,2),                        /* int IPL NI */
-    BITNC,                              /* unused */
-    BIT(IVD),                           /* int dsbl NI */
-    BITNCF(3),                          /* unused */
-    BIT(BLO),                           /* batt low W1C */
-    ENDBITS
-};
-
-/* SSC timeout register */
-
-#define SSCBTO_BTO      0x80000000                      /* timeout W1C */
-#define SSCBTO_RWT      0x40000000                      /* read/write W1C */
-#define SSCBTO_INTV     0x00FFFFFF                      /* interval NI */
-#define SSCBTO_W1C      (SSCBTO_BTO | SSCBTO_RWT)
-#define SSCBTO_RW       SSCBTO_INTV
-
-/* SSC output port */
-
-#define SSCOTP_MASK     0x0000000F                      /* output port */
-
-/* SSC timer control/status */
-
-#define TMR_CSR_ERR     0x80000000                      /* error W1C */
-#define TMR_CSR_DON     0x00000080                      /* done W1C */
-#define TMR_CSR_IE      0x00000040                      /* int enb */
-#define TMR_CSR_SGL     0x00000020                      /* single WO */
-#define TMR_CSR_XFR     0x00000010                      /* xfer WO */
-#define TMR_CSR_STP     0x00000004                      /* stop */
-#define TMR_CSR_RUN     0x00000001                      /* run */
-#define TMR_CSR_W1C     (TMR_CSR_ERR | TMR_CSR_DON)
-#define TMR_CSR_RW      (TMR_CSR_IE | TMR_CSR_STP | TMR_CSR_RUN)
-
-static BITFIELD tmr_csr_bits[] = {
-    BIT(RUN),                           /* run */
-    BITNC,                              /* unused */
-    BIT(STP),                           /* stop */
-    BITNC,                              /* unused */
-    BIT(XFR),                           /* xfer */
-    BIT(SGL),                           /* Single */
-    BIT(IE),                            /* Interrupt Enable */
-    BIT(DON),                           /* Xmit Ready */
-    BITNCF(23),                         /* unused */
-    BIT(ERR),                           /* Xmit Ready */
-    ENDBITS
-};
-
-
-/* SSC timer intervals */
-
-#define TMR_INC         10000U                          /* usec/interval */
-
-/* SSC timer vector */
-
-#define TMR_VEC_MASK    0x000003FC                      /* vector */
-
-/* SSC address strobes */
-
-#define SSCADS_MASK     0x3FFFFFFC                      /* match or mask */
+/* SSC: registers, timers and their bit definitions in vax_ssc.c/vax_ssc.h */
 
 extern UNIT clk_unit;
 extern int32 MSER;
@@ -243,17 +164,7 @@ int32 cmctl_reg[CMCTLSIZE >> 2] = { 0 };                /* CMCTL reg */
 int32 ka_cacr = 0;                                      /* KA655 cache ctl */
 int32 ka_bdr = BDR_BRKENB;                              /* KA655 boot diag */
 t_bool ka_hltenab = 1;                                  /* Halt Enable / Autoboot flag */
-int32 ssc_base = SSCBASE;                               /* SSC base */
-int32 ssc_cnf = 0;                                      /* SSC conf */
-int32 ssc_bto = 0;                                      /* SSC timeout */
-int32 ssc_otp = 0;                                      /* SSC output port */
-int32 tmr_csr[2] = { 0 };                               /* SSC timers */
-uint32 tmr_tir[2] = { 0 };                              /* curr interval */
-uint32 tmr_tnir[2] = { 0 };                             /* next interval */
-int32 tmr_tivr[2] = { 0 };                              /* vector */
-t_bool tmr_inst[2] = { 0 };                             /* wait instructions vs usecs */
-int32 ssc_adsm[2] = { 0 };                              /* addr strobes */
-int32 ssc_adsk[2] = { 0 };
+SSC_CTX ka655_ssc = { SSCBASE };                        /* the KA655's SSC (base at load) */
 int32 cdg_dat[CDASIZE >> 2];                            /* cache data */
 
 t_stat rom_ex (t_value *vptr, t_addr exta, UNIT *uptr, int32 sw);
@@ -274,7 +185,6 @@ const char *csi_description (DEVICE *dptr);
 t_stat cso_reset (DEVICE *dptr);
 t_stat cso_svc (UNIT *uptr);
 const char *cso_description (DEVICE *dptr);
-t_stat tmr_svc (UNIT *uptr);
 t_stat sysd_reset (DEVICE *dptr);
 t_stat sysd_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *sysd_description (DEVICE *dptr);
@@ -296,11 +206,10 @@ int32 cdg_rd (int32 pa);
 void cdg_wr (int32 pa, int32 val, int32 lnt);
 int32 ssc_rd (int32 pa);
 void ssc_wr (int32 pa, int32 val, int32 lnt);
-int32 tmr_tir_rd (int32 tmr);
-void tmr_csr_wr (int32 tmr, int32 val);
-int32 tmr_csr_rd (int32 tmr);
-void tmr_sched (int32 tmr);
-void tmr_incr (int32 tmr, uint32 inc);
+static void ka655_ssc_tmr_int (SSC_CTX *ssc, int32 tmr, t_bool set);
+static int32 ka655_ssc_ipr_rd (SSC_CTX *ssc, int32 rg);
+static void ka655_ssc_ipr_wr (SSC_CTX *ssc, int32 rg, int32 val);
+static t_bool ka655_in_rom (void);
 int32 tmr0_inta (void);
 int32 tmr1_inta (void);
 int32 parity (int32 val, int32 odd);
@@ -470,8 +379,8 @@ DIB sysd_dib[] = {
     };
 
 UNIT sysd_unit[] = {
-    { UDATA (&tmr_svc, 0, 0) },
-    { UDATA (&tmr_svc, 0, 0) }
+    { UDATA (&ssc_tmr_svc, 0, 0) },                    /* SSC timer 0 */
+    { UDATA (&ssc_tmr_svc, 0, 0) }                     /* SSC timer 1 */
     };
 
 REG sysd_reg[] = {
@@ -482,35 +391,35 @@ REG sysd_reg[] = {
     { BRDATAD (CMCSR,  cmctl_reg, 16, 32, CMCTLSIZE >> 2, "CMCTL control and status registers") },
     { HRDATAD (CACR,   ka_cacr,      8, "second-level cache control register") },
     { HRDATAD (BDR,    ka_bdr,       8, "front panel jumper register") },
-    { HRDATAD (BASE,   ssc_base,    29, "SSC base address register") },
-    { HRDATADF (CNF,   ssc_cnf,     32, "SSC configuration register", ssc_cnf_bits) },
-    { HRDATAD (BTO,    ssc_bto,     32, "SSC bus timeout register") },
-    { HRDATAD (OTP,    ssc_otp,      4, "SSC output port") },
-    { HRDATADF (TCSR0, tmr_csr[0],  32, "SSC timer 0 control/status register", tmr_csr_bits) },
-    { HRDATAD (TIR0,   tmr_tir[0],  32, "SSC timer 0 interval register") },
-    { HRDATAD (TNIR0,  tmr_tnir[0], 32, "SSC timer 0 next interval register") },
-    { HRDATAD (TIVEC0, tmr_tivr[0],  9, "SSC timer 0 interrupt vector register") },
-    { FLDATAD (TINST0, tmr_inst[0],  0, "SSC timer 0 last wait instructions") },
-    { HRDATADF (TCSR1, tmr_csr[1],  32, "SSC timer 1 control/status register", tmr_csr_bits) },
-    { HRDATAD (TIR1,   tmr_tir[1],  32, "SSC timer 1 interval register") },
-    { HRDATAD (TNIR1,  tmr_tnir[1], 32, "SSC timer 1 next interval register") },
-    { HRDATAD (TIVEC1, tmr_tivr[1],  9, "SSC timer 1 interrupt vector register") },
-    { FLDATAD (TINST1, tmr_inst[1],  0, "SSC timer 1 last wait instructions") },
-    { HRDATAD (ADSM0,  ssc_adsm[0], 32, "SSC address match 0 address") },
-    { HRDATAD (ADSK0,  ssc_adsk[0], 32, "SSC address match 0 mask") },
-    { HRDATAD (ADSM1,  ssc_adsm[1], 32, "SSC address match 1 address") },
-    { HRDATAD (ADSK1,  ssc_adsk[1], 32, "SSC address match 1 mask") },
+    { HRDATAD (BASE,   ka655_ssc.base, 29, "SSC base address register") },
+    { HRDATADF (CNF,   ka655_ssc.cnf,  32, "SSC configuration register", ssc_cnf_bits) },
+    { HRDATAD (BTO,    ka655_ssc.bto,  32, "SSC bus timeout register") },
+    { HRDATAD (OTP,    ka655_ssc.otp,   4, "SSC output port") },
+    { HRDATADF (TCSR0, ka655_ssc.tmr_csr[0], 32, "SSC timer 0 control/status register", tmr_csr_bits) },
+    { HRDATAD (TIR0,   ka655_ssc.tmr_tir[0], 32, "SSC timer 0 interval register") },
+    { HRDATAD (TNIR0,  ka655_ssc.tmr_tnir[0], 32, "SSC timer 0 next interval register") },
+    { HRDATAD (TIVEC0, ka655_ssc.tmr_tivr[0], 9, "SSC timer 0 interrupt vector register") },
+    { FLDATAD (TINST0, ka655_ssc.tmr_inst[0], 0, "SSC timer 0 last wait instructions") },
+    { HRDATADF (TCSR1, ka655_ssc.tmr_csr[1], 32, "SSC timer 1 control/status register", tmr_csr_bits) },
+    { HRDATAD (TIR1,   ka655_ssc.tmr_tir[1], 32, "SSC timer 1 interval register") },
+    { HRDATAD (TNIR1,  ka655_ssc.tmr_tnir[1], 32, "SSC timer 1 next interval register") },
+    { HRDATAD (TIVEC1, ka655_ssc.tmr_tivr[1], 9, "SSC timer 1 interrupt vector register") },
+    { FLDATAD (TINST1, ka655_ssc.tmr_inst[1], 0, "SSC timer 1 last wait instructions") },
+    { HRDATAD (ADSM0,  ka655_ssc.adsm[0], 32, "SSC address match 0 address") },
+    { HRDATAD (ADSK0,  ka655_ssc.adsk[0], 32, "SSC address match 0 mask") },
+    { HRDATAD (ADSM1,  ka655_ssc.adsm[1], 32, "SSC address match 1 address") },
+    { HRDATAD (ADSK1,  ka655_ssc.adsk[1], 32, "SSC address match 1 mask") },
     { BRDATAD (CDGDAT, cdg_dat, 16, 32, CDASIZE >> 2, "cache diagnostic data store") },
     { FLDATAD (HLTENAB, ka_hltenab,  0, "KA655 Autoboot/Halt Enable") },
     { NULL }
     };
 
-#define DBG_REGR 0x0001 /* Interval TMR register read access */
-#define DBG_REGW 0x0002 /* Interval TMR register write access */
-#define DBG_INT  0x0004 /* Interval TMR Interrupt */
-#define DBG_SCHD 0x0008 /* Interval TMR Scheduling */
-#define DBG_TODR 0x0010 /* TODR register access  */
-#define DBG_CNF  0x0020 /* CNF register access  */
+#define DBG_REGR SSC_DBG_REGR /* Interval TMR register read access */
+#define DBG_REGW SSC_DBG_REGW /* Interval TMR register write access */
+#define DBG_INT SSC_DBG_INT /* Interval TMR Interrupt */
+#define DBG_SCHD SSC_DBG_SCHD /* Interval TMR Scheduling */
+#define DBG_TODR SSC_DBG_TODR /* TODR register access  */
+#define DBG_CNF SSC_DBG_CNF /* CNF register access  */
 
 DEBTAB sysd_debug[] = {
   {"REGR", DBG_REGR,  "Interval TMR register read access"},
@@ -686,7 +595,7 @@ t_stat nvr_reset (DEVICE *dptr)
 if (nvr == NULL) {
     nvr = (uint32 *) calloc (NVRSIZE >> 2, sizeof (uint32));
     nvr_unit.filebuf = nvr;
-    ssc_cnf = ssc_cnf | SSCCNF_BLO;
+    ka655_ssc.cnf = ka655_ssc.cnf | SSCCNF_BLO;
     }
 if (nvr == NULL)
     return SCPE_MEM;
@@ -705,7 +614,7 @@ if (r != SCPE_OK)
     uptr->flags = uptr->flags & ~(UNIT_ATTABLE | UNIT_BUFABLE);
 else {
     uptr->hwmark = (uint32) uptr->capac;
-    ssc_cnf = ssc_cnf & ~SSCCNF_BLO;
+    ka655_ssc.cnf = ka655_ssc.cnf & ~SSCCNF_BLO;
     }
 return r;
 }
@@ -929,7 +838,7 @@ switch (rg) {
         break;
 
     default:
-        ssc_bto = ssc_bto | SSCBTO_BTO;                 /* set BTO */
+        ka655_ssc.bto = ka655_ssc.bto | SSCBTO_BTO;                 /* set BTO */
         val = 0;
         break;
         }
@@ -998,7 +907,7 @@ switch (rg) {
         RSVD_OPND_FAULT(WriteIPR);
 
     default:
-        ssc_bto = ssc_bto | SSCBTO_BTO;                 /* set BTO */
+        ka655_ssc.bto = ka655_ssc.bto | SSCBTO_BTO;                 /* set BTO */
         break;
         }
 }
@@ -1047,7 +956,7 @@ for (p = &regtable[0]; p->low != 0; p++) {
     if ((pa >= p->low) && (pa < p->high) && p->read)
         return p->read (pa);
     }
-ssc_bto = ssc_bto | SSCBTO_BTO | SSCBTO_RWT;
+ka655_ssc.bto = ka655_ssc.bto | SSCBTO_BTO | SSCBTO_RWT;
 MACH_CHECK (MCHK_READ);
 return 0;
 }
@@ -1086,7 +995,7 @@ for (p = &regtable[0]; p->low != 0; p++) {
         return;
         }
     }
-ssc_bto = ssc_bto | SSCBTO_BTO | SSCBTO_RWT;
+ka655_ssc.bto = ka655_ssc.bto | SSCBTO_BTO | SSCBTO_RWT;
 MACH_CHECK (MCHK_WRITE);
 }
 
@@ -1278,28 +1187,27 @@ for ( ; val != 0; val = val >> 1) {
 return odd;
 }
 
-/* SSC registers - byte/word merges done in ssc_wr */
+/* SSC registers (vax_ssc.c) - byte/word merges done in ssc_reg_wr */
 
 int32 ssc_rd (int32 pa)
 {
-int32 rg = (pa - SSCBASE) >> 2;
+return ssc_reg_rd (&ka655_ssc, (pa - SSCBASE) >> 2);
+}
+
+void ssc_wr (int32 pa, int32 val, int32 lnt)
+{
+ssc_reg_wr (&ka655_ssc, (pa - SSCBASE) >> 2, val, lnt, pa);
+}
+
+/* The SSC registers that mirror the console IPRs: TODR (in vax_stddev.c),
+   the KA655's console storage interface (CSI/CSO), RXCS..TXDB (in
+   vax_stddev.c) */
+
+static int32 ka655_ssc_ipr_rd (SSC_CTX *ssc, int32 rg)
+{
 int32 val;
 
 switch (rg) {
-
-    case 0x00:                                          /* base reg */
-        return ssc_base;
-
-    case 0x04:                                          /* conf reg */
-        sim_debug (DBG_CNF, &sysd_dev, "ssc_rd() = 0x%X", ssc_cnf);
-        sim_debug_bits_hdr (DBG_CNF, &sysd_dev, " ", ssc_cnf_bits, ssc_cnf, ssc_cnf, 1);
-        return ssc_cnf;
-
-    case 0x08:                                          /* bus timeout */
-        return ssc_bto;
-
-    case 0x0C:                                          /* output port */
-        return ssc_otp & SSCOTP_MASK;
 
     case 0x1B:                                          /* TODR */
         val = todr_rd ();
@@ -1323,83 +1231,14 @@ switch (rg) {
 
     case 0x22:                                          /* TXCS */
         return txcs_rd ();
-
-    case 0x40:                                          /* T0CSR */
-        return tmr_csr_rd (0);
-
-    case 0x41:                                          /* T0INT */
-        return tmr_tir_rd (0);
-
-    case 0x42:                                          /* T0NI */
-        sim_debug (DBG_REGR, &sysd_dev, "tmr_tnir_rd(tmr=%d) - 0x%X\n", 0, tmr_tnir[0]);
-        return tmr_tnir[0];
-
-    case 0x43:                                          /* T0VEC */
-        sim_debug (DBG_REGR, &sysd_dev, "tmr_tivr_rd(tmr=%d) - 0x%X\n", 0, tmr_tivr[0]);
-        return tmr_tivr[0];
-
-    case 0x44:                                          /* T1CSR */
-        return tmr_csr_rd (1);
-
-    case 0x45:                                          /* T1INT */
-        return tmr_tir_rd (1);
-
-    case 0x46:                                          /* T1NI */
-        sim_debug (DBG_REGR, &sysd_dev, "tmr_tnir_rd(tmr=%d) - 0x%X\n", 1, tmr_tnir[1]);
-        return tmr_tnir[1];
-
-    case 0x47:                                          /* T1VEC */
-        sim_debug (DBG_REGR, &sysd_dev, "tmr_tivr_rd(tmr=%d) - 0x%X\n", 1, tmr_tivr[1]);
-        return tmr_tivr[1];
-
-    case 0x4C:                                          /* ADS0M */
-        return ssc_adsm[0];
-
-    case 0x4D:                                          /* ADS0K */
-        return ssc_adsk[0];
-
-    case 0x50:                                          /* ADS1M */
-        return ssc_adsm[1];
-
-    case 0x51:                                          /* ADS1K */
-        return ssc_adsk[1];
         }
 
 return 0;
 }
 
-void ssc_wr (int32 pa, int32 val, int32 lnt)
+static void ka655_ssc_ipr_wr (SSC_CTX *ssc, int32 rg, int32 val)
 {
-int32 rg = (pa - SSCBASE) >> 2;
-
-if (lnt < L_LONG) {                                     /* byte or word? */
-    int32 sc = (pa & 3) << 3;                           /* merge */
-    int32 mask = (lnt == L_WORD)? 0xFFFF: 0xFF;
-    int32 t = ssc_rd (pa);
-    val = ((val & mask) << sc) | (t & ~(mask << sc));
-    }
-
 switch (rg) {
-
-    case 0x00:                                          /* base reg */
-        ssc_base = (val & SSCBASE_RW) | SSCBASE_MBO;
-        break;
-
-    case 0x04:                                          /* conf reg */
-        sim_debug (DBG_CNF, &sysd_dev, "ssc_wr() = 0x%X", ssc_cnf);
-        sim_debug_bits_hdr (DBG_CNF, &sysd_dev, " ", ssc_cnf_bits, ssc_cnf, ssc_cnf, 1);
-        ssc_cnf = ssc_cnf & ~(val & SSCCNF_W1C);
-        ssc_cnf = (ssc_cnf & ~SSCCNF_RW) | (val & SSCCNF_RW);
-        break;
-
-    case 0x08:                                          /* bus timeout */
-        ssc_bto = ssc_bto & ~(val & SSCBTO_W1C);
-        ssc_bto = (ssc_bto & ~SSCBTO_RW) | (val & SSCBTO_RW);
-        break;
-
-    case 0x0C:                                          /* output port */
-        ssc_otp = val & SSCOTP_MASK;
-        break;
 
     case 0x1B:                                          /* TODR */
         sim_debug (DBG_TODR, &sysd_dev, "ssc_wr(val=0x%X)\n", val);
@@ -1429,148 +1268,20 @@ switch (rg) {
     case 0x23:                                          /* TXDB */
         txdb_wr (val);
         break;
-
-    case 0x40:                                          /* T0CSR */
-        tmr_csr_wr (0, val);
-        break;
-
-    case 0x42:                                          /* T0NI */
-        tmr_tnir[0] = val;
-        sim_debug (DBG_REGW, &sysd_dev, "tmr_tnir_wr(tmr=%d) - 0x%X\n", 0, tmr_tnir[0]);
-        break;
-
-    case 0x43:                                          /* T0VEC */
-        tmr_tivr[0] = val & TMR_VEC_MASK;
-        sim_debug (DBG_REGW, &sysd_dev, "tmr_tivr_wr(tmr=%d) - 0x%X\n", 0, tmr_tivr[0]);
-        break;
-
-    case 0x44:                                          /* T1CSR */
-        tmr_csr_wr (1, val);
-        break;
-
-    case 0x46:                                          /* T1NI */
-        tmr_tnir[1] = val;
-        sim_debug (DBG_REGW, &sysd_dev, "tmr_tnir_wr(tmr=%d) - 0x%X\n", 1, tmr_tnir[1]);
-        break;
-
-    case 0x47:                                          /* T1VEC */
-        tmr_tivr[1] = val & TMR_VEC_MASK;
-        sim_debug (DBG_REGW, &sysd_dev, "tmr_tivr_wr(tmr=%d) - 0x%X\n", 1, tmr_tivr[1]);
-        break;
-
-    case 0x4C:                                          /* ADS0M */
-        ssc_adsm[0] = val & SSCADS_MASK;
-        break;
-
-    case 0x4D:                                          /* ADS0K */
-        ssc_adsk[0] = val & SSCADS_MASK;
-        break;
-
-    case 0x50:                                          /* ADS1M */
-        ssc_adsm[1] = val & SSCADS_MASK;
-        break;
-
-    case 0x51:                                          /* ADS1K */
-        ssc_adsk[1] = val & SSCADS_MASK;
-        break;
         }
 }
 
-/* Programmable timers
+/* SSC timer interrupt requests */
 
-   The SSC timers, which increment at 1Mhz, cannot be simulated 
-   with ticks due to the overhead that would be required for 1M
-   clock events per second.  
-
-   The powerup TOY Test sometimes failed its tolerance test.  This was
-   due to varying system load causing varying calibration values to be
-   used at different times while referencing the TIR.  While timing long
-   intervals, we now synchronize the stepping (and calibration) of the
-   system tick with the opportunity to reference the value.  This gives
-   precise tolerance measurement values (when interval timers are used
-   to measure the system clock), regardless of other load issues on the
-   host system which might cause varying values of the system clock's
-   calibration factor.
-
-   Various ROM activities, including testing the Interval Timers, presume
-   that ROM based code execute instructions at 1 instruction per usec.
-   To accommodate this, we not only throttle memory accesses to ROM space,
-   but we also use instruction based delays when the interval timers are
-   programmed from the ROM for short duration delays.
-*/
-
-int32 tmr_tir_rd (int32 tmr)
+static void ka655_ssc_tmr_int (SSC_CTX *ssc, int32 tmr, t_bool set)
 {
-if (tmr_csr[tmr] & TMR_CSR_RUN) {           /* running? then interpolate */
-    uint32 usecs_remaining, cur_tir;
-    const char *tmr_units = NULL;
-
-    if ((ADDR_IS_ROM(fault_PC)) &&                  /* running from ROM and */
-        (tmr_inst[tmr])) {                          /* waiting instructions? */
-        usecs_remaining = sim_activate_time (&sysd_dev.units[tmr]) - 1;
-        tmr_units = "Instructions";
-        }
-    else {
-        usecs_remaining = (uint32)(0xFFFFFFFFLL & (t_uint64)sim_activate_time_usecs (&sysd_dev.units[tmr]));
-        tmr_units = "Microseconds";
-        }
-    cur_tir = ~usecs_remaining + 1;
-    sim_debug (DBG_REGR, &sysd_dev, "tmr_tir_rd(tmr=%d) - 0x%X %s - %u usecs, Interpolated while running\n", tmr, cur_tir, tmr_units, usecs_remaining);
-    return cur_tir;
+if (set) {
+    if (tmr)
+        SET_INT (TMR1);
+    else
+        SET_INT (TMR0);
     }
-
-sim_debug (DBG_REGR, &sysd_dev, "tmr_tir_rd(tmr=%d) - 0x%X\n", tmr, tmr_tir[tmr]);
-
-return tmr_tir[tmr];
-}
-
-int32 tmr_csr_rd (int32 tmr)
-{
-sim_debug (DBG_REGR, &sysd_dev, "tmr_csr_rd(tmr=%d) - 0x%X", tmr, tmr_csr[tmr]);
-sim_debug_bits_hdr (DBG_REGR, &sysd_dev, " ", tmr_csr_bits, tmr_csr[tmr], tmr_csr[tmr], 1);
-return tmr_csr[tmr];
-}
-
-void tmr_csr_wr (int32 tmr, int32 val)
-{
-int32 before_tmr_csr;
-
-if ((tmr < 0) || (tmr > 1))
-    return;
-
-before_tmr_csr = tmr_csr[tmr];
-sim_debug (DBG_REGW, &sysd_dev, "tmr_csr_wr(tmr=%d) - Writing 0x%X", tmr, val);
-sim_debug_bits_hdr (DBG_REGW, &sysd_dev, " ", tmr_csr_bits, val, val, 1);
-
-if ((val & TMR_CSR_RUN) == 0) {                         /* clearing run? */
-    if (tmr_csr[tmr] & TMR_CSR_RUN)                     /* run 1 -> 0? */
-        tmr_tir[tmr] = tmr_tir_rd (tmr);                /* update itr */
-    sim_cancel (&sysd_unit[tmr]);                       /* cancel timer */
-    }
-tmr_csr[tmr] = tmr_csr[tmr] & ~(val & TMR_CSR_W1C);     /* W1C csr */
-tmr_csr[tmr] = (tmr_csr[tmr] & ~TMR_CSR_RW) |           /* new r/w */
-    (val & TMR_CSR_RW);
-sim_debug (DBG_REGW, &sysd_dev, "tmr_csr_wr(tmr=%d) - ", tmr);
-sim_debug_bits_hdr (DBG_REGW, &sysd_dev, "Result", tmr_csr_bits, before_tmr_csr, tmr_csr[tmr], 1);
-if (val & TMR_CSR_XFR) {                                /* xfr set? */
-    tmr_tir[tmr] = tmr_tnir[tmr];
-    sim_debug (DBG_REGW, &sysd_dev, "tmr_csr_wr(tmr=%d) - XFR set TIR=0x%X\n", tmr, tmr_tir[tmr]);
-    }
-if (val & TMR_CSR_RUN)  {                               /* run? */
-    if (val & TMR_CSR_XFR)                              /* new tir? */
-        sim_cancel (&sysd_unit[tmr]);                   /* stop prev */
-    if (!sim_is_active (&sysd_unit[tmr]))               /* not running? */
-        tmr_sched (tmr);                                /* activate */
-    }
-else
-    if (val & TMR_CSR_SGL) {                            /* single step? */
-        tmr_incr (tmr, 1);                              /* incr tmr */
-        if (tmr_tir[tmr] == 0)                          /* if ovflo, */
-            tmr_tir[tmr] = tmr_tnir[tmr];               /* reload tir */
-        }
-if ((before_tmr_csr & (TMR_CSR_DON | TMR_CSR_IE)) &&
-    ((tmr_csr[tmr] & (TMR_CSR_DON | TMR_CSR_IE)) == 0)) {/* update int */
-    sim_debug (DBG_INT, &sysd_dev, "tmr_csr_wr(tmr=%d) - CLR_INT\n", tmr);
+else {
     if (tmr)
         CLR_INT (TMR1);
     else
@@ -1578,81 +1289,22 @@ if ((before_tmr_csr & (TMR_CSR_DON | TMR_CSR_IE)) &&
     }
 }
 
-/* Unit service */
+/* Is the CPU running the KA655 ROM?  (short SSC timer delays are then
+   counted in instructions, see vax_ssc.c) */
 
-t_stat tmr_svc (UNIT *uptr)
+static t_bool ka655_in_rom (void)
 {
-int32 tmr = uptr - sysd_dev.units;                      /* get timer # */
-uint32 delta_usecs = ~tmr_tir[tmr] + 1;
-
-tmr_incr (tmr, delta_usecs);                            /* incr timer */
-return SCPE_OK;
-}
-
-/* Timer increment */
-
-void tmr_incr (int32 tmr, uint32 inc)
-{
-uint32 new_tir = tmr_tir[tmr] + inc;                    /* add incr */
-
-if (new_tir < tmr_tir[tmr]) {                           /* ovflo? */
-    tmr_tir[tmr] = 0;                                   /* now 0 */
-    if (tmr_csr[tmr] & TMR_CSR_DON)                     /* done aready set? */
-        tmr_csr[tmr] = tmr_csr[tmr] | TMR_CSR_ERR;      /*  set err */
-    else
-        tmr_csr[tmr] = tmr_csr[tmr] | TMR_CSR_DON;      /*  set done */
-    if (tmr_csr[tmr] & TMR_CSR_STP)                     /* stop? */
-        tmr_csr[tmr] = tmr_csr[tmr] & ~TMR_CSR_RUN;     /*  clr run */
-    if (tmr_csr[tmr] & TMR_CSR_RUN) {                   /* run? */
-        tmr_tir[tmr] = tmr_tnir[tmr];                   /*  reload */
-        tmr_sched (tmr);                                /*  reactivate */
-        }
-    if (tmr_csr[tmr] & TMR_CSR_IE) {                    /* set int req */
-        sim_debug (DBG_INT, &sysd_dev, "tmr_incr(tmr=%d) - SET_INT\n", tmr);
-        if (tmr)
-            SET_INT (TMR1);
-        else 
-            SET_INT (TMR0);
-        }
-    }
-else {
-    tmr_tir[tmr] = new_tir;                             /* no, upd tir */
-    if (tmr_csr[tmr] & TMR_CSR_RUN)                     /* still running? */
-        tmr_sched (tmr);                                /* reactivate */
-    }
-}
-
-/* Timer scheduling */
-
-void tmr_sched (int32 tmr)
-{
-uint32 usecs_sched = tmr_tir[tmr] ? (~tmr_tir[tmr] + 1) : 0xFFFFFFFF;
-double usecs_sched_d = tmr_tir[tmr] ? (double)(~tmr_tir[tmr] + 1) : (1.0 + (double)0xFFFFFFFFu);
-
-sim_cancel (&sysd_unit[tmr]);                       /* Make sure not active */
-if ((ADDR_IS_ROM(fault_PC)) &&                      /* running from ROM and */
-    (usecs_sched < TMR_INC)) {                      /* short delay? */
-    tmr_inst[tmr] = TRUE;                           /* wait for instructions */
-    sim_activate (&sysd_unit[tmr], usecs_sched);
-    sim_debug (DBG_SCHD, &sysd_dev, "tmr_sched(tmr=%d) - after %u instructions - activate after: %.0f usecs\n", tmr, usecs_sched, sim_activate_time_usecs (&sysd_unit[tmr]));
-    }
-else {
-    tmr_inst[tmr] = FALSE;
-    sim_activate_after_d (&sysd_unit[tmr], usecs_sched_d);
-    sim_debug (DBG_SCHD, &sysd_dev, "tmr_sched(tmr=%d) - after %.0f usecs - activate after: %.0f usecs\n", tmr, usecs_sched_d, sim_activate_time_usecs (&sysd_unit[tmr]));
-    }
+return ADDR_IS_ROM (fault_PC);
 }
 
 int32 tmr0_inta (void)
 {
-sim_debug (DBG_INT, &sysd_dev, "tmr0_inta() - Int Ack - Vector=0x%X\n", tmr_tivr[0]);
-return tmr_tivr[0];
+return ssc_tmr_inta (&ka655_ssc, 0);
 }
 
 int32 tmr1_inta (void)
 {
-sim_debug (DBG_INT, &sysd_dev, "tmr1_inta() - Int Ack - Vector=0x%X\n", tmr_tivr[1]);
-return tmr_tivr[1];
+return ssc_tmr_inta (&ka655_ssc, 1);
 }
 
 /* Machine check */
@@ -1774,14 +1426,11 @@ return SCPE_OK;
 
 t_stat sysd_reset (DEVICE *dptr)
 {
-int32 i;
-
+ssc_ctx_init (&ka655_ssc, &sysd_dev, sysd_unit, SSCBASE,/* tie the SSC model to */
+    &ka655_ssc_tmr_int, &ka655_ssc_ipr_rd,              /* SYSD and the KA655 */
+    &ka655_ssc_ipr_wr, &ka655_in_rom);                  /* (on every reset: idempotent) */
 if (sim_switches & SWMASK ('P')) sysd_powerup ();       /* powerup? */
-for (i = 0; i < 2; i++) {
-    tmr_csr[i] = tmr_tnir[i] = tmr_tir[i] = 0;
-    tmr_inst[i] = FALSE;
-    sim_cancel (&sysd_unit[i]);
-    }
+ssc_ctx_reset (&ka655_ssc);                             /* SSC timers */
 csi_csr = 0;
 csi_unit.buf = 0;
 sim_cancel (&csi_unit);
@@ -1802,15 +1451,8 @@ int32 i;
 
 for (i = 0; i < (CMCTLSIZE >> 2); i++)
     cmctl_reg[i] = 0;
-for (i = 0; i < 2; i++) {
-    tmr_tivr[i] = 0;
-    ssc_adsm[i] = ssc_adsk[i] = 0;
-    }
 ka_cacr = 0;
-ssc_base = SSCBASE;
-ssc_cnf = ssc_cnf & SSCCNF_BLO;
-ssc_bto = 0;
-ssc_otp = 0;
+ssc_ctx_powerup (&ka655_ssc);                           /* SSC registers */
 return SCPE_OK;
 }
 

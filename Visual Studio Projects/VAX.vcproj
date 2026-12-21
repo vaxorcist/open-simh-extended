@@ -378,6 +378,10 @@
 				>
 			</File>
 			<File
+				RelativePath="..\VAX\vax_ssc.c"
+				>
+			</File>
+			<File
 				RelativePath="..\VAX\vax_syslist.c"
 				>
 			</File>
@@ -648,6 +652,10 @@
 			</File>
 			<File
 				RelativePath="..\VAX\vax_defs.h"
+				>
+			</File>
+			<File
+				RelativePath="..\VAX\vax_ssc.h"
 				>
 			</File>
 			<File

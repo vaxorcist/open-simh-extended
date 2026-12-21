@@ -327,6 +327,7 @@ Post-Build-Event.cmd VAX "$(TargetDir)$(TargetName).exe" vax-diag_test
     <ClCompile Include="..\VAX\vax_sys.c" />
     <ClCompile Include="..\VAX\vax_syscm.c" />
     <ClCompile Include="..\VAX\vax_sysdev.c" />
+    <ClCompile Include="..\VAX\vax_ssc.c" />
     <ClCompile Include="..\VAX\vax_syslist.c" />
     <ClCompile Include="..\VAX\vax_vc.c" />
     <ClCompile Include="..\VAX\vax_vs.c" />
@@ -375,6 +376,7 @@ Post-Build-Event.cmd VAX "$(TargetDir)$(TargetName).exe" vax-diag_test
     <ClInclude Include="..\VAX\vaxmod_defs.h" />
     <ClInclude Include="..\VAX\vax_2681.h" />
     <ClInclude Include="..\VAX\vax_defs.h" />
+    <ClInclude Include="..\VAX\vax_ssc.h" />
     <ClInclude Include="..\VAX\vax_lk.h" />
     <ClInclude Include="..\VAX\vax_mmu.h" />
     <ClInclude Include="..\VAX\vax_vs.h" />

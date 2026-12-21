@@ -138,6 +138,9 @@
     <ClCompile Include="..\VAX\vax_sysdev.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\VAX\vax_ssc.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\VAX\vax_syslist.c">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -333,6 +336,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\VAX\vax_2681.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\VAX\vax_ssc.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\VAX\vax_defs.h">

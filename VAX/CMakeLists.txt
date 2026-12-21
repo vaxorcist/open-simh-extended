@@ -26,6 +26,7 @@ set(VAX
     ${VAXD}/vax_mmu.c
     ${VAXD}/vax_stddev.c
     ${VAXD}/vax_sysdev.c
+    ${VAXD}/vax_ssc.c
     ${VAXD}/vax_sys.c
     ${VAXD}/vax_syscm.c
     ${VAXD}/vax_syslist.c

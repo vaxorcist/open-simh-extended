@@ -23,6 +23,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   21-Dec-2026  Ulli    ka655_ssc (vax_ssc.c) for the battery-low bit
    21-Sep-2022  RMS     Restored VH11
    17-Feb-2020  RMS     Disabled VH11
    17-Oct-2006  RMS     Re-ordered device list
@@ -31,6 +32,7 @@
 */
 
 #include "vax_defs.h"
+#include "vax_ssc.h"
 #include "sim_sound.h"
 
 char sim_name[] = "MicroVAX 3900";
@@ -127,8 +129,7 @@ t_stat sim_load (FILE *fileref, CONST char *cptr, CONST char *fnam, int flag)
 t_stat r;
 int32 i;
 uint32 origin, limit;
-extern int32 ssc_cnf;
-#define SSCCNF_BLO      0x80000000
+extern SSC_CTX ka655_ssc;
 
 if (flag)                                               /* dump? */
     return sim_messagef (SCPE_NOFNC, "Command Not Implemented\n");
@@ -139,7 +140,7 @@ if (sim_switches & SWMASK ('R')) {                      /* ROM? */
 else if (sim_switches & SWMASK ('N')) {                 /* NVR? */
     origin = NVRBASE;
     limit = NVRBASE + NVRSIZE;
-    ssc_cnf = ssc_cnf & ~SSCCNF_BLO;
+    ka655_ssc.cnf = ka655_ssc.cnf & ~SSCCNF_BLO;
     }
 else {
     origin = 0;                                         /* memory */

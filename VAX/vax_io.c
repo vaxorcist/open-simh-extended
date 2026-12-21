@@ -25,6 +25,7 @@
 
    qba          Qbus adapter
 
+   21-Dec-26    Ulli    Unused extern ssc_bto removed (SSC now in vax_ssc.c)
    05-May-19    RMS     Revamped Qbus memory as Qbus peripheral
    20-Dec-13    RMS     Added unaligned access routines
    25-Mar-12    RMS     Added parameter to int_ack prototype (Mark Pizzolata)
@@ -122,7 +123,6 @@ int32 cq_mbr = 0;                                       /* MBR */
 int32 cq_ipc = 0;                                       /* IPC */
 int32 autcon_enb = 1;                                   /* autoconfig enable */
 
-extern int32 ssc_bto;
 extern int32 vc_mem_rd (int32 pa);
 extern void vc_mem_wr (int32 pa, int32 val, int32 mode);
 
