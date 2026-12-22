@@ -25,6 +25,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    BOOT_KDM70, kdm_int_levels, kdm_vector, kdm_build_tab
    22-Dec-2026  Ulli    VAX 6500/6600: sys_ka65a, sys_ka66a, SYS_XMI2, MS65A
                         memory up to 512 MB, MT_MAX for the NVAX, their ROM
                         and EEPROM addresses
@@ -599,6 +600,7 @@ void ka_clk_tick (void);                                /* timers, the consoles'
 #define BOOT_RL         2
 #define BOOT_UDA        17
 #define BOOT_BDA        33                              /* KDB50 (BTD$K_BDA) */
+#define BOOT_KDM70      43                              /* KDM70 (BTD$K_KDM70) */
 #define BOOT_CS         64
 
 /* Function prototypes for I/O */
@@ -635,6 +637,9 @@ int32 xbi_rd (uint32 pa, int32 lnt, int32 *val);        /* CPU access to adapter
 t_bool xbi_wr (uint32 pa, int32 val, int32 lnt);        /* space: FALSE = no DWMBA */
 int32 xbi_int_levels (int32 xmi_node);                  /* XMI INTR levels to a CPU */
 int32 xbi_vector (int32 xmi_node, int32 l);             /* IDENT at IPL 14 + l */
+int32 kdm_int_levels (int32 cpu);                       /* KDM70s: XMI INTR levels */
+int32 kdm_vector (int32 cpu, int32 l);                  /*   and IDENT (pdp11_rq.c) */
+t_stat kdm_build_tab (void);                            /*   their XMI nodes */
 
 /* KA62A (vax6000_ka.c) for the adapters */
 

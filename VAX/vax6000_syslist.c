@@ -25,6 +25,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    KDM, KDMB, KDMC, KDMD: the KDM70s (XMI nodes, pdp11_rq.c)
    22-Dec-2026  Ulli    WTC: the KA66A's watch chip (VAX 6600)
    22-Dec-2026  Ulli    VEC: the FV64A vector processors (VAX 6400)
    22-Dec-2026  Ulli    Phase 6: DMB32, DEBNA (VAXBI nodes) and the Unibus
@@ -56,6 +57,7 @@ extern DEVICE clk_dev;
 extern DEVICE tti_dev, tto_dev;
 extern DEVICE xbi_dev;
 extern DEVICE kdb_dev;
+extern DEVICE kdm_dev[];
 extern DEVICE tb_dev;
 extern DEVICE uba_dev;
 extern DEVICE rq_dev, rqb_dev, rqc_dev, rqd_dev;
@@ -81,6 +83,10 @@ DEVICE *sim_devices[] = {
     &tto_dev,
     &xbi_dev,                                   /* DWMBAs: XMI to VAXBI */
     &kdb_dev,                                   /* KDB50 (VAXBI node) */
+    &kdm_dev[0],                                /* KDM70s (XMI nodes) */
+    &kdm_dev[1],
+    &kdm_dev[2],
+    &kdm_dev[3],
     &dmb_dev,                                   /* DMB32 (VAXBI node) */
     &et_dev,                                    /* DEBNA (VAXBI node) */
     &tb_dev,                                    /* KLESI-B (VAXBI node) */

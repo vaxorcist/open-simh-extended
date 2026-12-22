@@ -26,6 +26,14 @@
 
    rq           MSCP disk controller
 
+   22-Dec-26    Ulli    VAX 6000: up to four KDM70s (devices KDM-KDMD), XMI
+                        nodes with IP/SA at +40/+44 and interrupt destination
+                        +48, after VMS V5.5's PUDRIVER, SYSLOA1202 and VMB
+                        (docs/VAX6000_KDM70_design.md); native controllers
+                        (KDB50, KDM70) share the physical memory access and
+                        30-bit ring addresses; SDI ports per controller type
+                        (KDM70: 8); a KDM70 accepts a step 1 word without <15>
+                        and answers its TMSCP connection with no tape units
    20-Dec-26    Ulli    Known issues 10, 12, 13: an MSCP AVAILABLE with
                         spin-down that unloads a removable medium now
                         ends like a DETACH (attention pending cleared,
@@ -195,6 +203,20 @@ extern int32 MMR2;
    It runs the same MSCP server as the Unibus/Qbus controllers; its host
    interface (BIIC registers, IP/SA in the BIIC general purpose registers,
    BI interrupts, physical memory access) is at the end of this file. */
+
+/* VAX 6000: also up to four KDM70s, native XMI nodes (devices KDM, KDMB,
+   KDMC, KDMD; controller indexes 5-8).  Their host interface (XMI
+   registers, IP/SA at node +40/+44, XMI interrupts) is at the end of this
+   file, after the KDB50's (docs/VAX6000_KDM70_design.md). */
+
+#if defined (VAX_6000) && !defined (RQ_NUMCT)
+#define RQ_KDB          1
+#define RQ_KDB_CIDX     4                               /* the KDB50's index */
+#define RQ_KDM          1
+#define RQ_KDM_CIDX     5                               /* the first KDM70's index */
+#define RQ_KDM_NUM      4                               /* KDM70s (EK-KDM70-UG table 1-2) */
+#define RQ_NUMCT        9
+#endif
 
 #if defined (VAX_BI) && !defined (RQ_NUMCT)             /* VAX 8200, VAX 8800 */
 #define RQ_KDB          1
@@ -1032,6 +1054,11 @@ x  RF75  ?    ?     ?     ?    ?    ?     ?
 #define KDB50_UQPM      18              //   device KDB; MSCP$K_CM_KDB50 = 18)
 #define KDB50_MODEL     18
 
+#define KDM70_CTYPE     12              // XMI SDI controller (VAX 6000 only, devices
+#define KDM70_UQPM      27              //   KDM-KDMD; MSCP$K_CM_KDM70 = 27 in VMS V5.5's
+#define KDM70_MODEL     27              //   STARLET definitions)
+#define KDM70_MAX_UNITS 8               /* eight SDI/STI ports (EK-KDM70-UG 1.1) */
+
 struct drvtyp {
     uint16      sect;                                   /* sectors */
     int32       surf;                                   /* surfaces */
@@ -1158,6 +1185,7 @@ static struct ctlrtyp ctlr_tab[] = {
     RQ_CTLR (RQDX4),
     RQ_CTLR (UDA50),
     RQ_CTLR (KDB50),
+    RQ_CTLR (KDM70),
     { 0 }
     };
 
@@ -1457,6 +1485,11 @@ t_stat kdb_set_node (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 t_stat kdb_show_node (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat kdb_show_node_nl (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 #endif
+#if defined (RQ_KDM)
+t_stat kdm_set_node (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+void kdm_help_intro (FILE *st);
+extern DIB kdm_dib[RQ_KDM_NUM];
+#endif
 t_stat rq_set_plug (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 static t_bool rq_ctype_auto[RQ_NUMCT + 1];              /* type chosen by rq_reset */
                                                         /* (not set by hand) */
@@ -1482,6 +1515,7 @@ struct rq_usnap;                                        /* (rq_snap_take) */
 static t_stat rq_rlz_rules (DEVICE *dptr, const char *prefix);
 static int32 rq_eff_ctype (MSC *cp);
 static t_bool rq_is_sdi_ctype (int32 ct);
+static int32 rq_sdi_ports (int32 ct);
 static t_stat rq_rlz_enable_check (t_bool apply);
 static t_stat rq_rlz_set_type (UNIT *uptr, struct rq_usnap *s);
 static t_stat rq_rlz_set_ctype (UNIT *uptr, int32 newtype);
@@ -1498,6 +1532,7 @@ t_bool rq_step4 (MSC *cp);
 void rq_ip_read (int32 cidx);
 void rq_sa_write (int32 cidx, int32 data);
 t_bool rq_mscp (MSC *cp, uint16 pkt, t_bool q);
+t_bool rq_tmscp_none (MSC *cp, uint16 pkt);
 t_bool rq_abo (MSC *cp, uint16 pkt, t_bool q);
 t_bool rq_avl (MSC *cp, uint16 pkt, t_bool q);
 t_bool rq_fmt (MSC *cp, uint16 pkt, t_bool q);
@@ -1526,32 +1561,53 @@ int32 rq_readb (MSC *cp, uint32 ba, int32 bc, uint32 ma, uint8 *buf);
 int32 rq_readw (MSC *cp, uint32 ba, int32 bc, uint32 ma, uint16 *buf);
 int32 rq_writew (MSC *cp, uint32 ba, int32 bc, uint32 ma, uint16 *buf);
 
+static DEVICE *rq_devmap[RQ_NUMCT];                     /* (defined below) */
+
 /* Host memory access of a controller: through the Unibus/Qbus map, or
-   for the KDB50 straight to physical memory over the VAXBI.  Like the
-   Map_ routines they return the number of bytes NOT transferred. */
+   for the KDB50 and the KDM70s ("native" controllers: VAXBI and XMI
+   nodes) straight to physical memory.  Like the Map_ routines they return
+   the number of bytes NOT transferred. */
 
 #if defined (RQ_KDB)
 #define RQ_IS_KDB(cp)   ((cp)->cnum == RQ_KDB_CIDX)
-int32 kdb_readb (uint32 pa, int32 bc, uint8 *buf);
-int32 kdb_readw (uint32 pa, int32 bc, uint16 *buf);
-int32 kdb_writew (uint32 pa, int32 bc, uint16 *buf);
+#if defined (RQ_KDM)
+#define RQ_IS_KDM(cp)   ((cp)->cnum >= RQ_KDM_CIDX)
+#else
+#define RQ_IS_KDM(cp)   FALSE
+#endif
+#define RQ_IS_NAT(cp)   (RQ_IS_KDB (cp) || RQ_IS_KDM (cp))
+int32 kdb_readb (DEVICE *dptr, uint32 pa, int32 bc, uint8 *buf);
+int32 kdb_readw (DEVICE *dptr, uint32 pa, int32 bc, uint16 *buf);
+int32 kdb_writew (DEVICE *dptr, uint32 pa, int32 bc, uint16 *buf);
 t_bool kdb_read_pte (uint32 pa, uint32 *pte);
 void kdb_update_int (void);
 uint32 kdb_vector (void);
-#define RQ_RB(cp,a,n,b) (RQ_IS_KDB (cp) ? kdb_readb (a, n, b) : Map_ReadB (a, n, b))
-#define RQ_RW(cp,a,n,b) (RQ_IS_KDB (cp) ? kdb_readw (a, n, b) : Map_ReadW (a, n, b))
-#define RQ_WW(cp,a,n,b) (RQ_IS_KDB (cp) ? kdb_writew (a, n, b) : Map_WriteW (a, n, b))
+#if defined (RQ_KDM)
+void kdm_update_int (MSC *cp);
+#define KDM_HVER        0x11                            /* KDM70: hardware revision */
+#define KDM_SVER        30                              /* and firmware 3.0 (XDEV 1E11) */
+#endif
+#define RQ_RB(cp,a,n,b) (RQ_IS_NAT (cp) ? kdb_readb (rq_devmap[(cp)->cnum], a, n, b) : Map_ReadB (a, n, b))
+#define RQ_RW(cp,a,n,b) (RQ_IS_NAT (cp) ? kdb_readw (rq_devmap[(cp)->cnum], a, n, b) : Map_ReadW (a, n, b))
+#define RQ_WW(cp,a,n,b) (RQ_IS_NAT (cp) ? kdb_writew (rq_devmap[(cp)->cnum], a, n, b) : Map_WriteW (a, n, b))
 #define RQ_HAS_VEC(cp)  (((cp)->s1dat & SA_S1H_VEC) || (RQ_IS_KDB (cp) && kdb_vector ()))
-/* Packet address in a ring descriptor: a VAXBI address has 30 bits
+/* Packet address in a ring descriptor: a VAXBI or XMI address has 30 bits
    (<29:0>; <31> is OWN, <30> FLAG), a Qbus/Unibus address 22 bits. */
 #define KDB_DESC_ADDR   0x3FFFFFFE                      /* 30 bits, word aligned */
-#define RQ_DESC_ADDR(cp,d) ((d) & (RQ_IS_KDB (cp) ? KDB_DESC_ADDR : UQ_ADDR))
+#define RQ_DESC_ADDR(cp,d) ((d) & (RQ_IS_NAT (cp) ? KDB_DESC_ADDR : UQ_ADDR))
 /* Versions the controller reports (end and error log packets; step 4
    sends the software version modulo 16). */
+#if defined (RQ_KDM)
+#define RQ_HVER_OF(cp)  (RQ_IS_KDB (cp) ? KDB_HVER : (RQ_IS_KDM (cp) ? KDM_HVER : RQ_HVER))
+#define RQ_SVER_OF(cp)  (RQ_IS_KDB (cp) ? KDB_SVER : (RQ_IS_KDM (cp) ? KDM_SVER : RQ_SVER))
+#else
 #define RQ_HVER_OF(cp)  (RQ_IS_KDB (cp) ? KDB_HVER : RQ_HVER)
 #define RQ_SVER_OF(cp)  (RQ_IS_KDB (cp) ? KDB_SVER : RQ_SVER)
+#endif
 #else
 #define RQ_IS_KDB(cp)   FALSE
+#define RQ_IS_KDM(cp)   FALSE
+#define RQ_IS_NAT(cp)   FALSE
 #define RQ_RB(cp,a,n,b) Map_ReadB (a, n, b)
 #define RQ_RW(cp,a,n,b) Map_ReadW (a, n, b)
 #define RQ_WW(cp,a,n,b) Map_WriteW (a, n, b)
@@ -1803,7 +1859,7 @@ MTAB rq_mod[] = {
 #endif
 #if defined (RQ_KDB)
     { MTAB_XTD|MTAB_VDV|MTAB_VALR|MTAB_NMO, 0, "NODE", "NODE=n",
-      &kdb_set_node, &kdb_show_node_nl, NULL, "KDB50: VAXBI node number (0-15, default 4)" },
+      &kdb_set_node, &kdb_show_node_nl, NULL, "KDB50: VAXBI node number (0-15, default 4); KDM70: XMI node (1-D, default B)" },
     BI_MTAB_BI                                          /* VAX 8800: SET KDB BI=b */
 #endif
     { MTAB_XTD|MTAB_VDV, 0, "VECTOR", NULL,
@@ -2046,11 +2102,18 @@ DEVICE rqd_dev = {
 extern DEVICE kdb_dev;
 extern MSC kdb_ctx;
 #endif
+#if defined (RQ_KDM)
+extern DEVICE kdm_dev[RQ_KDM_NUM];
+extern MSC kdm_ctx[RQ_KDM_NUM];
+#endif
 
 static DEVICE *rq_devmap[RQ_NUMCT] = {
     &rq_dev, &rqb_dev, &rqc_dev, &rqd_dev
 #if defined (RQ_KDB)
     , &kdb_dev
+#endif
+#if defined (RQ_KDM)
+    , &kdm_dev[0], &kdm_dev[1], &kdm_dev[2], &kdm_dev[3]
 #endif
     };
 
@@ -2058,6 +2121,9 @@ static MSC *rq_ctxmap[RQ_NUMCT] = {
     &rq_ctx, &rqb_ctx, &rqc_ctx, &rqd_ctx
 #if defined (RQ_KDB)
     , &kdb_ctx
+#endif
+#if defined (RQ_KDM)
+    , &kdm_ctx[0], &kdm_ctx[1], &kdm_ctx[2], &kdm_ctx[3]
 #endif
     };
 
@@ -2233,7 +2299,9 @@ if (cp->csta < CST_UP) {                                /* still init? */
     switch (cp->csta) {                                 /* controller state? */
 
     case CST_S1:                                        /* need S1 reply */
-        if (cp->saw & SA_S1H_VL) {                      /* valid? */
+        if ((cp->saw & SA_S1H_VL) ||                    /* valid?  (VMS V5.5's */
+            RQ_IS_KDM (cp)) {                           /* PUDRIVER clears <15> */
+                                                        /* for a KDM70, VMB sets it) */
             if (cp->saw & SA_S1H_WR) {                  /* wrap? */
                 cp->sa = cp->saw;                       /* echo data */
                 cp->csta = CST_S1_WR;                   /* endless loop */
@@ -2321,6 +2389,10 @@ if ((pkt == 0) && cp->pip) {                            /* polling? */
             if (!rq_putpkt (cp, pkt, TRUE))             /* ill cmd */
                 return SCPE_OK;
             }
+        else if ((cnid == UQ_CID_TMSCP) && RQ_IS_KDM (cp)) { /* KDM70: TMSCP */
+            if (!rq_tmscp_none (cp, pkt))               /* (no tape units) */
+                return SCPE_OK;
+            }
         else return rq_fatal (cp, PE_ICI);              /* no, term thread */
         }                                               /* end if pkt */
     else cp->pip = 0;                                   /* discontinue poll */
@@ -2363,6 +2435,68 @@ return SCPE_OK;
 }
 
 /* MSCP packet handling */
+
+/* KDM70: the TMSCP server of a controller without tape units.  The real
+   KDM70 serves tapes (STI) on the TMSCP connection; VMS V5.5's PUDRIVER
+   connects to it for a KDM70 (MSCP model 27).  Here it answers SET
+   CONTROLLER CHARACTERISTICS and ABORT with success and every unit
+   command with "unit offline, unknown" (decided by Claude: no tape
+   support yet).  The end packet returns the command's credit only, so
+   that the MSCP connection's credits are not touched. */
+
+t_bool rq_tmscp_none (MSC *cp, uint16 pkt)
+{
+uint16 sts, cmd = GETP (pkt, CMD_OPC, OPC);
+uint16 lnt = RSP_LNT;
+
+sim_debug (DBG_REQ, rq_devmap[cp->cnum], "TMSCP cmd=%04X, unit=%d: no tape units\n",
+           cmd, cp->pak[pkt].d[CMD_UN]);
+switch (cmd) {
+
+    case OP_SCC:                                        /* set ctrl char */
+        if (cp->pak[pkt].d[SCC_MSV]) {                  /* (T)MSCP version 0? */
+            sts = ST_CMD | I_VRSN;
+            cmd = OP_END;
+            break;
+            }
+        sts = ST_SUC;
+        cmd = cmd | OP_END;
+        cp->pak[pkt].d[SCC_TMO] = RQ_DCTMO;             /* ctrl timeout */
+        cp->pak[pkt].d[SCC_VER] = (RQ_HVER_OF (cp) << SCC_VER_V_HVER) |
+            (RQ_SVER_OF (cp) << SCC_VER_V_SVER);
+        cp->pak[pkt].d[SCC_CIDA] = 0;                   /* ctrl ID */
+        cp->pak[pkt].d[SCC_CIDB] = 0;
+        cp->pak[pkt].d[SCC_CIDC] = 0;
+        cp->pak[pkt].d[SCC_CIDD] = (RQ_CLASS << SCC_CIDD_V_CLS) |
+            (ctlr_tab[cp->ctype].model << SCC_CIDD_V_MOD);
+        cp->pak[pkt].d[SCC_MBCL] = 0;                   /* max bc */
+        cp->pak[pkt].d[SCC_MBCH] = 0;
+        lnt = SCC_LNT;
+        break;
+
+    case OP_ABO:                                        /* abort: nothing */
+    case OP_FLU:                                        /* flush */
+        sts = ST_SUC;
+        cmd = cmd | OP_END;
+        break;
+
+    default:
+        if (cmd & OP_END) {                             /* (not a command) */
+            sts = ST_CMD | I_OPCD;
+            cmd = OP_END;
+            break;
+            }
+        if ((cmd == OP_GUS) && (cp->pak[pkt].d[CMD_MOD] & MD_NXU))
+            cp->pak[pkt].d[RSP_UN] = 0;                 /* no next unit */
+        sts = ST_OFL;                                   /* offline, unknown unit */
+        cmd = cmd | OP_END;
+        break;
+        }
+rq_putr (cp, pkt, cmd, 0, sts, lnt, UQ_TYP_SEQ);
+cp->pak[pkt].d[UQ_HCTC] = (cp->pak[pkt].d[UQ_HCTC] & ~(0xFF << UQ_HCTC_V_CID)) |
+    (UQ_CID_TMSCP << UQ_HCTC_V_CID);                    /* on the TMSCP connection */
+return rq_putpkt (cp, pkt, TRUE);
+}
 
 t_bool rq_mscp (MSC *cp, uint16 pkt, t_bool q)
 {
@@ -2846,8 +2980,8 @@ uint32 rg;
 
 idx = (VA_GETVPN(ba) << 2);                            /* map register index */
 #if defined (RQ_KDB)
-if (RQ_IS_KDB (cp)) {                                  /* KDB50: map base is the */
-    if (!kdb_read_pte (ma + idx, &rg))                 /* physical address of PTEs */
+if (RQ_IS_NAT (cp)) {                                  /* KDB50, KDM70: map base is */
+    if (!kdb_read_pte (ma + idx, &rg))                 /* the physical address of PTEs */
         return FALSE;
     }
 else
@@ -3352,6 +3486,8 @@ lnt = cp->pak[pkt].d[UQ_HLNT] - UQ_HDR_OFF;             /* size, with hdr */
 if ((GETP (pkt, UQ_HCTC, TYP) == UQ_TYP_SEQ) &&         /* seq packet? */
     (GETP (pkt, CMD_OPC, OPC) & OP_END)) {              /* end packet? */
     cr = (cp->credits >= 14)? 14: cp->credits;          /* max 14 credits */
+    if (GETP (pkt, UQ_HCTC, CID) == UQ_CID_TMSCP)       /* KDM70 TMSCP: only the */
+        cr = 0;                                         /* command's own credit */
     cp->credits = cp->credits - cr;                     /* decr credits */
     cp->pak[pkt].d[UQ_HCTC] |= ((cr + 1) << UQ_HCTC_V_CR);
     }
@@ -3517,6 +3653,12 @@ if (RQ_IS_KDB (cp)) {                                   /* KDB50: a BI interrupt
     return;
     }
 #endif
+#if defined (RQ_KDM)
+if (RQ_IS_KDM (cp)) {                                   /* KDM70: an XMI interrupt */
+    kdm_update_int (cp);
+    return;
+    }
+#endif
 SET_INT (RQ);                                           /* set master int */
 return;
 }
@@ -3537,9 +3679,15 @@ if (RQ_IS_KDB (cp)) {                                   /* KDB50: a BI interrupt
     return;
     }
 #endif
+#if defined (RQ_KDM)
+if (RQ_IS_KDM (cp)) {                                   /* KDM70: an XMI interrupt */
+    kdm_update_int (cp);
+    return;
+    }
+#endif
 for (i = 0; i < RQ_NUMCT; i++) {                        /* loop thru ctrls */
     ncp = rq_ctxmap[i];                                 /* get context */
-    if (RQ_IS_KDB (ncp))                                /* not on the Unibus */
+    if (RQ_IS_NAT (ncp))                                /* not on the Unibus */
         continue;
     if (ncp->irq) {                                     /* other interrupt? */
         SET_INT (RQ);                                   /* yes, set master */
@@ -3561,7 +3709,7 @@ DIB *dibp;
 
 for (i = 0; i < RQ_NUMCT; i++) {                        /* loop thru ctrl */
     ncp = rq_ctxmap[i];                                 /* get context */
-    if (RQ_IS_KDB (ncp))                                /* not on the Unibus */
+    if (RQ_IS_NAT (ncp))                                /* not on the Unibus */
         continue;
     if (ncp->irq) {                                     /* ctrl int set? */
         dptr = rq_devmap[i];                            /* get device */
@@ -3723,9 +3871,10 @@ if (sim_sound_enabled () && (rq_ctxmap[uptr->cnum]->ctype == KLESI_CTYPE) &&
     return sim_messagef (SCPE_ARG, "%s: a KLESI connects at most two RC25 drives (%d units)\n",
                          dptr->name, KLESI_MAX_UNITS);
 if (sim_sound_enabled () && rq_is_sdi_ctype (rq_eff_ctype (rq_ctxmap[uptr->cnum])) &&
-    (new_drives > SDI_MAX_UNITS))           /* realism: four SDI drive ports */
+    (new_drives > rq_sdi_ports (rq_eff_ctype (rq_ctxmap[uptr->cnum]))))  /* realism: SDI drive ports */
     return sim_messagef (SCPE_ARG, "%s: a %s connects at most %d drives\n",
-                         dptr->name, ctlr_tab[rq_eff_ctype (rq_ctxmap[uptr->cnum])].name, SDI_MAX_UNITS);
+                         dptr->name, ctlr_tab[rq_eff_ctype (rq_ctxmap[uptr->cnum])].name,
+                         rq_sdi_ports (rq_eff_ctype (rq_ctxmap[uptr->cnum])));
 for (i=new_drives; i < old_drives; i++) {
     if (dptr->units[i].flags & UNIT_ATT)
         return sim_messagef (SCPE_ALATT, "Can't change number of drives on %s with %s attached to %s.\n", 
@@ -3760,6 +3909,9 @@ if (val < 0)
     return SCPE_ARG;
 if (RQ_IS_KDB (cp))                                     /* fixed type */
     return sim_messagef (SCPE_NOFNC, "The KDB is a KDB50; its type cannot be changed\n");
+if (RQ_IS_KDM (cp))
+    return sim_messagef (SCPE_NOFNC, "%s is a KDM70; its type cannot be changed\n",
+                         rq_devmap[cp->cnum]->name);
 if (sim_sound_enabled ()) {                             /* realism: units follow */
     t_stat r = rq_rlz_set_ctype (uptr, val);
 
@@ -3903,7 +4055,7 @@ cp->csta = CST_S1;                                      /* init stage 1 */
 cp->s1dat = 0;                                          /* no S1 data */
 dibp->vec = 0;                                          /* no vector */
 cp->comm = 0;                                           /* no comm region */
-if (UNIBUS || RQ_IS_KDB (cp))                           /* Unibus or VAXBI? */
+if (UNIBUS || RQ_IS_NAT (cp))                           /* Unibus, VAXBI or XMI? */
     cp->sa = SA_S1 | SA_S1C_DI | SA_S1C_MP;
 else
     cp->sa = SA_S1 | SA_S1C_Q22 | SA_S1C_DI | SA_S1C_MP;/* init SA val */
@@ -4891,12 +5043,18 @@ for (u = 0; u < n; u++) {
     }
 }
 
-/* An SDI controller: UDA50, UDA50A (Unibus), KDA50 (Qbus), KDB50 (VAXBI) */
+/* An SDI controller: UDA50, UDA50A (Unibus), KDA50 (Qbus), KDB50 (VAXBI),
+   KDM70 (XMI); the KDM70 has eight drive ports, the others four */
 
 static t_bool rq_is_sdi_ctype (int32 ct)
 {
 return ((ct == UDA50_CTYPE) || (ct == UDA50A_CTYPE) || (ct == KDA50_CTYPE) ||
-        (ct == KDB50_CTYPE));
+        (ct == KDB50_CTYPE) || (ct == KDM70_CTYPE));
+}
+
+static int32 rq_sdi_ports (int32 ct)
+{
+return (ct == KDM70_CTYPE) ? KDM70_MAX_UNITS : SDI_MAX_UNITS;
 }
 
 /* Check the rules for one controller.  Returns SCPE_OK, or prints the
@@ -4934,7 +5092,7 @@ for (u = 0; u < n; u++) {
         return sim_messagef (SCPE_ARG, "%s%s: an %s needs a KLESI controller (SET %s KLESI)\n",
                              prefix, sim_uname (uptr), drv_tab[dt].name, dptr->name);
     if (!sdi && rq_is_sdi_type (dt))
-        return sim_messagef (SCPE_ARG, "%s%s: an %s is an SDI drive: it needs a UDA50, UDA50A, KDA50 or KDB50 controller (SET %s KDA50)\n",
+        return sim_messagef (SCPE_ARG, "%s%s: an %s is an SDI drive: it needs a UDA50, UDA50A, KDA50, KDB50 or KDM70 controller (SET %s KDA50)\n",
                              prefix, sim_uname (uptr), drv_tab[dt].name, dptr->name);
     if (!rx50c && (dt == RX50_DTYPE))
         return sim_messagef (SCPE_ARG, "%s%s: an RX50 needs an RQDX1, RQDX3, RQDX4 (Qbus) or RUX50 (Unibus) controller\n",
@@ -4977,9 +5135,10 @@ for (u = 0; u < n; u++) {                               /* (types first, then th
 if (klesi && (n_en > KLESI_MAX_UNITS))
     return sim_messagef (SCPE_ARG, "%s%s: a KLESI connects at most two RC25 drives (%d units), %d units are enabled\n",
                          prefix, dptr->name, KLESI_MAX_UNITS, n_en);
-if (sdi && (n_en > SDI_MAX_UNITS))
+if (sdi && (n_en > rq_sdi_ports (rq_eff_ctype (cp))))
     return sim_messagef (SCPE_ARG, "%s%s: a %s connects at most %d drives, %d units are enabled\n",
-                         prefix, dptr->name, ctlr_tab[rq_eff_ctype (cp)].name, SDI_MAX_UNITS, n_en);
+                         prefix, dptr->name, ctlr_tab[rq_eff_ctype (cp)].name,
+                         rq_sdi_ports (rq_eff_ctype (cp)), n_en);
 return SCPE_OK;
 }
 
@@ -5223,7 +5382,7 @@ else
         UNIT *xptr = &dptr->units[u];
         uint32 dt = GET_DTYPE (xptr->flags);
 
-        if (sdi && (u >= SDI_MAX_UNITS)) {              /* SDI: four drive ports */
+        if (sdi && (u >= rq_sdi_ports (newtype))) {     /* SDI: its drive ports */
             if (xptr->flags & UNIT_DISABLE)
                 xptr->flags = xptr->flags | UNIT_DIS;
             continue;
@@ -5300,6 +5459,11 @@ if (dptr == &kdb_dev) {
     fprintf (st, "port is configured first.  After its node reset VMS (PUDRIVER) waits about\n");
     fprintf (st, "20 seconds for the KDB50's self-test before it uses the controller.\n\n");
     }
+else
+#endif
+#if defined (RQ_KDM)
+if (RQ_IS_KDM (rq_ctxmap[dptr->units->cnum]))
+    kdm_help_intro (st);
 else
 #endif
     {
@@ -5443,12 +5607,13 @@ return buf;
 }
 
 /* Bus address and vector: the KDB50 has a BI node instead of an I/O page
-   address, and its vector is the one the host set (UINTRCSR or step 1) */
+   address, and its vector is the one the host set (UINTRCSR or step 1);
+   a KDM70 has an XMI node, and its vector is the one of step 1 */
 
 t_stat rq_show_addr (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
 #if defined (RQ_KDB)
-if (RQ_IS_KDB (rq_ctxmap[uptr->cnum]))
+if (RQ_IS_NAT (rq_ctxmap[uptr->cnum]))
     return kdb_show_node (st, uptr, val, desc);
 #endif
 #if defined (VM_PDP11)
@@ -5463,6 +5628,12 @@ t_stat rq_show_vec (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 #if defined (RQ_KDB)
 if (RQ_IS_KDB (rq_ctxmap[uptr->cnum])) {
     fprintf (st, "vector=%X", kdb_vector ());
+    return SCPE_OK;
+    }
+#endif
+#if defined (RQ_KDM)
+if (RQ_IS_KDM (rq_ctxmap[uptr->cnum])) {
+    fprintf (st, "vector=%X", (rq_ctxmap[uptr->cnum]->s1dat & SA_S1H_VEC) << 2);
     return SCPE_OK;
     }
 #endif
@@ -5598,39 +5769,40 @@ DEVICE kdb_dev = {
     &rq_description
     };
 
-/* Physical memory, as a VAXBI master.  Return the bytes not moved. */
+/* Physical memory, as a VAXBI master (KDB50) or an XMI commander
+   (KDM70; the same physical access, shared).  Return the bytes not moved. */
 
-static int32 kdb_xfer (uint32 pa, int32 bc, uint8 *buf, t_bool wr)
+static int32 kdb_xfer (DEVICE *dptr, uint32 pa, int32 bc, uint8 *buf, t_bool wr)
 {
 BI_DMA d;
 int32 err, n;
 
-bi_dma_setup (&d, pa, 0, (uint32) bc, BIDMA_PHYS, NULL, &kdb_dev, DBG_DAT);
+bi_dma_setup (&d, pa, 0, (uint32) bc, BIDMA_PHYS, NULL, dptr, DBG_DAT);
 n = bi_dma_xfer (&d, buf, bc, wr, &err);
 if (err)
-    sim_debug (DBG_DAT, &kdb_dev, "non-existent memory at %08X\n", d.err_addr);
+    sim_debug (DBG_DAT, dptr, "non-existent memory at %08X\n", d.err_addr);
 return bc - n;
 }
 
-int32 kdb_readb (uint32 pa, int32 bc, uint8 *buf)
+int32 kdb_readb (DEVICE *dptr, uint32 pa, int32 bc, uint8 *buf)
 {
-return kdb_xfer (pa, bc, buf, FALSE);
+return kdb_xfer (dptr, pa, bc, buf, FALSE);
 }
 
-int32 kdb_readw (uint32 pa, int32 bc, uint16 *buf)
+int32 kdb_readw (DEVICE *dptr, uint32 pa, int32 bc, uint16 *buf)
 {
 uint8 b[2];
 int32 i, n = bc & ~1;
 
 for (i = 0; i < n; i += 2) {                            /* little endian words */
-    if (kdb_xfer (pa + i, 2, b, FALSE))
+    if (kdb_xfer (dptr, pa + i, 2, b, FALSE))
         return bc - i;
     buf[i >> 1] = (uint16) (b[0] | (b[1] << 8));
     }
 return 0;
 }
 
-int32 kdb_writew (uint32 pa, int32 bc, uint16 *buf)
+int32 kdb_writew (DEVICE *dptr, uint32 pa, int32 bc, uint16 *buf)
 {
 uint8 b[2];
 int32 i, n = bc & ~1;
@@ -5638,7 +5810,7 @@ int32 i, n = bc & ~1;
 for (i = 0; i < n; i += 2) {
     b[0] = (uint8) buf[i >> 1];
     b[1] = (uint8) (buf[i >> 1] >> 8);
-    if (kdb_xfer (pa + i, 2, b, TRUE))
+    if (kdb_xfer (dptr, pa + i, 2, b, TRUE))
         return bc - i;
     }
 return 0;
@@ -5819,6 +5991,10 @@ t_stat kdb_set_node (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 t_stat r;
 int32 node;
 
+#if defined (RQ_KDM)
+if (RQ_IS_KDM (rq_ctxmap[uptr->cnum]))                  /* a KDM70: its XMI node */
+    return kdm_set_node (uptr, val, cptr, desc);
+#endif
 if (!RQ_IS_KDB (rq_ctxmap[uptr->cnum]))
     return SCPE_NOFNC;
 if ((r = bi_get_node (cptr, &kdb_dev, -1, &node)) != SCPE_OK)
@@ -5832,6 +6008,12 @@ return SCPE_OK;
 
 t_stat kdb_show_node (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
+#if defined (RQ_KDM)
+if (RQ_IS_KDM (rq_ctxmap[uptr->cnum])) {                /* a KDM70: its XMI node */
+    fprintf (st, "XMI node %X", kdm_dib[uptr->cnum - RQ_KDM_CIDX].ba);
+    return SCPE_OK;
+    }
+#endif
 if (!RQ_IS_KDB (rq_ctxmap[uptr->cnum]))
     return SCPE_NOFNC;
 bi_fprint_node (st, kdb_node ());
@@ -5850,3 +6032,445 @@ return r;
 }
 
 #endif /* RQ_KDB */
+
+#if defined (RQ_KDM)
+
+/* ---------------------------------------------------------------------------
+   KDM70: the XMI host interface (VAX 6000)
+
+   References: EK-KDM70-UG-003 KDM70 Controller User Guide (configuration
+   only); VMS V5.5 (PUDRIVER, SYSLOA1202, VMB.EXE and the STARLET
+   definitions on the system disk; facts only); docs/VAX6000_KDM70_design.md.
+
+   The KDM70 is one XMI node (device type 0C22, NDT$_KDM70 = 3106), whose
+   processor module (T2022) sits in the node's slot and whose SI module
+   (T2023) takes the next slot (node + 1, the recommended order).  Its
+   registers in node space:
+
+     +00   XDEV     1E11 0C22 (firmware 3.0, hardware 11: decided by Claude
+                    after DEC's firmware table, which names 3.00 [1E11])
+     +04   XBER     NRST (node reset: self-test, then step 1), NHALT (kept,
+                    no effect seen: VMB leaves it set during its step 1-4
+                    handshake), STF/ETF and the commander errors (W1C)
+     +08   XFADR    (commander)
+     +10, +2C, +4C  read as 0, writes ignored: PUDRIVER's error log reads
+                    them; their contents are unknown
+     +40   IP       a read, or a write of 0, polls the command ring (also
+                    completes the purge/poll test); a write of anything
+                    else initializes the port (step 1): VMB and PUDRIVER
+                    write 1 there (with NHALT) to restart a running KDM70
+                    without its self-test
+     +44   SA       <15:0> read: status, write: host data (steps 1-4)
+     +48   IDEST    interrupt destination (name chosen here): PUDRIVER
+                    writes the primary CPU's mask (1 << its XMI node) to
+                    <15:0> and 2 to <19:16>; <19:16> is taken as a one-hot
+                    level mask (bit 0 = IPL 14 ... bit 3 = IPL 17), so 2 is
+                    IPL 15 = BR5 like the KDB50 and UDA50 (decided by
+                    Claude, for review)
+
+   The UQSSP initialization is the one of the other controllers with two
+   differences seen in PUDRIVER: its step 1 word has <15> clear (VMB's has
+   it set; both are accepted), and its step 3 word asks for the purge/poll
+   test.  The step 1 vector (PUDRIVER: SCB offset 100 + 4 * node, / 4) is
+   the vector of the XMI interrupts, at the level of IDEST and to the CPUs
+   in its mask.  Memory: physical addresses, mapped buffer descriptors
+   like the KDB50's (PTE list address in the map field).  MSCP model 27,
+   eight SDI ports (disks only: the KDM70's tape (STI/TMSCP) side is not
+   simulated).
+   --------------------------------------------------------------------------- */
+
+#include "vax_xmi.h"
+
+#define KDM_XDEV        0x1E110C22                      /* rev 1E11, type 0C22 */
+#define KDM_DEF_NODE    0xB                             /* (EK-6234A-UP SHOW ALL example) */
+#define KDM_IPL_DEF     0x15                            /* IPL when IDEST names none */
+
+#define KOFM_XCOMM      0x10                            /* read as 0 */
+#define KOFM_R2C        0x2C
+#define KOFM_R4C        0x4C
+#define KOFM_IP         0x40
+#define KOFM_SA         0x44
+#define KOFM_IDEST      0x48
+
+#define KDM_IDEST_RW    0x000FFFFF                      /* <19:16> levels, <15:0> CPUs */
+#define KDM_IDEST_V_LVL 16
+#define KDM_XBER_IMPL   (XBER_NRST | XBER_NHALT | XBER_STF | XBER_ETF | XBER_CMDR_ERRS)
+
+typedef struct {
+    XMI_NODE    xn;                                     /* its XMI node */
+    uint32      idest;                                  /* +48 */
+    } KDM_CTX;
+
+static KDM_CTX kdm_x[RQ_KDM_NUM];
+
+t_stat kdm_reset (DEVICE *dptr);
+static t_bool kdm_xmi_rd (XMI_NODE *xn, uint32 ofs, uint32 *val);
+static t_bool kdm_xmi_wr (XMI_NODE *xn, uint32 ofs, uint32 val, int32 lnt);
+static void kdm_xmi_ctl (XMI_NODE *xn, uint32 bit);
+
+MSC kdm_ctx[RQ_KDM_NUM] = {
+    { RQ_KDM_CIDX }, { RQ_KDM_CIDX + 1 }, { RQ_KDM_CIDX + 2 }, { RQ_KDM_CIDX + 3 }
+    };
+
+DIB kdm_dib[RQ_KDM_NUM] = {                             /* ba: the XMI node (decided */
+    { KDM_DEF_NODE }, { 0x3 }, { 0x5 }, { 0x7 }         /* by Claude: SI modules in */
+    };                                                  /* C, 4, 6, 8) */
+
+#define KDM_UNITS \
+    { { UDATA (&rq_svc, UNIT_FIX+UNIT_ATTABLE+UNIT_DISABLE+UNIT_ROABLE+ \
+            (RA81_DTYPE << UNIT_V_DTYPE), RQ_SIZE (RA81)) }, \
+      { UDATA (&rq_svc, UNIT_FIX+UNIT_ATTABLE+UNIT_DISABLE+UNIT_ROABLE+ \
+            (RA81_DTYPE << UNIT_V_DTYPE), RQ_SIZE (RA81)) }, \
+      { UDATA (&rq_svc, UNIT_FIX+UNIT_ATTABLE+UNIT_DISABLE+UNIT_ROABLE+ \
+            (RA81_DTYPE << UNIT_V_DTYPE), RQ_SIZE (RA81)) }, \
+      { UDATA (&rq_svc, UNIT_FIX+UNIT_ATTABLE+UNIT_DISABLE+UNIT_ROABLE+ \
+            (RA81_DTYPE << UNIT_V_DTYPE), RQ_SIZE (RA81)) } }
+
+UNIT kdm_unit[RQ_KDM_NUM][RQ_MAXDR + 2] = {
+    KDM_UNITS, KDM_UNITS, KDM_UNITS, KDM_UNITS
+    };
+
+#define KDM_REGS(n) \
+    { GRDATAD (SA,      kdm_ctx[n].sa,      DEV_RDX, 16, 0, "status/address register") }, \
+    { GRDATAD (SAW,     kdm_ctx[n].saw,     DEV_RDX, 16, 0, "written data") }, \
+    { GRDATAD (S1DAT,   kdm_ctx[n].s1dat,   DEV_RDX, 16, 0, "step 1 init host data") }, \
+    { GRDATAD (COMM,    kdm_ctx[n].comm,    DEV_RDX, 32, 0, "comm region") }, \
+    { GRDATAD (CQIOFF,  kdm_ctx[n].cq.ioff, DEV_RDX, 32, 0, "command queue intr offset") }, \
+    { GRDATAD (CQBA,    kdm_ctx[n].cq.ba,   DEV_RDX, 32, 0, "command queue base address") }, \
+    { GRDATAD (CQLNT,   kdm_ctx[n].cq.lnt,  DEV_RDX,  8, 2, "command queue length"), REG_NZ }, \
+    { GRDATAD (CQIDX,   kdm_ctx[n].cq.idx,  DEV_RDX,  8, 2, "command queue index") }, \
+    { GRDATAD (RQIOFF,  kdm_ctx[n].rq.ioff, DEV_RDX, 32, 0, "request queue intr offset") }, \
+    { GRDATAD (RQBA,    kdm_ctx[n].rq.ba,   DEV_RDX, 32, 0, "request queue base address") }, \
+    { GRDATAD (RQLNT,   kdm_ctx[n].rq.lnt,  DEV_RDX,  8, 2, "request queue length"), REG_NZ }, \
+    { GRDATAD (RQIDX,   kdm_ctx[n].rq.idx,  DEV_RDX,  8, 2, "request queue index") }, \
+    { DRDATAD (FREE,    kdm_ctx[n].freq,                 5, "head of free packet list") }, \
+    { DRDATAD (RESP,    kdm_ctx[n].rspq,                 5, "head of response packet list") }, \
+    { DRDATAD (PBSY,    kdm_ctx[n].pbsy,                 5, "number of busy packets") }, \
+    { GRDATAD (CFLGS,   kdm_ctx[n].cflgs,   DEV_RDX, 16, 0, "controller flags") }, \
+    { GRDATAD (CSTA,    kdm_ctx[n].csta,    DEV_RDX,  4, 0, "controller state") }, \
+    { GRDATAD (PERR,    kdm_ctx[n].perr,    DEV_RDX,  9, 0, "port error number") }, \
+    { DRDATAD (CRED,    kdm_ctx[n].credits,              5, "host credits") }, \
+    { DRDATAD (HAT,     kdm_ctx[n].hat,                 17, "host available timer") }, \
+    { DRDATAD (HTMO,    kdm_ctx[n].htmo,                17, "host timeout value") }, \
+    { FLDATA  (PRGI,    kdm_ctx[n].prgi,                 0), REG_HIDDEN }, \
+    { FLDATA  (PIP,     kdm_ctx[n].pip,                  0), REG_HIDDEN }, \
+    { FLDATA  (IRQ,     kdm_ctx[n].irq,                  0), REG_HIDDEN }, \
+    { BINRDATA(CTYPE,   kdm_ctx[n].ctype,               32), REG_HIDDEN }, \
+    { VBRDATAD (PKTS,   kdm_ctx[n].pak,     DEV_RDX,    16, sizeof(rq_ctx.pak)/2, "packet buffers, 33W each, 32 entries") }, \
+    { URDATAD (CPKT,    kdm_unit[n][0].cpkt, 10, 5, 0, RQ_NUMDR, 0, "current packet, units 0 to 3") }, \
+    { URDATAD (UCNUM,   kdm_unit[n][0].cnum, 10, 5, 0, RQ_NUMDR, 0, "ctrl number, units 0 to 3") }, \
+    { URDATAD (PKTQ,    kdm_unit[n][0].pktq, 10, 5, 0, RQ_NUMDR, 0, "packet queue, units 0 to 3") }, \
+    { URDATAD (UFLG,    kdm_unit[n][0].uf,  DEV_RDX, 16, 0, RQ_NUMDR, 0, "unit flags, units 0 to 3") }, \
+    { URDATA  (CAPAC,   kdm_unit[n][0].capac, 10, T_ADDR_W, 0, RQ_NUMDR, PV_LEFT | REG_HRO) }, \
+    { URDATAD (PLUG,    kdm_unit[n][0].unit_plug, 10, 32, 0, RQ_NUMDR, PV_LEFT | REG_RO, "unit plug value, units 0 to 3") }, \
+    { HRDATAD (XBER,    kdm_x[n].xn.xber,  32, "XMI bus error register") }, \
+    { HRDATAD (XFADR,   kdm_x[n].xn.xfadr, 32, "XMI failing address register") }, \
+    { HRDATAD (IDEST,   kdm_x[n].idest,    20, "interrupt destination (+48): <19:16> level, <15:0> CPUs") }, \
+    { GRDATA  (NODE,    kdm_dib[n].ba,     DEV_RDX, 4, 0), REG_HRO }, \
+    { NULL }
+
+REG kdm_reg0[] = { KDM_REGS (0) };
+REG kdm_reg1[] = { KDM_REGS (1) };
+REG kdm_reg2[] = { KDM_REGS (2) };
+REG kdm_reg3[] = { KDM_REGS (3) };
+
+#define KDM_DEV(nm,n,r) \
+    { nm, kdm_unit[n], r, rq_mod, \
+      RQ_MAXDR + 2, DEV_RDX, T_ADDR_W, 2, DEV_RDX, 16, \
+      NULL, NULL, &kdm_reset, \
+      &rq_boot, &rq_attach, &rq_detach, \
+      &kdm_dib[n], DEV_DISABLE | DEV_DIS | DEV_DEBUG | DEV_DISK | DEV_SECTORS, \
+      0, rq_debug, NULL, NULL, &rq_help, NULL, NULL, \
+      &rq_description }
+
+DEVICE kdm_dev[RQ_KDM_NUM] = {
+    KDM_DEV ("KDM",  0, kdm_reg0),
+    KDM_DEV ("KDMB", 1, kdm_reg1),
+    KDM_DEV ("KDMC", 2, kdm_reg2),
+    KDM_DEV ("KDMD", 3, kdm_reg3)
+    };
+
+static int32 kdm_idx (XMI_NODE *xn)
+{
+return (int32) ((KDM_CTX *) xn->ctx - kdm_x);
+}
+
+static int32 kdm_node (int32 k)
+{
+return (int32) (kdm_dib[k].ba & 0xF);
+}
+
+/* Interrupts: the XMI INTR levels a KDM70 requests of the CPU at XMI node
+   cpu, and the IDENT (vector) at IPL 14 + l.  The KDM70s answer in the
+   order of their node IDs (decided by Claude). */
+
+static int32 kdm_level (int32 k)                        /* 0-3, -1 = none */
+{
+int32 l, m = (int32) ((kdm_x[k].idest >> KDM_IDEST_V_LVL) & 0xF);
+
+if (m == 0)
+    return KDM_IPL_DEF - IPL_HMIN;
+for (l = 3; l >= 0; l--) {
+    if ((m >> l) & 1)
+        return l;
+    }
+return -1;
+}
+
+static t_bool kdm_requests (int32 k, int32 cpu, int32 l)
+{
+return kdm_ctx[k].irq && !(kdm_dev[k].flags & DEV_DIS) &&
+       ((kdm_x[k].idest >> cpu) & 1) && (kdm_level (k) == l);
+}
+
+int32 kdm_int_levels (int32 cpu)
+{
+int32 k, l, m = 0;
+
+for (k = 0; k < RQ_KDM_NUM; k++) {
+    for (l = 0; l < 4; l++) {
+        if (kdm_requests (k, cpu, l))
+            m = m | (1 << l);
+        }
+    }
+return m;
+}
+
+int32 kdm_vector (int32 cpu, int32 l)
+{
+int32 k, n, best = -1;
+uint32 vec;
+
+for (k = 0; k < RQ_KDM_NUM; k++) {                      /* lowest node first */
+    if (kdm_requests (k, cpu, l) &&
+        ((best < 0) || (kdm_node (k) < kdm_node (best))))
+        best = k;
+    }
+if (best < 0)
+    return 0;                                           /* passive release */
+rq_clrint (&kdm_ctx[best]);
+vec = (kdm_ctx[best].s1dat & SA_S1H_VEC) << 2;
+n = kdm_node (best);
+sim_debug (DBG_REQ, &kdm_dev[best], "interrupt acknowledge (XMI node %X, IPL %X, CPU %X), vector %03X\n",
+           n, l + IPL_HMIN, cpu, vec);
+return (int32) vec;
+}
+
+void kdm_update_int (MSC *cp)                           /* (requests are polled */
+{                                                       /* by eval_int) */
+sim_debug (DBG_TRC, rq_devmap[cp->cnum], "kdm_update_int: irq %d\n", cp->irq);
+}
+
+/* XMI node registers (other than XDEV, XBER, XFADR: vax_xmi.c) */
+
+static t_bool kdm_xmi_rd (XMI_NODE *xn, uint32 ofs, uint32 *val)
+{
+int32 k = kdm_idx (xn);
+
+switch (ofs) {
+
+    case KOFM_XCOMM:
+    case KOFM_R2C:
+    case KOFM_R4C:
+        *val = 0;
+        break;
+
+    case KOFM_IP:                                       /* a read polls */
+        *val = 0;
+        if (!sim_is_running)                            /* (not EXAMINE XMI) */
+            break;
+        rq_ip_read (RQ_KDM_CIDX + k);
+        break;
+
+    case KOFM_SA:
+        *val = kdm_ctx[k].sa & 0xFFFF;
+        break;
+
+    case KOFM_IDEST:
+        *val = kdm_x[k].idest;
+        break;
+
+    default:
+        return FALSE;                                   /* NO ACK */
+        }
+sim_debug (DBG_REG, &kdm_dev[k], "kdm_rd (+%02X) = %08X\n", ofs, *val);
+return TRUE;
+}
+
+static t_bool kdm_xmi_wr (XMI_NODE *xn, uint32 ofs, uint32 val, int32 lnt)
+{
+int32 k = kdm_idx (xn);
+uint32 vmask = xmi_wr_vmask;                            /* the bytes written */
+
+sim_debug (DBG_REG, &kdm_dev[k], "kdm_wr (+%02X, mask %08X) = %08X\n", ofs, vmask, val);
+switch (ofs) {
+
+    case KOFM_XCOMM:
+    case KOFM_R2C:
+    case KOFM_R4C:
+        break;
+
+    case KOFM_IP:
+        if ((vmask & 0xFFFF) == 0)                      /* upper half (+42): */
+            break;                                      /* ignored */
+        if ((val & 0xFFFF) == 0)                        /* 0: poll */
+            rq_ip_read (RQ_KDM_CIDX + k);
+        else {                                          /* else initialize */
+            sim_debug (DBG_INI, &kdm_dev[k], "IP write %04X: initialization\n", val & 0xFFFF);
+            kdm_ctx[k].ctype = KDM70_CTYPE;
+            rq_reset (&kdm_dev[k]);
+            }
+        break;
+
+    case KOFM_SA:
+        if (vmask & 0xFFFF)                             /* <15:0> */
+            rq_sa_write (RQ_KDM_CIDX + k, (int32) (val & 0xFFFF));
+        break;
+
+    case KOFM_IDEST:
+        kdm_x[k].idest = ((kdm_x[k].idest & ~vmask) | (val & vmask)) & KDM_IDEST_RW;
+        sim_debug (DBG_INI, &kdm_dev[k], "interrupt destination %05X: CPUs %04X, IPL %X\n",
+                   kdm_x[k].idest, kdm_x[k].idest & 0xFFFF, kdm_level (k) + IPL_HMIN);
+        break;
+
+    default:
+        return FALSE;                                   /* NO ACK */
+        }
+return TRUE;
+}
+
+/* Node reset (XBER NRST): the self-test passes at once (STF stays clear),
+   then the port is uninitialized (step 1); IDEST cleared (decided by
+   Claude: PUDRIVER writes it after each reset) */
+
+static void kdm_node_reset (int32 k, const char *why)
+{
+sim_debug (DBG_INI, &kdm_dev[k], "node reset (%s)\n", why);
+kdm_x[k].xn.xber = kdm_x[k].xn.xber & XBER_NHALT;       /* NRST done, errors gone */
+kdm_x[k].xn.xfadr = 0;
+kdm_x[k].idest = 0;
+kdm_ctx[k].ctype = KDM70_CTYPE;
+rq_reset (&kdm_dev[k]);
+}
+
+static void kdm_xmi_ctl (XMI_NODE *xn, uint32 bit)
+{
+int32 k = kdm_idx (xn);
+
+if (bit == XBER_NRST)
+    kdm_node_reset (k, "XBER NRST");
+else
+    sim_debug (DBG_INI, &kdm_dev[k], "XBER NHALT set (no effect)\n");
+}
+
+static void kdm_xn_init (int32 k)
+{
+KDM_CTX *x = &kdm_x[k];
+
+x->xn.name = "KDM70";
+x->xn.dev = &kdm_dev[k];
+x->xn.xdev = KDM_XDEV;
+x->xn.xber_impl = KDM_XBER_IMPL;
+x->xn.cmdr = TRUE;
+x->xn.rd = &kdm_xmi_rd;
+x->xn.wr = &kdm_xmi_wr;
+x->xn.ctl = &kdm_xmi_ctl;
+x->xn.nses = NULL;
+x->xn.ctx = x;
+}
+
+/* Device reset (power-up, RESET): as after a node reset */
+
+t_stat kdm_reset (DEVICE *dptr)
+{
+int32 k = (int32) (dptr - kdm_dev);
+
+kdm_xn_init (k);
+kdm_x[k].xn.xber = 0;
+kdm_x[k].xn.xfadr = 0;
+kdm_x[k].idest = 0;
+kdm_ctx[k].cnum = RQ_KDM_CIDX + k;
+kdm_ctx[k].ctype = KDM70_CTYPE;
+return rq_reset (dptr);
+}
+
+/* The enabled KDM70s into the XMI node table (the system's build_dib_tab,
+   after the CPUs, memories and DWMBAs): the node of the processor module,
+   and the next slot free for the SI module */
+
+t_stat kdm_build_tab (void)
+{
+int32 k, j, n;
+t_stat r;
+
+for (k = 0; k < RQ_KDM_NUM; k++) {
+    if (kdm_dev[k].flags & DEV_DIS)
+        continue;
+    if (kdm_x[k].xn.rd == NULL)                         /* before its first reset */
+        kdm_xn_init (k);
+    n = kdm_node (k);
+    if ((r = xmi_add_node (&kdm_x[k].xn, n)) != SCPE_OK)
+        return sim_messagef (r, "%s: the KDM70 needs XMI node %X (SET %s NODE=n)\n",
+                             kdm_dev[k].name, n, kdm_dev[k].name);
+    }
+for (k = 0; k < RQ_KDM_NUM; k++) {                      /* the SI modules' slots */
+    if (kdm_dev[k].flags & DEV_DIS)
+        continue;
+    n = kdm_node (k) + 1;
+    if (xmi_tab[n] != NULL)
+        return sim_messagef (SCPE_STOP, "%s: the KDM70's SI module needs XMI slot %X, which %s uses (SET %s NODE=n)\n",
+                             kdm_dev[k].name, n, xmi_tab[n]->name, kdm_dev[k].name);
+    for (j = 0; j < RQ_KDM_NUM; j++) {
+        if ((j != k) && !(kdm_dev[j].flags & DEV_DIS) && (kdm_node (j) + 1 == n))
+            return sim_messagef (SCPE_STOP, "%s and %s: both KDM70s at XMI node %X\n",
+                                 kdm_dev[k].name, kdm_dev[j].name, kdm_node (k));
+        }
+    }
+return SCPE_OK;
+}
+
+/* SET KDMx NODE=n: the processor module's slot, 1-D (the SI module takes
+   the next one) */
+
+t_stat kdm_set_node (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+int32 k = uptr->cnum - RQ_KDM_CIDX;
+t_stat r;
+uint32 n;
+
+if ((k < 0) || (k >= RQ_KDM_NUM))
+    return SCPE_IERR;
+if ((cptr == NULL) || (*cptr == 0))
+    return sim_messagef (SCPE_ARG, "%s: NODE=n expected (XMI node 1-D)\n", kdm_dev[k].name);
+n = (uint32) get_uint (cptr, 16, 0xD, &r);
+if ((r != SCPE_OK) || (n < 1))
+    return sim_messagef (SCPE_ARG, "%s: the XMI node is 1 to D (the SI module takes the next slot)\n",
+                         kdm_dev[k].name);
+kdm_dib[k].ba = n;
+return SCPE_OK;
+}
+
+void kdm_help_intro (FILE *st)
+{
+fprintf (st, "KDM70 XMI MSCP Disk Controller (KDM, KDMB, KDMC, KDMD)\n\n");
+fprintf (st, "The KDM70 is the disk and tape controller of the XMI: one XMI node (device\n");
+fprintf (st, "type 0C22) whose processor module is in the node's slot and whose SI module\n");
+fprintf (st, "takes the next slot.  It has eight SDI/STI ports; here only disks are\n");
+fprintf (st, "simulated (RA81 by default; the tape side is not).  The four KDM70s are\n");
+fprintf (st, "disabled by default; their default XMI nodes are B, 3, 5 and 7:\n\n");
+fprintf (st, "   sim> SET CPU VMB=vmb.exe     (VMS V5.5's [SYSEXE]VMB.EXE)\n");
+fprintf (st, "   sim> SET KDM ENABLED\n");
+fprintf (st, "   sim> SET KDM NODE=B          (XMI node 1-D; slot C must be free)\n");
+fprintf (st, "   sim> ATTACH KDM0 vms.dsk\n");
+fprintf (st, "   sim> BOOT KDM0\n\n");
+fprintf (st, "BOOT KDMn starts VMB with the KDM70 boot code (R0 = 43, BTD$K_KDM70) and the\n");
+fprintf (st, "KDM70's XMI node in R1<7:4>.  SIMH's built-in VMB has no KDM70 boot code, so\n");
+fprintf (st, "BOOT needs SET CPU VMB=file with the VMB.EXE of VMS V5.5 or later.  VMS names\n");
+fprintf (st, "the port PUAn and the disks DUAn (DUBn ... when other MSCP ports are\n");
+fprintf (st, "configured first).  The KDM70 interrupts the CPUs that VMS names in its\n");
+fprintf (st, "register +48 (EXAMINE KDM IDEST).  SET KDM DEBUG=REG traces its node\n");
+fprintf (st, "registers, DEBUG=INIT the initialization, DEBUG=REQ the interrupts and\n");
+fprintf (st, "packets.\n\n");
+}
+
+#endif /* RQ_KDM */

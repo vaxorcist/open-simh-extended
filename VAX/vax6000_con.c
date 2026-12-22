@@ -23,6 +23,9 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    BOOT KDMn (KDM70s): R0 = 43 (BTD$K_KDM70), R1<7:4> =
+                        XMI node; needs SET CPU VMB=file (the built-in VMB
+                        has no KDM70 boot code)
    22-Dec-2026  Ulli    VAX 6500: SIMH's built-in VMB sees a KA64A SID at
                         its SID read and RCSR; VAX 6600: BOOT needs VMB.EXE
    22-Dec-2026  Ulli    VAX 6400 CCA (EK-640EB-TM-002 figure 3-31, table
@@ -129,6 +132,10 @@ struct boot_dev {
 
 static struct boot_dev boot_tab[] = {
     { "KDB", BOOT_BDA, 0 },                             /* KDB50: VAXBI node in R1 */
+    { "KDM", BOOT_KDM70, 0 },                           /* KDM70s: XMI node in */
+    { "KDMB", BOOT_KDM70, 0 },                          /* R1<7:4> (VMB) */
+    { "KDMC", BOOT_KDM70, 0 },
+    { "KDMD", BOOT_KDM70, 0 },
     { "RQ", BOOT_UDA, 1 << 24 },                        /* UDA50 behind the DWBUA */
     { "RQB", BOOT_UDA, 1 << 24 },
     { "RQC", BOOT_UDA, 1 << 24 },
@@ -405,6 +412,10 @@ for (i = 0; boot_tab[i].name != NULL; i++) {
             R[1] = con_bi_r1 ((int32) (dibp->ba & BI_NEXUS_MASK));
             R[2] = 0;
             }
+        else if (boot_tab[i].code == BOOT_KDM70) {      /* KDM70: its XMI node */
+            R[1] = (int32) ((dibp->ba & 0xF) << 4);     /* (VMB: node space at */
+            R[2] = 0;                                   /* 2180 0000 + 8 0000 * */
+            }                                           /* R1<7:4>) */
         else {                                          /* behind the DWBUA */
             R[1] = con_bi_r1 (uba_node ());
             R[2] = boot_tab[i].let | (dibp->ba & UBADDRMASK);
@@ -425,6 +436,9 @@ t_stat cpu_boot (int32 unitno, DEVICE *dptr)
 t_stat r;
 int32 node;
 
+if ((R[0] == BOOT_KDM70) && (vmb_file[0] == 0))         /* built-in VMB: no KDM70 */
+    return sim_messagef (SCPE_NOFNC, "SIMH's built-in VMB has no KDM70 boot code: SET CPU VMB=file with the\n"
+                         "VMB.EXE of a VMS disk (VMS V5.5 or later; [SYSEXE]VMB.EXE) first\n");
 if (sys_ka66a && (vmb_file[0] == 0))                    /* built-in VMB: no KA66A */
     return sim_messagef (SCPE_NOFNC, "SIMH's built-in VMB does not know the KA66A: SET CPU VMB=file with the\n"
                          "VMB.EXE of a VMS disk (VMS V5.5 or later; [SYSEXE]VMB.EXE) first\n");
@@ -672,7 +686,8 @@ fprintf (st, "The VAX 6000 has no console ROM image; SIMH does what the KA62A co
 fprintf (st, "does to boot VMS:\n\n");
 fprintf (st, "   sim> BOOT KDB0                      the KDB50's unit 0\n");
 fprintf (st, "   sim> BOOT KDB0/R5:1                 conversational boot (VMS SYSBOOT>)\n");
-fprintf (st, "   sim> BOOT RQ0                       a UDA50 disk behind the DWBUA\n\n");
+fprintf (st, "   sim> BOOT RQ0                       a UDA50 disk behind the DWBUA\n");
+fprintf (st, "   sim> BOOT KDM0                      a KDM70's unit 0 (needs SET CPU VMB=file)\n\n");
 fprintf (st, "BOOT builds the console communications area (CCA) and the memory\n");
 fprintf (st, "bitmap at the top of memory, sets R0-R5 and R7 (the CCA) as the console\n");
 fprintf (st, "does, and starts VMB at 200: SIMH's built-in VMB, or a VMB.EXE copied\n");

@@ -29,6 +29,9 @@
    nvr          KA62A SSC battery RAM
    eeprom       KA62A EEPROM
 
+   22-Dec-2026  Ulli    KDM70s: their XMI INTRs in eval_int and get_vector
+                        (kdm_int_levels, kdm_vector) and their XMI nodes in
+                        build_dib_tab (kdm_build_tab; pdp11_rq.c)
    22-Dec-2026  Ulli    VAX 6510-6560 (KA65A) and 6610-6660 (KA66A, the NVAX
                         part in vax6000_ka66.c): XMI-2 node registers, KA65A
                         DAL registers and MAXMI RAM, E-space PCERR/XFAER0,
@@ -474,7 +477,8 @@ DEVICE eep_dev = {
    IPL 17-14    cpu_int_req: interval timer and IP IVINTR at 16, console
                 and SSC timers at 15; the XMI INTRs of the DWMBAs whose
                 BIDR names this CPU (vax6000_xbi.c), after the CPU's own
-                sources of the same level
+                sources of the same level; then those of the KDM70s whose
+                register +48 names this CPU (pdp11_rq.c)
 */
 
 int32 eval_int (void)
@@ -495,7 +499,8 @@ if (hlt_pin)                                            /* hlt pin int */
 if ((ipl < IPL_MEMERR) && ka->memerr)                   /* hard error */
     return IPL_MEMERR;
 uba_eval_int ();                                        /* DWBUA requests */
-xl = xbi_int_levels (ka->node);                         /* XMI INTRs of the DWMBAs */
+xl = xbi_int_levels (ka->node) |                        /* XMI INTRs of the DWMBAs */
+     kdm_int_levels (ka->node);                         /* and the KDM70s */
 for (i = IPL_HMAX; i >= IPL_HMIN; i--) {                /* chk hwre int */
     if (i <= ipl)                                       /* at ipl? no int */
         return 0;
@@ -554,6 +559,8 @@ if ((l == IPL_TMR1) && (CIR[l] & INT_TMR1)) {       /* SSC timer 1 */
     }
 if (xbi_int_levels (ka->node) & (1 << l))               /* a DWMBA's XMI INTR */
     return xbi_vector (ka->node, l);
+if (kdm_int_levels (ka->node) & (1 << l))               /* a KDM70's XMI INTR */
+    return kdm_vector (ka->node, l);
 return 0;                                               /* passive release */
 }
 
@@ -1587,7 +1594,8 @@ ka62a[cpu].conpsl = (psl & 0xFFFF00FF) | code;
 }
 
 /* Build the device tables: the VAXBI nodes and the DWBUA's Unibus
-   devices, then the XMI nodes (the KA62A, the MS62A modules, the DWMBAs);
+   devices, then the XMI nodes (the KA62A, the MS62A modules, the DWMBAs,
+   the KDM70s);
    then the VAXBI configuration rules */
 
 t_stat build_dib_tab (void)
@@ -1625,6 +1633,8 @@ for (c = 0; c < KA_NCPU; c++) {                         /* the model's CPUs */
 if ((r = mem_build_tab ()) != SCPE_OK)
     return r;
 if ((r = xbi_build_tab ()) != SCPE_OK)                  /* DWMBAs */
+    return r;
+if ((r = kdm_build_tab ()) != SCPE_OK)                  /* KDM70s */
     return r;
 return bi_count_rules ("");
 }
