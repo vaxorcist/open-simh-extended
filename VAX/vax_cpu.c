@@ -25,6 +25,10 @@
 
    cpu          VAX central processor
 
+   22-Dec-26    Ulli    VAX vector instructions: reserved instruction fault
+                        unless the system has a vector processor (VAX_VEC,
+                        VEC_PRESENT), else executed by vec_op; vector
+                        processor disabled fault (SCB 68)
    02-Dec-26    Ulli    VAX 8200: passive release through SCB vector 0
                         (VEC_PASSREL), KA820 cache-off instruction fetch
    09-Nov-26    Ulli    Register STRSHIFT: string instructions count one
@@ -698,6 +702,7 @@ else if (abortval < 0) {                                /* mm or rsrv or int */
     case SCB_RESIN:                                     /* rsrv inst fault */
     case SCB_RESAD:                                     /* rsrv addr fault */
     case SCB_RESOP:                                     /* rsrv opnd fault */
+    case SCB_VPDIS:                                     /* vector proc disabled */
         if (in_ie)                                      /* in exc? panic */
             ABORT (STOP_INIE);
         cc = intexc (-abortval, cc, 0, IE_EXC);         /* take exception */
@@ -914,6 +919,12 @@ for ( ;; ) {
         (DR_GETIGRP(numspec) == DR_GETIGRP(IG_RSVD)))   /* explicit reserved instruction? */
         RSVD_INST_FAULT(opc);
 #endif
+    if (DR_GETIGRP(numspec) == DR_GETIGRP(IG_VECTR)) {  /* vector instruction? */
+#if defined (VAX_VEC)                                   /* reserved instruction */
+        if (!VEC_PRESENT)                               /* unless a vector */
+#endif                                                  /* processor is there */
+            RSVD_INST_FAULT(opc);                       /* (before any operand */
+        }                                               /* is evaluated) */
 #if defined(VAX_610)
     /* 
      * This case is formally UNPREDICTABLE, but it is how the MicroVAX I 
@@ -3348,6 +3359,35 @@ for ( ;; ) {
             cc = cc & CC_MASK;                          /* mask off flag */
             }
         break;
+
+/* Vector instructions (only reached with a vector processor, see above);
+   they do not change the condition codes */
+
+#if defined (VAX_VEC)
+    case MFVP:
+        r = vec_op (opc, opnd, acc);
+        WRITE_L (r);
+        break;
+
+    case VLDL: case VGATHL: case VLDQ: case VGATHQ:
+    case VSTL: case VSCATL: case VSTQ: case VSCATQ:
+    case VVADDL: case VSADDL: case VVADDG: case VSADDG:
+    case VVADDF: case VSADDF: case VVADDD: case VSADDD:
+    case VVSUBL: case VSSUBL: case VVSUBG: case VSSUBG:
+    case VVSUBF: case VSSUBF: case VVSUBD: case VSSUBD:
+    case VVMULL: case VSMULL: case VVMULG: case VSMULG:
+    case VVMULF: case VSMULF: case VVMULD: case VSMULD:
+    case VSYNC: case MTVP: case VVDIVG: case VSDIVG:
+    case VVDIVF: case VSDIVF: case VVDIVD: case VSDIVD:
+    case VVCMPL: case VSCMPL: case VVCMPG: case VSCMPG:
+    case VVCMPF: case VSCMPF: case VVCMPD: case VSCMPD:
+    case VVBISL: case VSBISL: case VVBICL: case VSBICL:
+    case VVSRLL: case VSSRLL: case VVSLLL: case VSSLLL:
+    case VVXORL: case VSXORL:
+    case VVCVT: case IOTA: case VVMERGE: case VSMERGE:
+        vec_op (opc, opnd, acc);
+        break;
+#endif
 
     default:
         RSVD_INST_FAULT(opc);
