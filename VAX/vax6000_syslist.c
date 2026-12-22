@@ -25,6 +25,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    WTC: the KA66A's watch chip (VAX 6600)
    22-Dec-2026  Ulli    VEC: the FV64A vector processors (VAX 6400)
    22-Dec-2026  Ulli    Phase 6: DMB32, DEBNA (VAXBI nodes) and the Unibus
                         devices of the 8800 behind the DWBUA
@@ -49,6 +50,7 @@ extern DEVICE xmi_dev;
 extern DEVICE ka_dev;
 extern DEVICE nvr_dev;
 extern DEVICE eep_dev;
+extern DEVICE wtc_dev;
 extern DEVICE mem_dev;
 extern DEVICE clk_dev;
 extern DEVICE tti_dev, tto_dev;
@@ -72,6 +74,7 @@ DEVICE *sim_devices[] = {
     &vec_dev,                                   /* FV64A vector processors */
     &nvr_dev,                                   /* SSC battery RAM */
     &eep_dev,                                   /* EEPROM */
+    &wtc_dev,                                           /* KA66A watch chip */
     &mem_dev,                                   /* MS62A memory modules */
     &clk_dev,                                   /* interval timer, TODR */
     &tti_dev,                                   /* console terminal */

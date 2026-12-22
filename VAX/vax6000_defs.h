@@ -25,6 +25,9 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    VAX 6500/6600: sys_ka65a, sys_ka66a, SYS_XMI2, MS65A
+                        memory up to 512 MB, MT_MAX for the NVAX, their ROM
+                        and EEPROM addresses
    22-Dec-2026  Ulli    FV64A vector processors (VAX 6400): VAX_VEC, VEC_NUM,
                         VEC_PRESENT, ACCS_VECTOR, sys_nvec, SET CPU VECTOR,
                         mem_slots (ncpu, nvec), ka_proc_node
@@ -104,8 +107,12 @@
 #define MT_CONPC        42                              /* SAVPC */
 #define MT_CONPSL       43                              /* SAVPSL */
 #define MT_IORESET      55
-#define MT_MAX          (sys_ka64a? 0x9F: 63)           /* last valid IPR (KA64A: */
-                                                        /* to the vector IPRs, 9F) */
+#define MT_MAX          (sys_ka66a? 0x01FFFFFF: (sys_ka64a? 0x9F: 63)) /* last */
+                                                        /* valid IPR (KA64A: to the */
+                                                        /* vector IPRs, 9F; KA66A: the */
+                                                        /* NVAX's cache tag IPRs, */
+                                                        /* 0100 0000-01FF FFFF, */
+                                                        /* EK-660EA-TM-001 2.7.1) */
 
 /* Memory system error register, cache disable register (CVAX) */
 
@@ -126,7 +133,9 @@
 #define KA_NCPU         (sys_model + 1)                 /* CPUs of the model */
 extern int32 sys_model;
 extern int32 sys_ka62b;                                 /* 1: VAX 6300, KA62B CPUs */
-extern int32 sys_ka64a;                                 /* 1: VAX 6400, KA64A CPUs */
+extern int32 sys_ka64a;
+extern int32 sys_ka65a;                                 /* 1: VAX 6500, KA65A CPUs */
+extern int32 sys_ka66a;                                 /* 1: VAX 6600, KA66A CPUs */                                 /* 1: VAX 6400, KA64A CPUs */
 extern int32 sys_nvec;                                  /* FV64A vector processors */
 extern void ka64_eep_init (void);
 extern t_bool ka_proc_node (int32 node, int32 ncpu, int32 nvec); /* CPU or FV64A */
@@ -150,13 +159,19 @@ extern t_bool ka_proc_node (int32 node, int32 ncpu, int32 nvec); /* CPU or FV64A
 extern t_bool vec_ok (void);
 #define VEC_PRESENT     vec_ok ()
 
-/* Memory: MS62A modules of 32 MB, up to 8 (256 MB, figure 1-6) */
+/* Memory: MS62A modules of 32 MB, up to 8 (256 MB, figure 1-6); on the
+   XMI-2 models (VAX 6500, 6600) MS65A modules of 64 MB (MS65A-CA; a last
+   32 MB one is an MS65A-BA), up to 8 (512 MB, all that 30-bit physical
+   addresses reach) */
 
 #define MS62A_SIZE      (1u << 25)                      /* 32 MB per module */
-#define MEM_NUM         8                               /* MS62A modules */
-#define MAXMEMWIDTH     28                              /* 256 MB */
+#define MS65A_SIZE      (1u << 26)                      /* 64 MB per module */
+#define SYS_XMI2        (sys_ka65a || sys_ka66a)        /* XMI-2 model: MS65A */
+#define MEM_MOD_SIZE    (SYS_XMI2? MS65A_SIZE: MS62A_SIZE) /* module size */
+#define MEM_NUM         8                               /* memory modules */
+#define MAXMEMWIDTH     29                              /* 512 MB (XMI-2) */
 #define MAXMEMSIZE      (1 << MAXMEMWIDTH)
-#define MAXMEMWIDTH_X   28                              /* no extended memory */
+#define MAXMEMWIDTH_X   29                              /* no extended memory */
 #define MAXMEMSIZE_X    (1 << MAXMEMWIDTH_X)
 #define INITMEMSIZE     (1 << 26)                       /* 64 MB: two modules */
 #define MEMSIZE         (cpu_unit.capac)
@@ -169,13 +184,17 @@ extern t_bool vec_ok (void);
                         { UNIT_MSIZE, (6u << 25), NULL, "192M", &ka_set_size, NULL, NULL, "Set Memory to 192M bytes (six MS62A)" },      \
                         { UNIT_MSIZE, (7u << 25), NULL, "224M", &ka_set_size, NULL, NULL, "Set Memory to 224M bytes (seven MS62A)" },    \
                         { UNIT_MSIZE, (8u << 25), NULL, "256M", &ka_set_size, NULL, NULL, "Set Memory to 256M bytes (eight MS62A)" },    \
+                        { UNIT_MSIZE, (5u << 26), NULL, "320M", &ka_set_size, NULL, NULL, "Set Memory to 320M bytes (five MS65A, 6500/6600)" },  \
+                        { UNIT_MSIZE, (6u << 26), NULL, "384M", &ka_set_size, NULL, NULL, "Set Memory to 384M bytes (six MS65A, 6500/6600)" },   \
+                        { UNIT_MSIZE, (7u << 26), NULL, "448M", &ka_set_size, NULL, NULL, "Set Memory to 448M bytes (seven MS65A, 6500/6600)" }, \
+                        { UNIT_MSIZE, (8u << 26), NULL, "512M", &ka_set_size, NULL, NULL, "Set Memory to 512M bytes (eight MS65A, 6500/6600)" }, \
                         { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
 extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
 extern t_stat ka_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 extern t_stat cpu_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 extern int32 mem_slots (int32 ncpu, int32 nvec);        /* MS62A slots beside the */
                                                         /* processors */
-#define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={62n0|63n0|64n0}",               \
+#define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={62n0|63n0|64n0|65n0|66n0}",               \
                               &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
                             { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \
                               &cpu_set_vmb, &cpu_show_vmb, NULL, "Set/Display the VMB used by BOOT" }, \
@@ -195,13 +214,20 @@ extern t_stat cpu_show_serial (FILE *st, UNIT *uptr, int32 val, CONST void *desc
 #define CSR1BASE        0x20000000                      /* CSR1 */
 #define ROMBASE         0x20040000                      /* console ROM */
 #define ROMAWIDTH       18                              /* 256 KB */
-#define ROMSIZE         (1u << ROMAWIDTH)
+#define ROMSIZE         (sys_ka65a? 0x60000u: (1u << ROMAWIDTH)) /* KA65A: */
+                                                        /* 384 KB (EK-650EA-HR-001 */
+                                                        /* table 4-3) */
 #define ROMBASE2        0x200C0000                      /* the ROM, not halt protected */
 #define SYSTYPE_OFS     4                               /* SYSTYPE: ROM + 4 */
-#define EEPBASE         0x20080000                      /* EEPROM */
+#define EEPBASE_62A     0x20080000                      /* EEPROM */
+#define EEPBASE         (sys_ka65a? 0x200A0000: (sys_ka66a? 0x200C0000: EEPBASE_62A))
+                                                        /* (KA65A: E00A 0000, KA66A: */
+                                                        /* E00C 0000) */
 #define EEPAWIDTH       15                              /* 32 KB */
 #define EEPSIZE         (1u << EEPAWIDTH)
-#define EEPBASE2        0x20100000                      /* the EEPROM, not halt protected */
+#define EEPBASE2        (sys_ka65a? 0x20120000: (sys_ka66a? 0x20160000: 0x20100000))
+                                                        /* the EEPROM, not */
+                                                        /* halt protected */
 #define SSCBASE         0x20140000                      /* SSC registers */
 #define SSCSIZE         (sys_ka64a? 0x200: 0x150)       /* KA64A RSSC: timers at */
                                                         /* + 160, ICR at + 1F8 */

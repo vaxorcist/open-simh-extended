@@ -29,6 +29,11 @@
    nvr          KA62A SSC battery RAM
    eeprom       KA62A EEPROM
 
+   22-Dec-2026  Ulli    VAX 6510-6560 (KA65A) and 6610-6660 (KA66A, the NVAX
+                        part in vax6000_ka66.c): XMI-2 node registers, KA65A
+                        DAL registers and MAXMI RAM, E-space PCERR/XFAER0,
+                        layout again after RESTORE (known issue 229), more
+                        CPU 0 registers in SAVE files
    22-Dec-2026  Ulli    FV64A vector processors: SET CPU VECTOR=0|1|2, the
                         processors' XMI nodes (ka_lay_cpu, ka_lay_vec,
                         ka_proc_node), ACCS<0>, the vector IPRs 90-9F to
@@ -151,6 +156,12 @@
 
 #define CSR1SIZE        0x40000
 
+/* KA65A DAL registers and MAXMI RAM (E100 0000 = 2100 0000 in 30-bit mode) */
+
+#define KA65_DALBASE    0x21000000                      /* DCSR */
+#define KA65_MAXMI_OFS  0x8000                          /* MAXMI RAM */
+#define KA65_MAXMI_SIZE 0x2000                          /* 8 KB */
+
 /* SYSTYPE (3-72) */
 
 #define SYSTYPE_KA62A   0x02000000                      /* <31:24> = 02 */
@@ -166,6 +177,16 @@
 #define KA64A_XREV      0x0007                          /* revision (EK-624EA-MG-001) */
 #define RIGEL_SID       (11 << 24)                      /* SID <31:24>: Rigel */
 #define RIGEL_UREV      1                               /* microcode revision */
+#define XDEV_KA65A      0x8080                          /* KA65A device type */
+#define KA65A_XREV      0x0006                          /* and revision (SHOW */
+                                                        /* CONFIGURATION examples) */
+#define MARIAH_SID      (0x12 << 24)                    /* SID <31:24>: KA65A (VMS */
+                                                        /* V5.5 SYSBOOT: type 12 */
+                                                        /* loads SYSLOA1202) */
+#define XDEV_KA66A      0x8087                          /* KA66A device type and */
+#define KA66A_XREV      0x0006                          /* revision (examples) */
+#define MARIAH_UREV     3                               /* microcode revision (VMS: */
+                                                        /* above 2 sets a flag) */
 #define SYSTYPE_DEF     (SYSTYPE_KA62A | 0x00400101)    /* console 4.0, 6200, */
                                                         /* license 1 */
 
@@ -205,6 +226,12 @@ typedef struct {
     uint32      rcsr;                                   /* KA64A: RCSR (node + 10) */
     uint32      accs;                                   /* KA64A: ACCS (IPR 28) */
     uint32      cipr[16];                               /* KA64A: cache IPRs 70-7F */
+    uint32      nscsr;                                  /* KA65A: NSCSR (node + 1C) */
+    uint32      xcr0;                                   /* KA65A: XCR0 (+ 24) */
+    uint32      xfaer;                                  /* KA65A: XFAER0 (+ 2C) */
+    uint32      xbeer;                                  /* KA65A: XBEER0 (+ 34) */
+    uint32      dcsr;                                   /* KA65A: DCSR (2100 0000) */
+    uint32      maxmi[KA65_MAXMI_SIZE >> 2];            /* KA65A: MAXMI RAM */
     } KA_CTX;
 
 KA_CTX ka62a[KA_NUM];
@@ -220,6 +247,20 @@ int32 cpu_int_req[KA_NUM][IPL_HLVL] = { { 0 } };                    /* the CPU's
 int32 sys_model = MOD_6210;
 int32 sys_ka62b = 0;                                    /* 1: KA62Bs (VAX 6300) */
 int32 sys_ka64a = 0;                                    /* 1: KA64As (VAX 6400) */
+                                                        /* or KA65As (6500) */
+int32 sys_ka65a = 0;                                    /* 1: KA65As (VAX 6500) */
+int32 sys_ka66a = 0;                                    /* 1: KA66As (VAX 6600, */
+                                                        /* vax6000_ka66.c) */
+extern t_bool ka66_ipr_rd (int32 rg, int32 *val);
+extern t_bool ka66_ipr_wr (int32 rg, int32 val);
+extern t_bool ka66_priv_rd (uint32 pa, int32 lnt, int32 *val);
+extern t_bool ka66_priv_wr (uint32 pa, int32 val, int32 lnt);
+extern void ka66_bus_err (uint32 pa, t_bool wr);
+extern int32 ka66_mchk (int32 p1, int32 p2, int32 opc, int32 cc, int32 delta);
+extern void ka66_reset (int32 c);
+extern uint32 ka66_ipr[KA_NUM][256];                    /* vax6000_ka66.c */
+extern t_bool con_vmb_old_sid (void);                   /* vax6000_con.c */
+extern t_bool con_vmb_old_rcsr (void);
 int32 sys_nvec = 0;                                     /* FV64A vector processors */
 static const char *ka_mod_name (void);
 static uint32 ka_mod_xdev (void);
@@ -264,6 +305,9 @@ static t_bool ka_xmi_rd (XMI_NODE *xn, uint32 ofs, uint32 *val);
 static t_bool ka_xmi_wr (XMI_NODE *xn, uint32 ofs, uint32 val, int32 lnt);
 static void ka_xmi_ctl (XMI_NODE *xn, uint32 bit);
 static void ka_ctx_init (int32 c);
+static void ka_vm_post (t_bool from_scp);
+static uint32 ka_config_sig (void);
+static uint32 ka_layout_sig = 0;                        /* configuration laid out */
 int32 tmr0_inta (void);
 int32 tmr1_inta (void);
 extern void uba_eval_int (void);                        /* vax820_uba.c */
@@ -306,6 +350,8 @@ REG ka_reg[] = {
     { DRDATAD (MODEL,   sys_model,           3, "number of CPUs - 1 (SET CPU MODEL)"), REG_HRO },
     { FLDATAD (KA62B,   sys_ka62b,  0,          "KA62B CPUs, VAX 6300 (SET CPU MODEL)"), REG_HRO },
     { FLDATAD (KA64A,   sys_ka64a,  0,          "KA64A CPUs, VAX 6400 (SET CPU MODEL)"), REG_HRO },
+    { FLDATAD (KA65A,   sys_ka65a,  0,          "KA65A CPUs, VAX 6500 (SET CPU MODEL)"), REG_HRO },
+    { FLDATAD (KA66A,   sys_ka66a,  0,          "KA66A CPUs, VAX 6600 (SET CPU MODEL)"), REG_HRO },
     { DRDATAD (NVEC,    sys_nvec,            2, "FV64A vector processors (SET CPU VECTOR)"), REG_HRO },
     { HRDATAD (CADR,    ka62a[0].cadr,       8, "cache disable register") },
     { HRDATAD (MSER,    ka62a[0].mser,       8, "memory system error register") },
@@ -313,6 +359,14 @@ REG ka_reg[] = {
     { HRDATAD (SAVPSL,  ka62a[0].conpsl,    32, "PSL at console halt") },
     { FLDATAD (MEMERRINT, ka62a[0].memerr,   0, "hard error (MEMERR) interrupt request, IPL 1D") },
     { HRDATAD (NODE,    ka62a[0].node,       4, "XMI node ID"), REG_RO },
+    { HRDATAD (ACCS,    ka62a[0].accs,      32, "KA64A/KA65A accelerator control/status (IPR 28)") },
+    { BRDATAD (CIPR,    ka62a[0].cipr,  16, 32, 16, "KA64A/KA65A cache IPRs 70-7F") },
+    { HRDATAD (NSCSR,   ka62a[0].nscsr,     32, "KA65A/KA66A NSCSR0 (node + 1C)") },
+    { HRDATAD (XCR0,    ka62a[0].xcr0,      32, "KA65A/KA66A XCR0 (node + 24)") },
+    { HRDATAD (XFAER0,  ka62a[0].xfaer,     32, "KA65A/KA66A XFAER0 (node + 2C)") },
+    { HRDATAD (XBEER0,  ka62a[0].xbeer,     32, "KA65A/KA66A XBEER0 (node + 34)") },
+    { HRDATAD (DCSR,    ka62a[0].dcsr,      32, "KA65A DAL diagnostic register (E100 0000)") },
+    { BRDATAD (NIPR,    ka66_ipr[0],    16, 32, KA_NUM * 256, "KA66A NVAX IPRs 00-FF that the model keeps, per CPU"), REG_HRO },
     { HRDATAD (IPL17,   cpu_int_req[0][3],  32, "IPL 17 interrupt flags of CPU 0's own devices"), REG_RO },
     { HRDATAD (IPL16,   cpu_int_req[0][2],  32, "IPL 16 interrupt flags of CPU 0's own devices"), REG_RO },
     { HRDATAD (IPL15,   cpu_int_req[0][1],  32, "IPL 15 interrupt flags of CPU 0's own devices"), REG_RO },
@@ -400,7 +454,7 @@ REG eep_reg[] = {
     };
 
 MTAB eep_mod[] = {
-    { MTAB_XTD|MTAB_VDV, 0, "ADDRESS", NULL, NULL, &show_mapped_addr, (void *) EEPBASE, "Display base address" },
+    { MTAB_XTD|MTAB_VDV, 0, "ADDRESS", NULL, NULL, &show_mapped_addr, (void *) EEPBASE_62A, "Display base address" },
     { 0 }
     };
 
@@ -535,8 +589,9 @@ if ((rg >= 0x70) && (rg <= 0x7F)) {                     /* cache registers */
     }
 switch (rg) {
 
-    case MT_SID:                                        /* Rigel */
-        *val = RIGEL_SID | RIGEL_UREV;
+    case MT_SID:                                        /* Rigel, Mariah */
+        *val = (sys_ka65a && !con_vmb_old_sid ())?      /* (the built-in VMB */
+            (MARIAH_SID | MARIAH_UREV): (RIGEL_SID | RIGEL_UREV); /* sees Rigel) */
         return TRUE;
 
     case 0x28:                                          /* ACCS */
@@ -598,6 +653,10 @@ if ((cur_cpu != 0) &&                                   /* CPUs 1-3: their own *
     val = (rg == MT_ICCS) ? ka->iccs :                  /* CPU 0's, CONSEL; */
         ((rg == MT_TXCS) ? CSR_DONE : 0);               /* transmitter ready) */
     sim_debug (KADEB_IPR, &ka_dev, "CPU %d: MFPR %02X -> %08X, PC %08X\n", cur_cpu, rg, val, fault_PC);
+    return val;
+    }
+if (sys_ka66a && ka66_ipr_rd (rg, &val)) {              /* KA66A: NVAX IPRs */
+    sim_debug (KADEB_IPR, &ka_dev, "MFPR %02X -> %08X, PC %08X\n", rg, val, fault_PC);
     return val;
     }
 if (sys_ka64a && ka64_ipr_rd (ka, rg, &val)) {          /* KA64A's own IPRs */
@@ -679,6 +738,10 @@ if (cur_cpu != 0) {                                     /* CPUs 1-3 */
         }                                               /* the line) */
     if ((rg == MT_RXCS) || (rg == MT_TXCS))
         return;                                         /* no console line */
+    }
+if (sys_ka66a && ka66_ipr_wr (rg, val)) {               /* KA66A: NVAX IPRs */
+    sim_debug (KADEB_IPR, &ka_dev, "MTPR %02X <- %08X, PC %08X\n", rg, val, fault_PC);
+    return;
     }
 if (sys_ka64a && ka64_ipr_wr (ka, rg, val))              /* KA64A's own IPRs */
     return;
@@ -809,12 +872,91 @@ return CSR1_NSEC | CSR1_RES | (ka->csr1 & CSR1_RW) | CSR1_STL |
        CSR1_XACLO | CSR1_FPEEUE | (ka->node & CSR1_NODE);
 }
 
+/* The KA65A's XMI-2 node registers (EK-650EA-HR-001 table 4-4):
+   NSCSR0 (+ 1C: MCAREV <3:0>, WS <4>, BP <5>, BPD <6>, DHOD <10:7>),
+   XCR0 (+ 24), XFAER0 (+ 2C), XBEER0 (+ 34), WFADR0/1 (+ 40, + 44);
+   no RCSR at + 10.  There is no cache and no writeback, so the error
+   extension registers only keep what software writes (their error bits
+   are write 1 to clear: they never get set) and WFADR0/1 read 0. */
+
+#define NSCSR_MCAREV    0x00000001                      /* MCA revision (guessed) */
+#define NSCSR_WS        0x00000010                      /* warm start */
+#define NSCSR_BP        0x00000020                      /* boot processor */
+#define NSCSR_RW        0x000007D0                      /* DHOD, BPD, WS */
+
+static t_bool ka65_xmi_rd (KA_CTX *ka, uint32 ofs, uint32 *val)
+{
+switch (ofs) {
+
+    case 0x1C:                                          /* NSCSR0 */
+        *val = (ka->nscsr & NSCSR_RW) | NSCSR_MCAREV |
+            ((ka == &ka62a[0])? NSCSR_BP: 0);
+        return TRUE;
+
+    case 0x24:                                          /* XCR0 */
+        *val = ka->xcr0;
+        return TRUE;
+
+    case 0x2C:                                          /* XFAER0 */
+        *val = ka->xfaer;
+        return TRUE;
+
+    case 0x34:                                          /* XBEER0 */
+        *val = ka->xbeer;
+        return TRUE;
+
+    case 0x40:                                          /* WFADR0 */
+    case 0x44:                                          /* WFADR1 */
+        *val = 0;
+        return TRUE;
+        }
+return FALSE;
+}
+
+static t_bool ka65_xmi_wr (KA_CTX *ka, uint32 ofs, uint32 val)
+{
+switch (ofs) {
+
+    case 0x1C:                                          /* NSCSR0 */
+        ka->nscsr = val & NSCSR_RW;
+        return TRUE;
+
+    case 0x24:                                          /* XCR0 */
+        ka->xcr0 = val;
+        return TRUE;
+
+    case 0x2C:                                          /* XFAER0 */
+        ka->xfaer = val;
+        return TRUE;
+
+    case 0x34:                                          /* XBEER0: error bits */
+        ka->xbeer = ka->xbeer & ~val;                   /* write 1 to clear */
+        return TRUE;
+
+    case 0x40:                                          /* WFADR0/1: read only */
+    case 0x44:
+        return TRUE;
+        }
+return FALSE;
+}
+
 /* The KA62A's node registers beyond XDEV/XBER/XFADR (table 3-10) */
 
 static t_bool ka_xmi_rd (XMI_NODE *xn, uint32 ofs, uint32 *val)
 {
 KA_CTX *ka = (KA_CTX *) xn->ctx;
 
+if (SYS_XMI2) {                                         /* KA65A, KA66A: XMI-2 */
+    if (ofs == 0x0C) {
+        *val = ka->xgpr;
+        return TRUE;
+        }
+    if ((ofs == 0x10) && con_vmb_old_rcsr ()) {         /* the built-in VMB: */
+        *val = ka->rcsr;                                /* the KA64A's RCSR */
+        return TRUE;
+        }
+    return ka65_xmi_rd (ka, ofs, val);
+    }
 switch (ofs) {
 
     case 0x0C:                                          /* XGPR */
@@ -836,6 +978,17 @@ static t_bool ka_xmi_wr (XMI_NODE *xn, uint32 ofs, uint32 val, int32 lnt)
 {
 KA_CTX *ka = (KA_CTX *) xn->ctx;
 
+if (SYS_XMI2) {                                         /* KA65A, KA66A: XMI-2 */
+    if (ofs == 0x0C) {
+        ka->xgpr = val;
+        return TRUE;
+        }
+    if ((ofs == 0x10) && con_vmb_old_rcsr ()) {         /* the built-in VMB: */
+        ka->rcsr = val;                                 /* the KA64A's RCSR */
+        return TRUE;
+        }
+    return ka65_xmi_wr (ka, ofs, val);
+    }
 switch (ofs) {
 
     case 0x0C:                                          /* XGPR */
@@ -953,13 +1106,36 @@ XMI_NODE *ka_cur_xn (void)
 return &KA_CUR->xn;
 }
 
+/* KA65A: the XMI-2 address of a 30-bit physical address (EK-600EA-TM-001
+   2.2: in 30-bit mode the I/O space 2000 0000-3FFF FFFF is E000 0000-
+   FFFF FFFF on the XMI-2).  VMS's SYSLOA1202 compares PCERR with the
+   address it rebuilds from XFADR0 <29:0> (bit 29: I/O space, E000 0000)
+   when it decides whether a machine check was an expected NO ACK. */
+
+static uint32 ka65_xmi2_addr (uint32 pa)
+{
+if (SYS_XMI2 && (pa & 0x20000000))
+    return pa | 0xE0000000;
+return pa;
+}
+
+/* KA65A: XFAER0 of a failed transaction: the XMI command in <31:28>
+   (VMS checks for a read: 1-3), the address extension <18:16> (zero in
+   30-bit mode) */
+
+static void ka65_xfaer (KA_CTX *ka, uint32 cmd)
+{
+if (SYS_XMI2)
+    ka->xfaer = (cmd & 0xF) << 28;
+}
+
 /* KA64A: a failed read is a bus error on the Rigel's side: PCSTS <11>
    and the address in PCERR (see PCSTS above) */
 
 static void ka64_bus_err (KA_CTX *ka, uint32 pa)
 {
 ka->cipr[MT_PCSTS - 0x70] = ka->cipr[MT_PCSTS - 0x70] | PCSTS_BUSERR;
-ka->cipr[MT_PCERR - 0x70] = pa;
+ka->cipr[MT_PCERR - 0x70] = ka65_xmi2_addr (pa);
 }
 
 /* A read error response (a DWMBA's VAXBI read that nobody answered): RER
@@ -971,6 +1147,9 @@ static void ka_rer (uint32 pa)
 KA_CTX *ka = KA_CUR;
 
 xmi_cmdr_err (&ka->xn, XBER_RER, XMI_CMD_READ, XMI_LEN_LONG, pa);
+ka65_xfaer (ka, XMI_CMD_READ);
+if (sys_ka66a)
+    ka66_bus_err (pa, FALSE);
 if (sys_ka64a)                                          /* KA64A: Rigel's view */
     ka64_bus_err (ka, pa);
 sim_debug (KADEB_ERR, &ka_dev, "read error response on read of %08X, PC %08X\n",
@@ -990,10 +1169,13 @@ if (pa < 0x20000000)                                    /* memory space */
     len = wr? XMI_LEN_OCTA: XMI_LEN_HEX;
 else len = XMI_LEN_LONG;
 xmi_cnak (&ka->xn, wr? XMI_CMD_WMASK: XMI_CMD_READ, len, pa);
-if (sys_ka64a) {                                        /* KA64A: a NO ACK also */
+ka65_xfaer (ka, wr? XMI_CMD_WMASK: XMI_CMD_READ);
+if (sys_ka64a || sys_ka66a) {                           /* KA64A: a NO ACK also */
     ka->xn.xber = ka->xn.xber | XBER_TTO;               /* times out (VMS checks */
-    if (!wr)                                            /* both bits) */
+    if (!wr && sys_ka64a)                               /* both bits) */
         ka64_bus_err (ka, pa);
+    if (sys_ka66a)
+        ka66_bus_err (pa, wr);
     }
 sim_debug (KADEB_ERR, &ka_dev, "NO ACK on %s of %08X, PC %08X\n",
            wr? "write": "read", pa, fault_PC);
@@ -1011,9 +1193,55 @@ static void ka_bto (uint32 pa, t_bool wr)
 KA_CTX *ka = KA_CUR;
 
 ka->ssc.bto = ka->ssc.bto | SSCBTO_BTO | SSCBTO_RWT;
+if (sys_ka66a)                                          /* KA66A: no SSC */
+    ka66_bus_err (pa, wr);
 sim_debug (KADEB_ERR, &ka_dev, "bus timeout on %s of %08X, PC %08X\n",
            wr? "write": "read", pa, fault_PC);
 MACH_CHECK (wr? MCHK_WRITE: MCHK_READ);
+}
+
+/* The KA65A's DAL registers and MAXMI RAM (EK-650EA-HR-001 table 4-3;
+   I/O space E100 0000, 2100 0000 in 30-bit mode): DCSR at + 0 keeps what
+   is written; FDAL0-3 at + 20, 28, 30, 38 (failing DAL data, set only by
+   DAL errors, which the model does not have) read 0; the MAXMI RAM at
+   + 8000-9FFF keeps what is written (VMS writes it during its start).
+   TRUE when the address is one of them. */
+
+static t_bool ka65_dal_rd (KA_CTX *ka, uint32 pa, int32 *val)
+{
+uint32 ofs = pa - KA65_DALBASE;
+
+if (ofs < 0x40) {                                       /* DCSR, FDAL0-3 */
+    *val = (ofs < 4)? (int32) ka->dcsr: 0;
+    return TRUE;
+    }
+if ((ofs - KA65_MAXMI_OFS) < KA65_MAXMI_SIZE) {         /* MAXMI RAM */
+    *val = (int32) ka->maxmi[(ofs - KA65_MAXMI_OFS) >> 2];
+    return TRUE;
+    }
+return FALSE;
+}
+
+static t_bool ka65_dal_wr (KA_CTX *ka, uint32 pa, int32 val, int32 lnt)
+{
+uint32 ofs = pa - KA65_DALBASE;
+
+if (ofs < 0x40) {                                       /* DCSR; FDALs: */
+    if (ofs < 4)                                        /* read only */
+        ka->dcsr = (uint32) val;
+    return TRUE;
+    }
+if ((ofs - KA65_MAXMI_OFS) < KA65_MAXMI_SIZE) {         /* MAXMI RAM */
+    uint32 *m = &ka->maxmi[(ofs - KA65_MAXMI_OFS) >> 2];
+    if (lnt < L_LONG) {                                 /* byte or word: merge */
+        int32 sc = (pa & 3) << 3;
+        uint32 mask = ((lnt == L_WORD)? 0xFFFFu: 0xFFu) << sc;
+        *m = (((uint32) val << sc) & mask) | (*m & ~mask);
+        }
+    else *m = (uint32) val;
+    return TRUE;
+    }
+return FALSE;
 }
 
 /* The KA64A's RSSC (EK-624EA-MG-001 table 4-13) has the CVAX SSC's
@@ -1052,11 +1280,15 @@ uint32 val;
 int32 ival;
 
 if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
+    if (sys_ka66a && ka66_priv_rd (pa, lnt, &ival))     /* KA66A's own */
+        return ival;
     if ((pa - CSR1BASE) < CSR1SIZE)                     /* CSR1 (and its aliases); */
         return sys_ka64a? (int32) ka->creg:             /* KA64A: CREGWE */
             (int32) ka_csr1_rd (ka);
-    if (((pa - ROMBASE) < ROMSIZE) || ((pa - ROMBASE2) < ROMSIZE))
-        return (((pa & (ROMSIZE - 1)) & ~3u) == SYSTYPE_OFS)? (int32) sys_systype: 0;
+    if (!sys_ka66a &&                                   /* (KA66A: its own map) */
+        (((pa - ROMBASE) < ROMSIZE) || ((pa - ROMBASE2) < ROMSIZE)))
+        return ((((pa - ROMBASE) < ROMSIZE)? (pa - ROMBASE): (pa - ROMBASE2)) & ~3u) ==
+            SYSTYPE_OFS? (int32) sys_systype: 0;
     if (((pa - EEPBASE) < EEPSIZE) || ((pa - EEPBASE2) < EEPSIZE)) {
         uint32 a = pa & (EEPSIZE - 1) & ~3u;
         return eep[a] | (eep[a + 1] << 8) | (eep[a + 2] << 16) | (eep[a + 3] << 24);
@@ -1074,6 +1306,8 @@ if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
         }
     if ((pa - NVRBASE) < NVRSIZE)
         return nvr[(pa - NVRBASE) >> 2];
+    if (sys_ka65a && ka65_dal_rd (ka, pa, &ival))       /* KA65A: DCSR, FDALs, */
+        return ival;                                    /* MAXMI RAM */
     ka_bto (pa, FALSE);                                 /* nobody: timeout */
     return 0;
     }
@@ -1112,20 +1346,23 @@ void WriteReg (uint32 pa, int32 val, int32 lnt)
 KA_CTX *ka = KA_CUR;
 
 if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
+    if (sys_ka66a && ka66_priv_wr (pa, val, lnt))       /* KA66A's own */
+        return;
     if ((pa - CSR1BASE) < CSR1SIZE) {                   /* CSR1: full longword */
         if (sys_ka64a)                                  /* KA64A: CREGWE */
             ka->creg = (uint32) val;
         else ka->csr1 = val & CSR1_RW;                  /* (3-49, item 1) */
         return;
         }
-    if (((pa - ROMBASE) < ROMSIZE) || ((pa - ROMBASE2) < ROMSIZE)) {
+    if (!sys_ka66a &&                                   /* (KA66A: its own map) */
+        (((pa - ROMBASE) < ROMSIZE) || ((pa - ROMBASE2) < ROMSIZE))) {
         ka_bto (pa, TRUE);                              /* ROM: machine check (3-19) */
         return;
         }
     if (((pa - EEPBASE) < EEPSIZE) || ((pa - EEPBASE2) < EEPSIZE)) {
         uint32 a = (pa & (EEPSIZE - 1) & ~3u) |         /* a byte; the low address */
             ((ka->csr1 >> CSR1_V_EEWADR) & 3);          /* bits from CSR1 <9:8> */
-        if (sys_ka64a)                                  /* KA64A: from data <9:8> */
+        if (sys_ka64a || sys_ka66a)                     /* KA64A: from data <9:8> */
             a = (pa & (EEPSIZE - 1) & ~3u) | ((val >> 8) & 3);
         eep[a] = (uint8) (val & 0xFF);                  /* (3-19, data on DAL<7:0>) */
         return;
@@ -1150,6 +1387,8 @@ if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
         else nvr[rg] = val;
         return;
         }
+    if (sys_ka65a && ka65_dal_wr (ka, pa, val, lnt))    /* KA65A: DCSR, MAXMI */
+        return;                                         /* RAM */
     if ((pa - IPIVBASE) < IVSIZE) {                     /* IP IVINTR */
         ka_ivintr (pa, FALSE);                          /* mask: address <15:0> */
         SET_IRQL;
@@ -1234,6 +1473,8 @@ if (p1 & 0x80)                                          /* mref? set v/p */
 p2 = mchk_va + 4;                                       /* save vap */
 if (sys_ka64a)                                          /* KA64A: Rigel frame */
     return ka64_mchk (p1, p2, opc, cc, delta);
+if (sys_ka66a)                                          /* KA66A: NVAX frame */
+    return ka66_mchk (p1, p2, opc, cc, delta);
 for (i = hsir = 0; i < 16; i++) {                       /* find hsir */
     if ((SISR >> i) & 1)
         hsir = i;
@@ -1325,7 +1566,7 @@ static const char *ka_vec_rule (int32 ncpu, int32 nvec, t_bool ka64a)  /* NULL *
 if (nvec == 0)
     return NULL;
 if (!ka64a)
-    return "Vector processors (FV64A) need KA64A CPUs: SET CPU MODEL=64n0 first";
+    return "Vector processors (FV64A) need KA64A or KA65A CPUs: SET CPU MODEL=64n0 or 65n0 first";
 if ((nvec == 1) && (ncpu > 4))
     return "One scalar/vector pair allows up to four CPUs (6410-6440)";
 if ((nvec == 2) && (ncpu != 2))
@@ -1394,11 +1635,19 @@ return bi_count_rules ("");
 
 static const char *ka_mod_name (void)
 {
+if (sys_ka65a)
+    return "KA65A";
+if (sys_ka66a)
+    return "KA66A";
 return sys_ka64a? "KA64A": (sys_ka62b? "KA62B": "KA62A");
 }
 
 static uint32 ka_mod_xdev (void)
 {
+if (sys_ka65a)                                          /* KA65A: 8080 */
+    return (KA65A_XREV << 16) | XDEV_KA65A;
+if (sys_ka66a)                                          /* KA66A: 8087 */
+    return (KA66A_XREV << 16) | XDEV_KA66A;
 if (sys_ka64a)                                          /* KA64A: 0007 8082 */
     return (KA64A_XREV << 16) | XDEV_KA64A;
 return sys_ka62b?                                       /* KA62A revision 0; */
@@ -1441,6 +1690,12 @@ ka->csr2 = CSR2_LOCKOUT | ((c == 0)? CSR2_BP: 0);
 ka->cadr = CADR_MBO;
 ka->creg = 0;
 ka->rcsr = 0;
+ka->nscsr = 0;
+ka->xcr0 = 0;
+ka->xfaer = 0;
+ka->xbeer = 0;
+ka->dcsr = 0;
+ka66_reset (c);
 ka->accs = vec_attached (c)? ACCS_VECTOR: 0;            /* the console: FV64A */
                                                         /* passed its self-test */
 memset (ka->cipr, 0, sizeof (ka->cipr));
@@ -1469,7 +1724,44 @@ for (c = 0; c < KA_NUM; c++) {                          /* SSC timers */
 for (c = 0; c < KA_NUM; c++)                            /* IP IVINTRs */
     cpu_int_req[c][IPL_IPINT] = cpu_int_req[c][IPL_IPINT] & ~INT_IPINT;
 sim_vm_cmd = vax6000_cmd;                               /* BOOT (vax6000_con.c) */
+sim_vm_post = &ka_vm_post;                              /* (after RESTORE) */
+ka_layout_sig = ka_config_sig ();
 return SCPE_OK;
+}
+
+/* After RESTORE: a SAVE file can hold another model, number of CPUs or
+   vector processors than the simulator had when it was restored into.
+   RESTORE runs no reset, so the processors' XMI nodes, the module names
+   and XDEVs, the FV64As and the XMI node table are laid out again here
+   for the restored configuration (SCP calls this after every command; it
+   acts only when the configuration has changed since the last layout).
+   Known issue 229. */
+
+static uint32 ka_config_sig (void)
+{
+return (uint32) sys_model | ((uint32) sys_nvec << 4) | ((uint32) sys_ka62b << 8) |
+    ((uint32) sys_ka64a << 9) | ((uint32) sys_ka65a << 10) |
+    ((uint32) sys_ka66a << 11) | ((uint32) (MEMSIZE >> 20) << 12);
+}
+
+static void ka_vm_post (t_bool from_scp)
+{
+int32 c;
+
+if (ka_config_sig () == ka_layout_sig)
+    return;
+for (c = 0; c < KA_NUM; c++) {
+    ka62a[c].node = ka_lay_cpu (c, KA_NCPU, sys_nvec);
+    ka62a[c].xn.name = ka_mod_name ();
+    ka62a[c].xn.xdev = ka_mod_xdev ();
+    vec_attach (c, ka_lay_vec (c, KA_NCPU, sys_nvec));
+    if (vec_attached (c))                               /* ACCS<0>: as the */
+        ka62a[c].accs = ka62a[c].accs | ACCS_VECTOR;    /* console sets it */
+    else ka62a[c].accs = ka62a[c].accs & ~ACCS_VECTOR;
+    }
+if (build_dib_tab () != SCPE_OK)
+    sim_printf ("The restored VAX 6000 configuration does not fit the XMI: check SHOW XMI CONFIG\n");
+ka_layout_sig = ka_config_sig ();
 }
 
 t_stat ka_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
@@ -1504,6 +1796,20 @@ fprintf (st, "a failed read sets PCSTS <11> with the address in PCERR (IPR 7E). 
 fprintf (st, "keeps data in the EEPROM (\"EEPROM VMS data area written\"); attach an\n");
 fprintf (st, "EEPROM file to keep it between runs:\n\n");
 fprintf (st, "   sim> ATTACH EEPROM eeprom6400.bin\n\n");
+fprintf (st, "The KA65A (VAX 6500) is modelled as the KA64A with: SID 12000003, XDEV\n");
+fprintf (st, "0006 8080; the XMI-2 node registers NSCSR0 (+ 1C, BP in <5> for the boot\n");
+fprintf (st, "processor), XCR0 (+ 24), XFAER0 (+ 2C), XBEER0 (+ 34), WFADR0/1 (+ 40,\n");
+fprintf (st, "+ 44) in place of RCSR; its MSSC at 2014 0000 (as the RSSC); its EEPROM\n");
+fprintf (st, "at E00A 0000 (200A 0000) and its ROM up to E009 FFFF; the DAL registers\n");
+fprintf (st, "DCSR and FDAL0-3 at E100 0000 and the MAXMI RAM at E100 8000-9FFF; a\n");
+fprintf (st, "failed read leaves the command in XFAER0 and the 32-bit (E-space) address\n");
+fprintf (st, "in PCERR.\n\n");
+fprintf (st, "The KA66A (VAX 6600, an NVAX CPU) has its own registers (SID 13000006,\n");
+fprintf (st, "CPUID, the NVAX IPRs A0-F8 and its cache tag IPRs, kept, not acted on;\n");
+fprintf (st, "NCSR, the NEXMI and stack RAM, IPORT, OPORTs and the watch chip, device\n");
+fprintf (st, "WTC, in its private space; the IPRs also at E100 0000 + 4 * n), the NVAX\n");
+fprintf (st, "machine check frame (code 06 for a failed read) and the same XMI-2 node\n");
+fprintf (st, "registers as the KA65A.  It has no SSC.\n\n");
 fprintf (st, "Console halts, BOOT and restarts: HELP CPU.\n\n");
 fprint_set_help (st, dptr);
 fprint_show_help (st, dptr);
@@ -1688,8 +1994,8 @@ if (eep == NULL) {
     }
 if (eep == NULL)
     return SCPE_MEM;
-if (sys_ka64a)                                          /* KA64A: table header */
-    ka64_eep_init ();
+if (sys_ka64a || sys_ka66a)                             /* KA64A, KA65A, KA66A: */
+    ka64_eep_init ();                                   /* table header */
 return SCPE_OK;
 }
 
@@ -1769,8 +2075,13 @@ static const struct {
     { "6350", 3, 5 }, { "6360", 3, 6 },                 /* EK-624EA-MG-001: up */
     { "6410", 4, 1 }, { "6420", 4, 2 }, { "6430", 4, 3 }, { "6440", 4, 4 },
     { "6450", 4, 5 }, { "6460", 4, 6 },                 /* to six KA62B/KA64As */
+    { "6510", 5, 1 }, { "6520", 5, 2 }, { "6530", 5, 3 }, { "6540", 5, 4 },
+    { "6550", 5, 5 }, { "6560", 5, 6 },                 /* KA65As (EK-650EA-MG-001) */
+    { "6610", 6, 1 }, { "6620", 6, 2 }, { "6630", 6, 3 }, { "6640", 6, 4 },
+    { "6650", 6, 5 }, { "6660", 6, 6 },                 /* KA66As (EK-660EA-MG-001) */
     { NULL } };
 int32 m, c, n;
+uint32 msz;
 const char *rule;
 
 if (cptr == NULL)
@@ -1780,24 +2091,30 @@ for (m = 0; models[m].name != NULL; m++) {
         break;
     }
 if (models[m].name == NULL)
-    return sim_messagef (SCPE_ARG, "MODEL=6210-6240 (KA62As), 6310-6360 (KA62Bs) or 6410-6460 (KA64As); the last digit is the number of CPUs\n");
-if ((rule = ka_vec_rule (models[m].ncpu, sys_nvec, models[m].series == 4)) != NULL)
+    return sim_messagef (SCPE_ARG, "MODEL=6210-6240 (KA62As), 6310-6360 (KA62Bs), 6410-6460 (KA64As), 6510-6560\n"
+                         "(KA65As) or 6610-6660 (KA66As); the last digit is the number of CPUs\n");
+if ((rule = ka_vec_rule (models[m].ncpu, sys_nvec, (models[m].series == 4) || (models[m].series == 5))) != NULL)
     return sim_messagef (SCPE_ARG, "%s (or SET CPU VECTOR=0)\n", rule);
 n = mem_slots (models[m].ncpu, sys_nvec);
-if (MEMSIZE > (uint32) n * MS62A_SIZE)                  /* CPUs 5, 6 */
-    return sim_messagef (SCPE_ARG, "With %d CPUs the XMI has slots for %d MS62A modules (%dMB); SET CPU %dM first\n",
-                         models[m].ncpu, n, n * (MS62A_SIZE >> 20), n * (MS62A_SIZE >> 20));
+msz = (models[m].series >= 5)? MS65A_SIZE: MS62A_SIZE;  /* its memory modules */
+if (MEMSIZE > (uint32) n * msz)                         /* CPUs 5, 6; MS62A */
+    return sim_messagef (SCPE_ARG, "With %d CPUs the XMI has slots for %d %s modules (%dMB); SET CPU %dM first\n",
+                         models[m].ncpu, n, (msz == MS65A_SIZE)? "MS65A": "MS62A",
+                         n * (msz >> 20), n * (msz >> 20));
 sys_model = models[m].ncpu - 1;                         /* MOD_6210.. MOD_6x60 */
 sys_ka62b = models[m].series == 3;
-sys_ka64a = models[m].series == 4;
+sys_ka64a = (models[m].series == 4) || (models[m].series == 5); /* KA65A: as */
+sys_ka65a = models[m].series == 5;                      /* the KA64A */
+sys_ka66a = models[m].series == 6;                      /* KA66A: its own file */
 sys_systype = (sys_systype & ~SYSTYPE_SERIES) |          /* VMS: 6000-200 or -300 */
     (sys_ka64a? SYSTYPE_6400: (sys_ka62b? SYSTYPE_6300: SYSTYPE_6200));
 for (c = 0; c < KA_NUM; c++) {                          /* module names and */
     ka62a[c].xn.name = ka_mod_name ();                  /* XDEVs (not changed */
     ka62a[c].xn.xdev = ka_mod_xdev ();                  /* by a reset) */
     }
-if (sys_ka64a)                                          /* the KA64A's EEPROM */
-    ka64_eep_init ();                                   /* table header */
+if (sys_ka64a || sys_ka66a)                             /* the KA64A's EEPROM */
+    ka64_eep_init ();                                   /* table header (KA65A, */
+                                                        /* KA66A: the same) */
 reset_all (0);                                          /* the CPU nodes, halted */
 return SCPE_OK;
 }
@@ -1809,9 +2126,10 @@ t_stat ka_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
 int32 n = mem_slots (KA_NCPU, sys_nvec);
 
-if ((uint32) val > (uint32) n * MS62A_SIZE)
-    return sim_messagef (SCPE_ARG, "With %d CPUs%s the XMI has slots for %d MS62A modules (%dMB)\n",
-                         KA_NCPU, sys_nvec? " and their FV64As": "", n, n * (MS62A_SIZE >> 20));
+if ((uint32) val > (uint32) n * MEM_MOD_SIZE)
+    return sim_messagef (SCPE_ARG, "With %d CPUs%s the XMI has slots for %d %s modules (%dMB)\n",
+                         KA_NCPU, sys_nvec? " and their FV64As": "", n,
+                         SYS_XMI2? "MS65A": "MS62A", n * (MEM_MOD_SIZE >> 20));
 return cpu_set_size (uptr, val, cptr, desc);
 }
 
@@ -1832,9 +2150,9 @@ if (r != SCPE_OK)
 if ((rule = ka_vec_rule (KA_NCPU, nvec, sys_ka64a)) != NULL)
     return sim_messagef (SCPE_ARG, "%s\n", rule);
 n = mem_slots (KA_NCPU, nvec);
-if (MEMSIZE > (uint32) n * MS62A_SIZE)
-    return sim_messagef (SCPE_ARG, "With the FV64As the XMI has slots for %d MS62A modules (%dMB); SET CPU %dM first\n",
-                         n, n * (MS62A_SIZE >> 20), n * (MS62A_SIZE >> 20));
+if (MEMSIZE > (uint32) n * MEM_MOD_SIZE)
+    return sim_messagef (SCPE_ARG, "With the FV64As the XMI has slots for %d memory modules (%dMB); SET CPU %dM first\n",
+                         n, n * (MEM_MOD_SIZE >> 20), n * (MEM_MOD_SIZE >> 20));
 sys_nvec = nvec;
 reset_all (0);                                          /* nodes, FV64As */
 for (c = 0; c < KA_NUM; c++) {                          /* ACCS<0>: the console */
@@ -1864,7 +2182,7 @@ return SCPE_OK;
 
 t_stat cpu_print_model (FILE *st)
 {
-fprintf (st, "VAX 6%d%d0", sys_ka64a? 4: (sys_ka62b? 3: 2), KA_NCPU);
+fprintf (st, "VAX 6%d%d0", sys_ka66a? 6: (sys_ka65a? 5: (sys_ka64a? 4: (sys_ka62b? 3: 2))), KA_NCPU);
 return SCPE_OK;
 }
 
@@ -1880,7 +2198,16 @@ fprintf (st, "so a 6350 or 6450 holds up to 224MB, a 6360 or 6460 up to 192MB, a
 fprintf (st, "memory at B and C only the VAXBIs at nodes D and E remain.  The CPUs take\n");
 fprintf (st, "turns on the host, CPU register QUANTUM instructions at a time; SHOW KA\n");
 fprintf (st, "CPUS shows them.\n\n");
-fprintf (st, "Vector processors (VAX 6400): SET CPU VECTOR=1 attaches an FV64A to the\n");
+fprintf (st, "The XMI-2 models: SET CPU MODEL=6510-6560 (KA65A, XDEV 0006 8080, VMS\n");
+fprintf (st, "shows \"VAX 6000-5n0\") and 6610-6660 (KA66A, an NVAX CPU, XDEV 0006 8087,\n");
+fprintf (st, "\"VAX 6000-6n0\").  Their memory is MS65A modules of 64MB (up to 512MB,\n");
+fprintf (st, "HELP MEM), their VAXBI adapters DWMBBs (HELP XBI); the CPUs run in 30-bit\n");
+fprintf (st, "mode, as VMS V5.5 leaves them (the I/O space E000 0000-FFFF FFFF is 2000\n");
+fprintf (st, "0000-3FFF FFFF).  The 6500 boots with SIMH's built-in VMB or VMS's\n");
+fprintf (st, "VMB.EXE; the 6600 needs VMS's (SET CPU VMB=file, from VMS V5.5 or later).\n");
+fprintf (st, "The KA66A's watch chip is device WTC.  SET CPU VECTOR also works on the\n");
+fprintf (st, "6500 (KA65A with FV64A).\n\n");
+fprintf (st, "Vector processors (VAX 6400, 6500): SET CPU VECTOR=1 attaches an FV64A to the\n");
 fprintf (st, "last CPU (up to four CPUs; the FV64A takes the next XMI node), VECTOR=2\n");
 fprintf (st, "gives two scalar/vector pairs on a 6420 (CPU 0 at node 1 with its FV64A\n");
 fprintf (st, "at 2, CPU 1 at 4 with its FV64A at 5); memory skips their nodes.  The\n");

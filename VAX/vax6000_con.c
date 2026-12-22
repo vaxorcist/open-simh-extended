@@ -23,6 +23,8 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    VAX 6500: SIMH's built-in VMB sees a KA64A SID at
+                        its SID read and RCSR; VAX 6600: BOOT needs VMB.EXE
    22-Dec-2026  Ulli    VAX 6400 CCA (EK-640EB-TM-002 figure 3-31, table
                         3-19): revision 4, CCA$Q_VEC_ENABLED, VEC_PRESENT and
                         VEC_REVISION for the CPUs with an FV64A (VMS V5.5's
@@ -423,6 +425,9 @@ t_stat cpu_boot (int32 unitno, DEVICE *dptr)
 t_stat r;
 int32 node;
 
+if (sys_ka66a && (vmb_file[0] == 0))                    /* built-in VMB: no KA66A */
+    return sim_messagef (SCPE_NOFNC, "SIMH's built-in VMB does not know the KA66A: SET CPU VMB=file with the\n"
+                         "VMB.EXE of a VMS disk (VMS V5.5 or later; [SYSEXE]VMB.EXE) first\n");
 con_build_cca ();
 node = ka_cur_node ();
 WriteB (con_cca + CCA_HFLAG, ReadB (con_cca + CCA_HFLAG) | HF_BOOTIP);
@@ -442,6 +447,29 @@ SP = PC = 0x200;                                        /* good memory + 200 */
 sim_debug (KADEB_CON, &ka_dev, "BOOT: R0 %X R1 %X R2 %X R3 %X R5 %X, CCA %08X (node %X)\n",
            R[0], R[1], R[2], R[3], R[5], con_cca, node);
 return SCPE_OK;
+}
+
+/* SIMH's built-in VMB predates the KA65A and KA66A: it halts on their SID
+   CPU types (12, 13) and reads the KA64A's RCSR (node + 10).  So the
+   XMI-2 CPUs show it the KA64A's SID type 0B, whose XMI code is the same,
+   at its one SID read (the MFPR at 5FF6 of the image loaded at 200), and
+   answer RCSR while memory management is off.  SYSBOOT, which VMB loads
+   into the same low memory, reads the real SID (it picks SYSLOA1202 or
+   SYSLOA1302 with it), and so does VMS.  A VMB.EXE from the VMS disk (SET
+   CPU VMB=file) sees the real KA65A throughout.  The KA66A cannot be shown
+   as a KA64A (no RSSC, other private space): its BOOT needs VMS's VMB.EXE
+   (SET CPU VMB=file; cpu_boot says so). */
+
+#define CON_VMB_SID_PC  0x5FF6                          /* built-in VMB's MFPR SID */
+
+t_bool con_vmb_old_sid (void)                           /* fake SID now? */
+{
+return sys_ka65a && (vmb_file[0] == 0) && !mapen && (fault_PC == CON_VMB_SID_PC);
+}
+
+t_bool con_vmb_old_rcsr (void)                          /* answer RCSR now? */
+{
+return sys_ka65a && (vmb_file[0] == 0) && !mapen;
 }
 
 /* SET CPU VMB=file / VMB=BUILTIN */

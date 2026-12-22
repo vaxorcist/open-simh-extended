@@ -25,6 +25,9 @@
 
    xbi          DWMBA XMI-to-VAXBI adapters (one per VAXBI)
 
+   22-Dec-2026  Ulli    DWMBB on the XMI-2 models (VAX 6500, 6600): AUTLR,
+                        ACSR, ARVR, XFAER, ABEAR, page map registers;
+                        NEXREQ register over the right elements (228)
    22-Dec-2026  Ulli    xbi_xmi_node_of_bi for the console's BOOT; node 0's
                         BICSR gives the DWMBA/B's (VMS reads its node number
                         there) (phase 4)
@@ -114,6 +117,13 @@
 #define XBI_BVR         0x54
 #define XBI_BDCR1       0x58
 #define XBI_RSVD        0x5C
+#define XBI_AUTLR       0x20                            /* DWMBB/A only: */
+#define XBI_ACSR        0x24                            /* utility, control, */
+#define XBI_ARVR        0x28                            /* return vector, */
+#define XBI_XFAER       0x2C                            /* failing address ext., */
+#define XBI_ABEAR       0x30                            /* VAXBI error address */
+#define XBI_PMR         0x200                           /* page map registers */
+#define XBI_PMR_NUM     0x10000                         /* 64K of them */
 
 #define XDEV_DWMBA_A    0x00012001                      /* XDEV: DWMBA/A, rev. A */
 #define XBI_XBER_IMPL   (XBER_NRST | XBER_CC | XBER_PE | XBER_WSE | XBER_RIDNAK | \
@@ -141,8 +151,12 @@
 #define BVOR_RW         0x0000FE00
 #define BVR_RW          0x0000FFFC
 #define BDCR1_RW        0x0000005C
+#define DWMBB_ACSR_CRST 0x40000000                      /* ACSR <30>: control reset */
 
 #define XBI_DTYPE       0x00072107                      /* DWMBA/B: rev. 7, 2107 */
+#define XDEV_DWMBB_A    0x00012002                      /* XDEV: DWMBB/A, rev. 1 */
+#define XBI_DTYPE_BB    0x000A210F                      /* DWMBB/B: rev. A, 210F */
+#define XBI_DWMBB       SYS_XMI2                        /* XMI-2 models: DWMBBs */
 
 /* Debug flags */
 
@@ -154,6 +168,8 @@ typedef struct {
     XMI_NODE    xn;                                     /* the DWMBA/A's XMI node */
     uint32      arear, aesr, aimr, aivintr, adg1;
     uint32      bcsr, besr, bidr, btim, bvor, bvr, bdcr1;
+    uint32      autlr, acsr, arvr, xfaer, abear;        /* DWMBB/A only */
+    uint32      *pmr;                                   /* DWMBB: page map RAM */
     BIIC        biic;                                   /* the DWMBA/B's BIIC */
     } XBI_CTX;
 
@@ -216,6 +232,11 @@ REG xbi_reg[] = {
     XBI_REG (BVOR,    bvor,       "vector offset register"),
     XBI_REG (BVR,     bvr,        "the DWMBA's own vector register"),
     XBI_REG (BDCR1,   bdcr1,      "DWMBA/B diagnostic control register 1"),
+    XBI_REG (AUTLR,   autlr,      "DWMBB/A utility register"),
+    XBI_REG (ACSR,    acsr,       "DWMBB/A control and status register"),
+    XBI_REG (ARVR,    arvr,       "DWMBB/A return vector register"),
+    XBI_REG (XFAER,   xfaer,      "DWMBB/A failing address extension register"),
+    XBI_REG (ABEAR,   abear,      "DWMBB/A VAXBI error address register"),
     XBI_REG (DTYPE,   biic.dtype, "DWMBA/B BIIC device type"),
     XBI_REG (BICSR,   biic.csr,   "DWMBA/B BIIC VAXBI control/status"),
     XBI_REG (BER,     biic.ber,   "DWMBA/B BIIC bus error"),
@@ -225,7 +246,7 @@ REG xbi_reg[] = {
     XBI_REG (EADR,    biic.ea,    "DWMBA/B BIIC ending address (DMA window)"),
     XBI_REG (BCICSR,  biic.bcic,  "DWMBA/B BIIC BCI control/status"),
     XBI_REG (UINTR,   biic.uiic,  "DWMBA/B BIIC user interrupt control"),
-    { BRDATAD (NEXREQ, nexus_req, 16, 32, NEXUS_HLVL * BI_REQ_WORDS,
+    { BRDATAD (NEXREQ, nexus_req[0], 16, 32, NEXUS_HLVL * BI_REQ_WORDS,
                "VAXBI interrupt requests, per level (14-17) and nexus"), REG_RO },
     { NULL }
     };
@@ -301,7 +322,7 @@ return 4;
 
 static void xbi_bi_text (int32 bi, char *buf, size_t lnt)
 {
-snprintf (buf, lnt, "DWMBA at XMI node %X", XBI_XMI_NODE (bi));
+snprintf (buf, lnt, "%s at XMI node %X", XBI_DWMBB? "DWMBB": "DWMBA", XBI_XMI_NODE (bi));
 }
 
 static void xbi_node_text (int32 node, int32 dtype, char *buf, size_t lnt)
@@ -493,7 +514,32 @@ switch (ofs) {
         break;
 
     default:
-        return FALSE;
+        if (!XBI_DWMBB)                                 /* DWMBA: no more */
+            return FALSE;
+        if ((ofs >= XBI_PMR) && (ofs < (XBI_PMR + 4 * XBI_PMR_NUM))) {
+            *val = (x->pmr != NULL)? x->pmr[(ofs - XBI_PMR) >> 2]: 0;
+            break;
+            }
+        switch (ofs) {
+        case XBI_AUTLR:
+            *val = x->autlr;
+            break;
+        case XBI_ACSR:
+            *val = x->acsr;
+            break;
+        case XBI_ARVR:
+            *val = x->arvr;
+            break;
+        case XBI_XFAER:
+            *val = x->xfaer;
+            break;
+        case XBI_ABEAR:
+            *val = x->abear;
+            break;
+        default:
+            return FALSE;
+            }
+        break;
         }
 return TRUE;
 }
@@ -557,7 +603,32 @@ switch (ofs) {
         break;
 
     default:
-        return FALSE;
+        if (!XBI_DWMBB)                                 /* DWMBA: no more */
+            return FALSE;
+        if ((ofs >= XBI_PMR) && (ofs < (XBI_PMR + 4 * XBI_PMR_NUM))) {
+            if (x->pmr == NULL)
+                x->pmr = (uint32 *) calloc (XBI_PMR_NUM, sizeof (uint32));
+            if (x->pmr != NULL)                         /* kept (compatibility */
+                x->pmr[(ofs - XBI_PMR) >> 2] = val;     /* mode: not used) */
+            break;
+            }
+        switch (ofs) {                                  /* DWMBB registers ignore */
+        case XBI_AUTLR:                                 /* the byte mask */
+            x->autlr = val;
+            break;
+        case XBI_ACSR:                                  /* <30> control reset */
+            x->acsr = val & ~DWMBB_ACSR_CRST;           /* is done at once */
+            break;
+        case XBI_ARVR:
+            x->arvr = val;
+            break;
+        case XBI_XFAER:                                 /* read only */
+        case XBI_ABEAR:
+            break;
+        default:
+            return FALSE;
+            }
+        break;
         }
 return TRUE;
 }
@@ -747,8 +818,11 @@ x->xn.xber = 0;                                         /* STF cleared by */
 x->xn.xfadr = 0;                                        /* the self-test */
 x->arear = x->aesr = x->aimr = x->aivintr = x->adg1 = 0;
 x->bcsr = x->besr = x->bidr = x->btim = x->bvor = x->bvr = x->bdcr1 = 0;
+x->autlr = x->acsr = x->arvr = x->xfaer = x->abear = 0; /* DWMBB: compatibility */
+if (x->pmr != NULL)                                     /* mode after a reset */
+    memset (x->pmr, 0, XBI_PMR_NUM * sizeof (uint32));
 memset (&x->biic, 0, sizeof (x->biic));
-x->biic.dtype = XBI_DTYPE;                              /* written by the console */
+x->biic.dtype = XBI_DWMBB? XBI_DTYPE_BB: XBI_DTYPE;     /* written by the console */
 x->biic.csr = (1u << BICSR_V_IF) | BICSR_STS | XBI_BI_NODE;
 }
 
@@ -756,9 +830,9 @@ static void xbi_ctx_init (int32 b)
 {
 XBI_CTX *x = &xbi[b];
 
-x->xn.name = "DWMBA/A";
+x->xn.name = XBI_DWMBB? "DWMBB/A": "DWMBA/A";
 x->xn.dev = &xbi_dev;
-x->xn.xdev = XDEV_DWMBA_A;
+x->xn.xdev = XBI_DWMBB? XDEV_DWMBB_A: XDEV_DWMBA_A;
 x->xn.xber_impl = XBI_XBER_IMPL;
 x->xn.cmdr = TRUE;
 x->xn.rd = &xbi_xmi_rd;
@@ -821,9 +895,10 @@ for (b = 0; b < xbi_bi_count (); b++) {
     if (!bi_present (b))
         continue;
     n++;
-    fprintf (st, "VAXBI %d: DWMBA at XMI node %X, DWMBA/B at VAXBI node %d; "
+    fprintf (st, "VAXBI %d: %s at XMI node %X, %s/B at VAXBI node %d; "
                  "XBI interrupts %s, destinations %04X, vector offset %04X\n",
-             b, XBI_XMI_NODE (b), XBI_BI_NODE, (x->bcsr & BCSR_EIE) ? "enabled" : "disabled",
+             b, XBI_DWMBB? "DWMBB": "DWMBA", XBI_XMI_NODE (b),
+             XBI_DWMBB? "DWMBB": "DWMBA", XBI_BI_NODE, (x->bcsr & BCSR_EIE) ? "enabled" : "disabled",
              x->bidr & 0xFFFF, x->bvor & BVOR_RW);
     }
 if (n == 0)
@@ -838,6 +913,12 @@ fprintf (st, "The DWMBA connects a VAXBI to the XMI.  VAXBI 0 is always there, V
 fprintf (st, "1-3 when a device is put on them (SET dev BI=b); the DWMBA of VAXBI\n");
 fprintf (st, "0-3 is XMI node D, E, C, B (DEC's order of the adapters).  The DWMBA/B\n");
 fprintf (st, "is node 1 of its VAXBI (device type 2107).\n\n");
+fprintf (st, "On the VAX 6500 (XMI-2) the adapters are DWMBBs: DWMBB/A XDEV 0001 2002,\n");
+fprintf (st, "DWMBB/B device type 210F, and the DWMBB/A's further registers AUTLR,\n");
+fprintf (st, "ACSR, ARVR, XFAER, ABEAR and its 64K page map registers (node space\n");
+fprintf (st, "+ 200 to + 401FC).  The DWMBB stays in DWMBA compatibility mode (its\n");
+fprintf (st, "state after a reset, the mode VMS V5.5 uses): the page map registers\n");
+fprintf (st, "keep what is written, VAXBI addresses are not translated.\n\n");
 fprintf (st, "The CPU reaches VAXBI node n of VAXBI b at 2000 0000 + XMI node * 0200 0000\n");
 fprintf (st, "+ n * 2000; a read nobody answers ends in a machine check, a write\n");
 fprintf (st, "nobody answers sets AESR <6> and, with AIMR <31>, sends a write error\n");
