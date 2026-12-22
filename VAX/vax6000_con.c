@@ -23,6 +23,11 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    VAX 6400 CCA (EK-640EB-TM-002 figure 3-31, table
+                        3-19): revision 4, CCA$Q_VEC_ENABLED, VEC_PRESENT and
+                        VEC_REVISION for the CPUs with an FV64A (VMS V5.5's
+                        SYSLOA9RR uses the vector processor only with
+                        revision 4 or more and the CPU's VEC_ENABLED bit)
    22-Dec-2026  Ulli    The secondaries' consoles (phase 5): CCA entries for
                         every KA62A, console mode on a halt, the CCA RX
                         commands D/G and START, console functions F02-F04
@@ -90,6 +95,9 @@
 #define CCA_USER_HALTED 0x50
 #define CCA_SERIALNUM   0x58
 #define CCA_HW_REV      0x60                            /* 16 quadwords */
+#define CCA_VEC_ENABLED 0xE0                            /* VAX 6400, revision 4: */
+#define CCA_VEC_PRESENT 0xE8                            /* quadword masks, */
+#define CCA_VEC_REV     0xF0                            /* 16 longwords */
 #define CCA_BUF         0x200                           /* node buffers */
 #define CCA_BUFSIZE     0xA8
 #define CCA_LNT         3200                            /* bytes */
@@ -104,6 +112,7 @@
 #define HF_CON_REBOOT   0x40
 
 #define COM_GRP_DEF     0x41                            /* COPR, group 1 */
+#define CCA_REV_6400    4                               /* VAX 6400 (vector fields) */
 #define CCA_REV_DEF     2                               /* CCA$B_REVISION: VMS */
                                                         /* enables the second-level
                                                            cache only from 2 on */
@@ -210,7 +219,8 @@ for (i = 0; i < CCA_PAGES * 512; i = i + 4)             /* clear the CCA */
 WriteLP (cca + CCA_BASE, cca);
 WriteLP (cca + CCA_SIZE, (0x4343 << 16) | CCA_LNT);     /* "CC", size */
 WriteLP (cca + CCA_NPROC, 16 |                         /* NPROC, HFLAG, REVISION */
-    ((HF_USE_ICACHE | HF_USE_ECACHE | HF_ECACHE_CLR) << 16) | (CCA_REV_DEF << 24));
+    ((HF_USE_ICACHE | HF_USE_ECACHE | HF_ECACHE_CLR) << 16) |
+    ((sys_ka64a? CCA_REV_6400: CCA_REV_DEF) << 24));
 WriteLP (cca + CCA_BITMAP_SZ, bmsize);
 WriteLP (cca + CCA_BITMAP, bitmap);
 WriteLP (cca + CCA_SERIALNUM, sys_serial);
@@ -220,6 +230,11 @@ for (c = 0; c < KA_NCPU; c++) {                         /* every KA62A */
     WriteLP (cca + CCA_HW_REV + n * 8,                  /* CVAX, SSC, FPA 1.0, */
         0x10 | (0x10 << 8) | (0x10 << 16) | (COM_GRP_DEF << 24)); /* COM_GRP */
     WriteLP (cca + CCA_HW_REV + n * 8 + 4, 0x20203141); /* "A1  " */
+    if (vec_attached (c)) {                             /* its FV64A: enabled */
+        con_cca_bit (CCA_VEC_ENABLED, n, TRUE);         /* (EEPROM), working */
+        con_cca_bit (CCA_VEC_PRESENT, n, TRUE);         /* (self-test), its */
+        WriteLP (cca + CCA_VEC_REV + n * 4, vec_mod_rev ()); /* MOD_REV */
+        }
     con_cca_bit (CCA_ENABLED, n, TRUE);                 /* it may leave the */
     if (c != 0)                                         /* console; the */
         con_cca_bit (CCA_CONSOLE, n, TRUE);             /* secondaries wait */

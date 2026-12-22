@@ -25,6 +25,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    VEC: the FV64A vector processors (VAX 6400)
    22-Dec-2026  Ulli    Phase 6: DMB32, DEBNA (VAXBI nodes) and the Unibus
                         devices of the 8800 behind the DWBUA
    22-Dec-2026  Ulli    VAXBI (phase 3): XBI (DWMBA), KDB50, KLESI-B, DWBUA
@@ -68,6 +69,7 @@ DEVICE *sim_devices[] = {
     &tlb_dev,
     &xmi_dev,                                   /* XMI bus: node table, node space */
     &ka_dev,                                    /* KA62A: CSRs, XMI registers, SSC */
+    &vec_dev,                                   /* FV64A vector processors */
     &nvr_dev,                                   /* SSC battery RAM */
     &eep_dev,                                   /* EEPROM */
     &mem_dev,                                   /* MS62A memory modules */

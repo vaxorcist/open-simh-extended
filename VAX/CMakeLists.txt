@@ -428,6 +428,7 @@ add_simulator(vax6000
         vax6000_syslist.c
         vax6000_xbi.c
         vax6000_con.c
+        vax_vector.c
         vax_bi.c
         vax_bi_dma.c
         vax820_uba.c

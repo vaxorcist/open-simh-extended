@@ -25,6 +25,10 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    FV64A vector processors (VAX 6400): VAX_VEC, VEC_NUM,
+                        VEC_PRESENT, ACCS_VECTOR, sys_nvec, SET CPU VECTOR,
+                        mem_slots (ncpu, nvec), ka_proc_node
+                        (docs/VAX6000_vector_design.md)
    22-Dec-2026  Ulli    VAX 6350/6360 and 6450/6460: KA_NUM 6, KA_NUM_62A 4,
                         SET CPU nnM through ka_set_size (memory slots)
                         (EK-624EA-MG-001: up to six KA62Bs or KA64As)
@@ -123,7 +127,9 @@
 extern int32 sys_model;
 extern int32 sys_ka62b;                                 /* 1: VAX 6300, KA62B CPUs */
 extern int32 sys_ka64a;                                 /* 1: VAX 6400, KA64A CPUs */
+extern int32 sys_nvec;                                  /* FV64A vector processors */
 extern void ka64_eep_init (void);
+extern t_bool ka_proc_node (int32 node, int32 ncpu, int32 nvec); /* CPU or FV64A */
 
 /* CPUs: up to 4 KA62As on a VAX 6200 (decision D-10, EK-620AA-TM-001
    figure 1-6); up to 6 KA62Bs (VAX 6350, 6360) or KA64As (VAX 6450, 6460):
@@ -131,6 +137,18 @@ extern void ka64_eep_init (void);
 
 #define KA_NUM          6                               /* CPU contexts */
 #define KA_NUM_62A      4                               /* most KA62As */
+
+/* Vector processors: an FV64A beside a KA64A (EK-640EB-TM-002 chapter 4;
+   vax_vector.c).  Vector instructions are reserved instructions unless the
+   running CPU has one and its ACCS<0> is set (VMS clears it to stop vector
+   use, and its vector instruction emulator works on the reserved
+   instruction faults). */
+
+#define VAX_VEC         1                               /* vector instructions */
+#define VEC_NUM         KA_NUM                          /* one per CPU at most */
+#define ACCS_VECTOR     0x00000001                      /* ACCS<0>: vector present */
+extern t_bool vec_ok (void);
+#define VEC_PRESENT     vec_ok ()
 
 /* Memory: MS62A modules of 32 MB, up to 8 (256 MB, figure 1-6) */
 
@@ -155,13 +173,18 @@ extern void ka64_eep_init (void);
 extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
 extern t_stat ka_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 extern t_stat cpu_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
-extern int32 mem_slots (int32 ncpu);                    /* MS62A slots beside ncpu CPUs */
+extern int32 mem_slots (int32 ncpu, int32 nvec);        /* MS62A slots beside the */
+                                                        /* processors */
 #define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={62n0|63n0|64n0}",               \
                               &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
                             { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \
                               &cpu_set_vmb, &cpu_show_vmb, NULL, "Set/Display the VMB used by BOOT" }, \
                             { MTAB_XTD|MTAB_VDV, 0, "SERIAL", "SERIAL=n",                           \
-                              &cpu_set_serial, &cpu_show_serial, NULL, "Set/Display the system serial number (CCA)" },
+                              &cpu_set_serial, &cpu_show_serial, NULL, "Set/Display the system serial number (CCA)" }, \
+                            { MTAB_XTD|MTAB_VDV, 0, "VECTOR", "VECTOR={0|1|2}",                     \
+                              &cpu_set_vector, &cpu_show_vector, NULL, "Set/Display the FV64A vector processors (VAX 6400)" },
+extern t_stat cpu_set_vector (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+extern t_stat cpu_show_vector (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 extern t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 extern t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 extern t_stat cpu_set_serial (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
@@ -615,5 +638,6 @@ extern CPU_CTX cpu_ctx[];
 #define BI_HELP_BI      "VAXBI number of the device (0-3: the DWMBA at XMI node D, E, C, B)"
 #include "vax_bi.h"                                     /* VAXBI: BIIC, nexus */
 #include "vax_mmu.h"
+#include "vax_vector.h"                                 /* FV64A */
 
 #endif

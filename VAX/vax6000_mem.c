@@ -25,6 +25,8 @@
 
    mem          MS62A memory modules
 
+   22-Dec-2026  Ulli    Memory also skips the FV64A vector processors' nodes
+                        (mem_slots (ncpu, nvec), ka_proc_node)
    22-Dec-2026  Ulli    Memory skips the nodes of CPUs 5 and 6 (VAX 6350/6360,
                         6450/6460): mem_node
    21-Dec-2026  Ulli    Memory nodes in DEC's order A, 9, 8, ... (EK-620AA-MG-001)
@@ -104,21 +106,22 @@ static const int32 mem_node_tab[MEM_NUM] = {            /* table 4-1 */
     0xA, 0x9, 0x8, 0x7, 0x6, 0x5, 0xB, 0xC
     };
 
-/* MS62A slots that ncpu CPUs (nodes 1 to ncpu) leave free */
+/* MS62A slots that ncpu CPUs and nvec FV64A vector processors leave free
+   (ka_proc_node: CPU c is node c + 1, an FV64A the node after its CPU) */
 
-int32 mem_slots (int32 ncpu)
+int32 mem_slots (int32 ncpu, int32 nvec)
 {
 int32 t, k = 0;
 
 for (t = 0; t < MEM_NUM; t++) {
-    if (mem_node_tab[t] > ncpu)
+    if (!ka_proc_node (mem_node_tab[t], ncpu, nvec))
         k++;
     }
 return k;
 }
 
 /* XMI node of memory module i: the i-th node of mem_node_tab that no CPU
-   holds (CPU c is node c + 1).  With five or six CPUs (VAX 6350/6360,
+   or FV64A holds (CPU c is node c + 1).  With five or six CPUs (VAX 6350/6360,
    6450/6460) nodes 5 and 6 are processor slots (EK-624EA-MG-001 3.2, 5.3:
    processors from slot 1 to 6, memory from A down, then B and C), so the
    modules move on to B and C.  -1: no free memory slot. */
@@ -128,8 +131,8 @@ static int32 mem_node (int32 i)
 int32 t, k = 0;
 
 for (t = 0; t < MEM_NUM; t++) {
-    if (mem_node_tab[t] <= KA_NCPU)                     /* a CPU's node */
-        continue;
+    if (ka_proc_node (mem_node_tab[t], KA_NCPU, sys_nvec)) /* a CPU's or */
+        continue;                                       /* an FV64A's node */
     if (k++ == i)
         return mem_node_tab[t];
     }

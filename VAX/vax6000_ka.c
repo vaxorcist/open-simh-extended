@@ -29,6 +29,10 @@
    nvr          KA62A SSC battery RAM
    eeprom       KA62A EEPROM
 
+   22-Dec-2026  Ulli    FV64A vector processors: SET CPU VECTOR=0|1|2, the
+                        processors' XMI nodes (ka_lay_cpu, ka_lay_vec,
+                        ka_proc_node), ACCS<0>, the vector IPRs 90-9F to
+                        vax_vector.c, vec_ok (docs/VAX6000_vector_design.md)
    22-Dec-2026  Ulli    VAX 6350, 6360, 6450, 6460: five or six KA62Bs or
                         KA64As (EK-624EA-MG-001), model table, register
                         MODEL three bits wide; SET CPU MODEL and SET CPU nnM
@@ -216,6 +220,7 @@ int32 cpu_int_req[KA_NUM][IPL_HLVL] = { { 0 } };                    /* the CPU's
 int32 sys_model = MOD_6210;
 int32 sys_ka62b = 0;                                    /* 1: KA62Bs (VAX 6300) */
 int32 sys_ka64a = 0;                                    /* 1: KA64As (VAX 6400) */
+int32 sys_nvec = 0;                                     /* FV64A vector processors */
 static const char *ka_mod_name (void);
 static uint32 ka_mod_xdev (void);
 uint32 sys_systype = SYSTYPE_DEF;                       /* SYSTYPE (ROM + 4) */
@@ -301,6 +306,7 @@ REG ka_reg[] = {
     { DRDATAD (MODEL,   sys_model,           3, "number of CPUs - 1 (SET CPU MODEL)"), REG_HRO },
     { FLDATAD (KA62B,   sys_ka62b,  0,          "KA62B CPUs, VAX 6300 (SET CPU MODEL)"), REG_HRO },
     { FLDATAD (KA64A,   sys_ka64a,  0,          "KA64A CPUs, VAX 6400 (SET CPU MODEL)"), REG_HRO },
+    { DRDATAD (NVEC,    sys_nvec,            2, "FV64A vector processors (SET CPU VECTOR)"), REG_HRO },
     { HRDATAD (CADR,    ka62a[0].cadr,       8, "cache disable register") },
     { HRDATAD (MSER,    ka62a[0].mser,       8, "memory system error register") },
     { HRDATAD (SAVPC,   ka62a[0].conpc,     32, "PC at console halt") },
@@ -520,6 +526,9 @@ return 0;                                               /* passive release */
 
 static t_bool ka64_ipr_rd (KA_CTX *ka, int32 rg, int32 *val)
 {
+if ((rg >= MT_VPSR) && (rg <= MT_VIDHI) &&              /* vector IPRs of an */
+    vec_ipr_rd (rg, val))                               /* attached FV64A */
+    return TRUE;
 if ((rg >= 0x70) && (rg <= 0x7F)) {                     /* cache registers */
     *val = (int32) ka->cipr[rg - 0x70];
     return TRUE;
@@ -545,6 +554,9 @@ return FALSE;
 
 static t_bool ka64_ipr_wr (KA_CTX *ka, int32 rg, int32 val)
 {
+if ((rg >= MT_VPSR) && (rg <= MT_VIDHI) &&              /* vector IPRs of an */
+    vec_ipr_wr (rg, val))                               /* attached FV64A */
+    return TRUE;
 if (rg == MT_PCSTS) {                                   /* PCSTS: error bits */
     ka->cipr[rg - 0x70] = (ka->cipr[rg - 0x70] &        /* <12:5> write 1 to */
         PCSTS_W1C & ~(uint32) val) | ((uint32) val & PCSTS_RW); /* clear */
@@ -556,8 +568,10 @@ if ((rg >= 0x70) && (rg <= 0x7F)) {                     /* cache registers */
     }
 switch (rg) {
 
-    case 0x28:                                          /* ACCS */
-        ka->accs = (uint32) val;
+    case 0x28:                                          /* ACCS: <0> vector */
+        ka->accs = (uint32) val;                        /* present only with */
+        if (!vec_attached ((int32) (ka - ka62a)))       /* an FV64A */
+            ka->accs = ka->accs & ~ACCS_VECTOR;
         return TRUE;
 
     case 0x25:                                          /* reserved */
@@ -1270,6 +1284,61 @@ int32 ka_cpu_node (int32 cpu)                           /* a CPU's XMI node */
 return ka62a[cpu].node;
 }
 
+/* XMI nodes of the processors (EK-640EB-TM-002 4.1, EK-624EA-MG-001):
+   without vector processors CPU c is node c + 1; an FV64A takes the slot
+   right after its KA64A.  One scalar/vector pair (VECTOR=1, up to four
+   CPUs): the CPUs at 1 to n, the last one's FV64A at n + 1; two pairs
+   (VECTOR=2, two CPUs): CPU 0 at 1 with its FV64A at 2, CPU 1 at 4 with
+   its FV64A at 5. */
+
+static int32 ka_lay_cpu (int32 c, int32 ncpu, int32 nvec)
+{
+if ((nvec == 2) && (c == 1))
+    return 4;
+return c + 1;
+}
+
+static int32 ka_lay_vec (int32 c, int32 ncpu, int32 nvec)  /* 0: none */
+{
+if (c >= ncpu)
+    return 0;
+if (nvec == 1)
+    return (c == (ncpu - 1))? ncpu + 1: 0;
+if (nvec == 2)
+    return (c == 0)? 2: ((c == 1)? 5: 0);
+return 0;
+}
+
+t_bool ka_proc_node (int32 node, int32 ncpu, int32 nvec) /* a processor's */
+{                                                       /* node (CPU, FV64A)? */
+int32 c;
+
+for (c = 0; c < ncpu; c++) {
+    if ((ka_lay_cpu (c, ncpu, nvec) == node) || (ka_lay_vec (c, ncpu, nvec) == node))
+        return TRUE;
+    }
+return FALSE;
+}
+
+static const char *ka_vec_rule (int32 ncpu, int32 nvec, t_bool ka64a)  /* NULL */
+{                                                       /* if allowed */
+if (nvec == 0)
+    return NULL;
+if (!ka64a)
+    return "Vector processors (FV64A) need KA64A CPUs: SET CPU MODEL=64n0 first";
+if ((nvec == 1) && (ncpu > 4))
+    return "One scalar/vector pair allows up to four CPUs (6410-6440)";
+if ((nvec == 2) && (ncpu != 2))
+    return "Two scalar/vector pairs need two CPUs (6420)";
+return NULL;
+}
+
+t_bool vec_ok (void)                                    /* vax_cpu.c: may the */
+{                                                       /* running CPU issue */
+return vec_attached (cur_cpu) &&                        /* vector instructions? */
+    ((KA_CUR->accs & ACCS_VECTOR) != 0);
+}
+
 void ka_halt_save_cpu (int32 cpu, int32 code, int32 pc, int32 psl)  /* a */
 {                                                       /* secondary's SAVPC, */
 ka62a[cpu].conpc = pc;                                  /* SAVPSL */
@@ -1340,7 +1409,7 @@ static void ka_ctx_init (int32 c)
 {
 KA_CTX *ka = &ka62a[c];
 
-ka->node = c + 1;                                       /* see above */
+ka->node = ka_lay_cpu (c, KA_NCPU, sys_nvec);           /* see above */
 ka->xn.name = ka_mod_name ();
 ka->xn.dev = &ka_dev;
 ka->xn.xber_impl = KA_XBER_IMPL;
@@ -1372,7 +1441,8 @@ ka->csr2 = CSR2_LOCKOUT | ((c == 0)? CSR2_BP: 0);
 ka->cadr = CADR_MBO;
 ka->creg = 0;
 ka->rcsr = 0;
-ka->accs = 0;
+ka->accs = vec_attached (c)? ACCS_VECTOR: 0;            /* the console: FV64A */
+                                                        /* passed its self-test */
 memset (ka->cipr, 0, sizeof (ka->cipr));
 ka->mser = 0;
 ka->memerr = 0;
@@ -1383,8 +1453,10 @@ t_stat ka_reset (DEVICE *dptr)
 {
 int32 c;
 
-for (c = 0; c < KA_NUM; c++)
+for (c = 0; c < KA_NUM; c++) {
     ka_ctx_init (c);
+    vec_attach (c, ka_lay_vec (c, KA_NCPU, sys_nvec));  /* its FV64A, if any */
+    }
 if (!ka_powered || (sim_switches & SWMASK ('P'))) {     /* powerup? */
     for (c = 0; c < KA_NUM; c++)
         ka_powerup (c);
@@ -1676,6 +1748,9 @@ for (c = 0; c < KA_NCPU; c++) {
     fprintf (st, "CPU %d  XMI node %X  %-12s PC %08X  PSL %08X  SAVPC %08X  SAVPSL %08X\n",
              c, ka62a[c].node, cpu_mp_run[c] ? "running" : "console mode",
              pc, psl, ka62a[c].conpc, ka62a[c].conpsl);
+    if (ka_lay_vec (c, KA_NCPU, sys_nvec))
+        fprintf (st, "       FV64A vector processor at XMI node %X, ACCS<0> %d\n",
+                 ka_lay_vec (c, KA_NCPU, sys_nvec), ka62a[c].accs & ACCS_VECTOR);
     }
 return SCPE_OK;
 }
@@ -1695,7 +1770,8 @@ static const struct {
     { "6410", 4, 1 }, { "6420", 4, 2 }, { "6430", 4, 3 }, { "6440", 4, 4 },
     { "6450", 4, 5 }, { "6460", 4, 6 },                 /* to six KA62B/KA64As */
     { NULL } };
-int32 m, c;
+int32 m, c, n;
+const char *rule;
 
 if (cptr == NULL)
     return SCPE_ARG;
@@ -1705,10 +1781,12 @@ for (m = 0; models[m].name != NULL; m++) {
     }
 if (models[m].name == NULL)
     return sim_messagef (SCPE_ARG, "MODEL=6210-6240 (KA62As), 6310-6360 (KA62Bs) or 6410-6460 (KA64As); the last digit is the number of CPUs\n");
-if (MEMSIZE > (uint32) mem_slots (models[m].ncpu) * MS62A_SIZE)   /* CPUs 5, 6 */
+if ((rule = ka_vec_rule (models[m].ncpu, sys_nvec, models[m].series == 4)) != NULL)
+    return sim_messagef (SCPE_ARG, "%s (or SET CPU VECTOR=0)\n", rule);
+n = mem_slots (models[m].ncpu, sys_nvec);
+if (MEMSIZE > (uint32) n * MS62A_SIZE)                  /* CPUs 5, 6 */
     return sim_messagef (SCPE_ARG, "With %d CPUs the XMI has slots for %d MS62A modules (%dMB); SET CPU %dM first\n",
-                         models[m].ncpu, mem_slots (models[m].ncpu), mem_slots (models[m].ncpu) * (MS62A_SIZE >> 20),
-                         mem_slots (models[m].ncpu) * (MS62A_SIZE >> 20));
+                         models[m].ncpu, n, n * (MS62A_SIZE >> 20), n * (MS62A_SIZE >> 20));
 sys_model = models[m].ncpu - 1;                         /* MOD_6210.. MOD_6x60 */
 sys_ka62b = models[m].series == 3;
 sys_ka64a = models[m].series == 4;
@@ -1729,10 +1807,59 @@ return SCPE_OK;
 
 t_stat ka_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
-if ((uint32) val > (uint32) mem_slots (KA_NCPU) * MS62A_SIZE)
-    return sim_messagef (SCPE_ARG, "With %d CPUs the XMI has slots for %d MS62A modules (%dMB)\n",
-                         KA_NCPU, mem_slots (KA_NCPU), mem_slots (KA_NCPU) * (MS62A_SIZE >> 20));
+int32 n = mem_slots (KA_NCPU, sys_nvec);
+
+if ((uint32) val > (uint32) n * MS62A_SIZE)
+    return sim_messagef (SCPE_ARG, "With %d CPUs%s the XMI has slots for %d MS62A modules (%dMB)\n",
+                         KA_NCPU, sys_nvec? " and their FV64As": "", n, n * (MS62A_SIZE >> 20));
 return cpu_set_size (uptr, val, cptr, desc);
+}
+
+/* SET CPU VECTOR=n: n FV64A vector processors (KA64A models; see
+   ka_lay_vec for their places) */
+
+t_stat cpu_set_vector (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+int32 nvec, n, c;
+const char *rule;
+t_stat r;
+
+if (cptr == NULL)
+    return SCPE_ARG;
+nvec = (int32) get_uint (cptr, 10, 2, &r);
+if (r != SCPE_OK)
+    return sim_messagef (SCPE_ARG, "VECTOR=0, 1 or 2\n");
+if ((rule = ka_vec_rule (KA_NCPU, nvec, sys_ka64a)) != NULL)
+    return sim_messagef (SCPE_ARG, "%s\n", rule);
+n = mem_slots (KA_NCPU, nvec);
+if (MEMSIZE > (uint32) n * MS62A_SIZE)
+    return sim_messagef (SCPE_ARG, "With the FV64As the XMI has slots for %d MS62A modules (%dMB); SET CPU %dM first\n",
+                         n, n * (MS62A_SIZE >> 20), n * (MS62A_SIZE >> 20));
+sys_nvec = nvec;
+reset_all (0);                                          /* nodes, FV64As */
+for (c = 0; c < KA_NUM; c++) {                          /* ACCS<0>: the console */
+    if (vec_attached (c))                               /* sets it for a CPU with */
+        ka62a[c].accs = ka62a[c].accs | ACCS_VECTOR;    /* a working FV64A */
+    else ka62a[c].accs = ka62a[c].accs & ~ACCS_VECTOR;
+    }
+return SCPE_OK;
+}
+
+t_stat cpu_show_vector (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+int32 c, k = 0;
+
+if (sys_nvec == 0) {
+    fprintf (st, "no vector processors");
+    return SCPE_OK;
+    }
+fprintf (st, "FV64A vector processors:");
+for (c = 0; c < KA_NCPU; c++) {
+    if (ka_lay_vec (c, KA_NCPU, sys_nvec))
+        fprintf (st, "%s CPU %d (node %X) at node %X", (k++)? ",": "",
+                 c, ka62a[c].node, ka_lay_vec (c, KA_NCPU, sys_nvec));
+    }
+return SCPE_OK;
 }
 
 t_stat cpu_print_model (FILE *st)
@@ -1753,6 +1880,12 @@ fprintf (st, "so a 6350 or 6450 holds up to 224MB, a 6360 or 6460 up to 192MB, a
 fprintf (st, "memory at B and C only the VAXBIs at nodes D and E remain.  The CPUs take\n");
 fprintf (st, "turns on the host, CPU register QUANTUM instructions at a time; SHOW KA\n");
 fprintf (st, "CPUS shows them.\n\n");
+fprintf (st, "Vector processors (VAX 6400): SET CPU VECTOR=1 attaches an FV64A to the\n");
+fprintf (st, "last CPU (up to four CPUs; the FV64A takes the next XMI node), VECTOR=2\n");
+fprintf (st, "gives two scalar/vector pairs on a 6420 (CPU 0 at node 1 with its FV64A\n");
+fprintf (st, "at 2, CPU 1 at 4 with its FV64A at 5); memory skips their nodes.  The\n");
+fprintf (st, "console sets ACCS<0> and the CCA's vector fields; VMS then gives the CPU\n");
+fprintf (st, "the VECTOR capability.  HELP VEC describes the vector processor.\n\n");
 fprintf (st, "I/O: up to four VAXBIs, each behind a DWMBA (HELP XBI).  VAXBI options:\n");
 fprintf (st, "KDB50 (KDB), DMB32 (DMB), DEBNA (ET), KLESI-B (TB) and the DWBUA (UBA)\n");
 fprintf (st, "with the Unibus devices behind it (RQ, RQB-RQD, TQ, TS, RL, HK, RK, RY,\n");
