@@ -29,6 +29,9 @@
    nvr          KA62A SSC battery RAM
    eeprom       KA62A EEPROM
 
+   22-Dec-2026  Ulli    Phase 8: VAX 6410-6440 (KA64A, Rigel): SID 0B, XDEV 0007
+                        8082, CREGWE, RCSR, RSSC, Rigel IPRs, Rigel machine
+                        check frame, EEPROM table header (VMS data area)
    22-Dec-2026  Ulli    Phase 8: VAX 6310-6340 (KA62B: XDEV revision 8002,
                         SYSTYPE <15:8> 2), registers MODEL and KA62B
    22-Dec-2026  Ulli    Phase 6: HELP CPU names the VAXBI and Unibus options
@@ -147,6 +150,13 @@
 #define SYSTYPE_SERIES  0x0000FF00                      /* <15:8>: VMS's series */
 #define SYSTYPE_6200    0x00000100                      /* 6000-200 (KA62A) */
 #define SYSTYPE_6300    0x00000200                      /* 6000-300 (KA62B) */
+#define SYSTYPE_6400    0x00000100                      /* 6000-400 (KA64A): VMS's */
+                                                        /* SYSLOA9RR names the CPU */
+                                                        /* from SID, not from <15:8> */
+#define XDEV_KA64A      0x8082                          /* KA64A device type and */
+#define KA64A_XREV      0x0007                          /* revision (EK-624EA-MG-001) */
+#define RIGEL_SID       (11 << 24)                      /* SID <31:24>: Rigel */
+#define RIGEL_UREV      1                               /* microcode revision */
 #define SYSTYPE_DEF     (SYSTYPE_KA62A | 0x00400101)    /* console 4.0, 6200, */
                                                         /* license 1 */
 
@@ -182,6 +192,10 @@ typedef struct {
     int32       iccs;                                   /* ICCS <6> IE (CPUs 1-3; */
                                                         /* CPU 0: vax_stddev.c) */
     int32       node;                                   /* XMI node ID */
+    uint32      creg;                                   /* KA64A: CREGWE (2000 0000) */
+    uint32      rcsr;                                   /* KA64A: RCSR (node + 10) */
+    uint32      accs;                                   /* KA64A: ACCS (IPR 28) */
+    uint32      cipr[16];                               /* KA64A: cache IPRs 70-7F */
     } KA_CTX;
 
 KA_CTX ka62a[KA_NUM];
@@ -196,6 +210,9 @@ int32 cpu_int_req[KA_NUM][IPL_HLVL] = { { 0 } };                    /* the CPU's
                                                         /* IPL 14-17 (int_req: DWBUA) */
 int32 sys_model = MOD_6210;
 int32 sys_ka62b = 0;                                    /* 1: KA62Bs (VAX 6300) */
+int32 sys_ka64a = 0;                                    /* 1: KA64As (VAX 6400) */
+static const char *ka_mod_name (void);
+static uint32 ka_mod_xdev (void);
 uint32 sys_systype = SYSTYPE_DEF;                       /* SYSTYPE (ROM + 4) */
 uint8 *eep = NULL;                                      /* EEPROM data */
 uint32 *nvr = NULL;                                     /* battery RAM */
@@ -278,6 +295,7 @@ REG ka_reg[] = {
     { HRDATAD (SYSTYPE, sys_systype,        32, "system type (ROM + 4): <31:24> 02 KA62A/B, <23:16> console revision, <15:8> series (1 6200, 2 6300), <7:0> license ID") },
     { DRDATAD (MODEL,   sys_model,           2, "number of CPUs - 1 (SET CPU MODEL)"), REG_HRO },
     { FLDATAD (KA62B,   sys_ka62b,  0,          "KA62B CPUs, VAX 6300 (SET CPU MODEL)"), REG_HRO },
+    { FLDATAD (KA64A,   sys_ka64a,  0,          "KA64A CPUs, VAX 6400 (SET CPU MODEL)"), REG_HRO },
     { HRDATAD (CADR,    ka62a[0].cadr,       8, "cache disable register") },
     { HRDATAD (MSER,    ka62a[0].mser,       8, "memory system error register") },
     { HRDATAD (SAVPC,   ka62a[0].conpc,     32, "PC at console halt") },
@@ -474,6 +492,79 @@ if (xbi_int_levels (ka->node) & (1 << l))               /* a DWMBA's XMI INTR */
 return 0;                                               /* passive release */
 }
 
+/* PCSTS (IPR 7F): VMS V5.5 writes 8, E and E8 to it and, for a read
+   NO ACK or read error response, expects bit 11 set with the failing
+   physical address in PCERR (IPR 7E), equal to XFADR <29:0> (SYSLOA9RR's
+   machine check analysis).  So <12:5> are taken as error bits (write 1
+   to clear), <0>, <3>, <4> as R/W, <2:1> as actions that read 0; there is
+   no register-level KA64A manual to check this against. */
+
+#define MT_PCERR        0x7E
+#define MT_PCSTS        0x7F
+#define PCSTS_W1C       0x00001FE0
+#define PCSTS_RW        0x00000019
+#define PCSTS_BUSERR    0x00000800                      /* bus error (DAL) */
+
+/* KA64A internal processor registers (EK-624EA-MG-001 table 4-11) that
+   differ from the KA62A's: SID (Rigel), ACCS, the backup and primary cache
+   registers 70-7F (kept and returned; there is no cache model), MCESR,
+   TBTAG and TBDATA (write only, no effect); the KA62A's CADR (25) and MSER
+   (27) are reserved there.  The vector registers 90-9F belong to an FV64A,
+   which the model does not have: they read 0 like a reserved register.
+   TRUE when the register was handled here. */
+
+static t_bool ka64_ipr_rd (KA_CTX *ka, int32 rg, int32 *val)
+{
+if ((rg >= 0x70) && (rg <= 0x7F)) {                     /* cache registers */
+    *val = (int32) ka->cipr[rg - 0x70];
+    return TRUE;
+    }
+switch (rg) {
+
+    case MT_SID:                                        /* Rigel */
+        *val = RIGEL_SID | RIGEL_UREV;
+        return TRUE;
+
+    case 0x28:                                          /* ACCS */
+        *val = (int32) ka->accs;
+        return TRUE;
+
+    case 0x25:                                          /* reserved (CVAX CADR) */
+    case 0x26:                                          /* MCESR: write only */
+    case 0x27:                                          /* reserved (CVAX MSER) */
+        *val = 0;
+        return TRUE;
+        }
+return FALSE;
+}
+
+static t_bool ka64_ipr_wr (KA_CTX *ka, int32 rg, int32 val)
+{
+if (rg == MT_PCSTS) {                                   /* PCSTS: error bits */
+    ka->cipr[rg - 0x70] = (ka->cipr[rg - 0x70] &        /* <12:5> write 1 to */
+        PCSTS_W1C & ~(uint32) val) | ((uint32) val & PCSTS_RW); /* clear */
+    return TRUE;
+    }
+if ((rg >= 0x70) && (rg <= 0x7F)) {                     /* cache registers */
+    ka->cipr[rg - 0x70] = (uint32) val;
+    return TRUE;
+    }
+switch (rg) {
+
+    case 0x28:                                          /* ACCS */
+        ka->accs = (uint32) val;
+        return TRUE;
+
+    case 0x25:                                          /* reserved */
+    case 0x26:                                          /* MCESR */
+    case 0x27:                                          /* reserved */
+    case 0x2F:                                          /* TBTAG */
+    case 0x3B:                                          /* TBDATA */
+        return TRUE;
+        }
+return FALSE;
+}
+
 /* Read KA62A-specific IPRs (table 3-7): class 3 registers (not
    implemented) and class 5 ones (console storage: unpredictable) read 0 */
 
@@ -488,6 +579,10 @@ if ((cur_cpu != 0) &&                                   /* CPUs 1-3: their own *
     val = (rg == MT_ICCS) ? ka->iccs :                  /* CPU 0's, CONSEL; */
         ((rg == MT_TXCS) ? CSR_DONE : 0);               /* transmitter ready) */
     sim_debug (KADEB_IPR, &ka_dev, "CPU %d: MFPR %02X -> %08X, PC %08X\n", cur_cpu, rg, val, fault_PC);
+    return val;
+    }
+if (sys_ka64a && ka64_ipr_rd (ka, rg, &val)) {          /* KA64A's own IPRs */
+    sim_debug (KADEB_IPR, &ka_dev, "MFPR %02X -> %08X, PC %08X\n", rg, val, fault_PC);
     return val;
     }
 switch (rg) {
@@ -566,6 +661,8 @@ if (cur_cpu != 0) {                                     /* CPUs 1-3 */
     if ((rg == MT_RXCS) || (rg == MT_TXCS))
         return;                                         /* no console line */
     }
+if (sys_ka64a && ka64_ipr_wr (ka, rg, val))              /* KA64A's own IPRs */
+    return;
 switch (rg) {
 
     case MT_ICCS:                                       /* ICCS */
@@ -705,8 +802,8 @@ switch (ofs) {
         *val = ka->xgpr;
         return TRUE;
 
-    case 0x10:                                          /* CSR2 */
-        *val = ka->csr2;
+    case 0x10:                                          /* CSR2 (KA64A: RCSR) */
+        *val = sys_ka64a? ka->rcsr: ka->csr2;
         return TRUE;
         }
 return FALSE;                                           /* no such register */
@@ -726,7 +823,11 @@ switch (ofs) {
         ka->xgpr = val;
         return TRUE;
 
-    case 0x10:                                          /* CSR2 */
+    case 0x10:                                          /* CSR2 (KA64A: RCSR) */
+        if (sys_ka64a) {
+            ka->rcsr = val;
+            return TRUE;
+            }
         ka->csr2 = ((ka->csr2 & ~(val & CSR2_W1C)) &    /* W1C bits, */
             ~CSR2_RW) | (val & CSR2_RW);                /* R/W bits */
         return TRUE;
@@ -833,6 +934,15 @@ XMI_NODE *ka_cur_xn (void)
 return &KA_CUR->xn;
 }
 
+/* KA64A: a failed read is a bus error on the Rigel's side: PCSTS <11>
+   and the address in PCERR (see PCSTS above) */
+
+static void ka64_bus_err (KA_CTX *ka, uint32 pa)
+{
+ka->cipr[MT_PCSTS - 0x70] = ka->cipr[MT_PCSTS - 0x70] | PCSTS_BUSERR;
+ka->cipr[MT_PCERR - 0x70] = pa;
+}
+
 /* A read error response (a DWMBA's VAXBI read that nobody answered): RER
    with the failing command and address logged, and a machine check
    (3-108; the code is that of a read NO ACK) */
@@ -842,6 +952,8 @@ static void ka_rer (uint32 pa)
 KA_CTX *ka = KA_CUR;
 
 xmi_cmdr_err (&ka->xn, XBER_RER, XMI_CMD_READ, XMI_LEN_LONG, pa);
+if (sys_ka64a)                                          /* KA64A: Rigel's view */
+    ka64_bus_err (ka, pa);
 sim_debug (KADEB_ERR, &ka_dev, "read error response on read of %08X, PC %08X\n",
            pa, fault_PC);
 MACH_CHECK (MCHK_READ);
@@ -859,6 +971,11 @@ if (pa < 0x20000000)                                    /* memory space */
     len = wr? XMI_LEN_OCTA: XMI_LEN_HEX;
 else len = XMI_LEN_LONG;
 xmi_cnak (&ka->xn, wr? XMI_CMD_WMASK: XMI_CMD_READ, len, pa);
+if (sys_ka64a) {                                        /* KA64A: a NO ACK also */
+    ka->xn.xber = ka->xn.xber | XBER_TTO;               /* times out (VMS checks */
+    if (!wr)                                            /* both bits) */
+        ka64_bus_err (ka, pa);
+    }
 sim_debug (KADEB_ERR, &ka_dev, "NO ACK on %s of %08X, PC %08X\n",
            wr? "write": "read", pa, fault_PC);
 if (wr) {
@@ -880,6 +997,26 @@ sim_debug (KADEB_ERR, &ka_dev, "bus timeout on %s of %08X, PC %08X\n",
 MACH_CHECK (wr? MCHK_WRITE: MCHK_READ);
 }
 
+/* The KA64A's RSSC (EK-624EA-MG-001 table 4-13) has the CVAX SSC's
+   registers except: an input port at + 40 (the module's XMI node ID in
+   <3:0>, as VMS reads it), the two timers at + 160..17C (CVAX SSC: + 100..
+   11C) and an interval counter at + 1F8 (read as 0: the interval timer is
+   the CPU's ICCS, as on the KA62A).  Register numbers (offset / 4) of the
+   timers are moved to the CVAX SSC's for vax_ssc.c; the CVAX timer
+   offsets are not decoded on the KA64A. */
+
+#define RSSC_IPORT      (0x040 >> 2)                    /* input port */
+#define RSSC_ICR        (0x1F8 >> 2)                    /* interval counter */
+
+static int32 ka64_rssc_rg (int32 rg)
+{
+if ((rg >= (0x160 >> 2)) && (rg <= (0x17C >> 2)))       /* timers 0, 1 */
+    return rg - (0x60 >> 2);
+if ((rg >= (0x100 >> 2)) && (rg <= (0x11C >> 2)))       /* no CVAX timers */
+    return 0x7F;                                        /* (unused number) */
+return rg;
+}
+
 /* ReadReg - read register space (everything that is not memory)
 
    Inputs:
@@ -896,16 +1033,26 @@ uint32 val;
 int32 ival;
 
 if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
-    if ((pa - CSR1BASE) < CSR1SIZE)                     /* CSR1 (and its aliases) */
-        return (int32) ka_csr1_rd (ka);
+    if ((pa - CSR1BASE) < CSR1SIZE)                     /* CSR1 (and its aliases); */
+        return sys_ka64a? (int32) ka->creg:             /* KA64A: CREGWE */
+            (int32) ka_csr1_rd (ka);
     if (((pa - ROMBASE) < ROMSIZE) || ((pa - ROMBASE2) < ROMSIZE))
         return (((pa & (ROMSIZE - 1)) & ~3u) == SYSTYPE_OFS)? (int32) sys_systype: 0;
     if (((pa - EEPBASE) < EEPSIZE) || ((pa - EEPBASE2) < EEPSIZE)) {
         uint32 a = pa & (EEPSIZE - 1) & ~3u;
         return eep[a] | (eep[a + 1] << 8) | (eep[a + 2] << 16) | (eep[a + 3] << 24);
         }
-    if ((pa - SSCBASE) < SSCSIZE)
-        return ssc_reg_rd (&ka->ssc, (pa - SSCBASE) >> 2);
+    if ((pa - SSCBASE) < SSCSIZE) {
+        int32 rg = (pa - SSCBASE) >> 2;
+        if (sys_ka64a) {                                /* KA64A: the RSSC */
+            if (rg == RSSC_IPORT)                       /* input port: the */
+                return ka->node & 0xF;                  /* node ID <3:0> */
+            if (rg == RSSC_ICR)                         /* interval counter */
+                return 0;
+            rg = ka64_rssc_rg (rg);
+            }
+        return ssc_reg_rd (&ka->ssc, rg);
+        }
     if ((pa - NVRBASE) < NVRSIZE)
         return nvr[(pa - NVRBASE) >> 2];
     ka_bto (pa, FALSE);                                 /* nobody: timeout */
@@ -947,7 +1094,9 @@ KA_CTX *ka = KA_CUR;
 
 if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
     if ((pa - CSR1BASE) < CSR1SIZE) {                   /* CSR1: full longword */
-        ka->csr1 = val & CSR1_RW;                       /* (3-49, item 1) */
+        if (sys_ka64a)                                  /* KA64A: CREGWE */
+            ka->creg = (uint32) val;
+        else ka->csr1 = val & CSR1_RW;                  /* (3-49, item 1) */
         return;
         }
     if (((pa - ROMBASE) < ROMSIZE) || ((pa - ROMBASE2) < ROMSIZE)) {
@@ -957,11 +1106,19 @@ if (pa >= 0x20000000 && pa < PRIVEND) {                 /* private space */
     if (((pa - EEPBASE) < EEPSIZE) || ((pa - EEPBASE2) < EEPSIZE)) {
         uint32 a = (pa & (EEPSIZE - 1) & ~3u) |         /* a byte; the low address */
             ((ka->csr1 >> CSR1_V_EEWADR) & 3);          /* bits from CSR1 <9:8> */
+        if (sys_ka64a)                                  /* KA64A: from data <9:8> */
+            a = (pa & (EEPSIZE - 1) & ~3u) | ((val >> 8) & 3);
         eep[a] = (uint8) (val & 0xFF);                  /* (3-19, data on DAL<7:0>) */
         return;
         }
     if ((pa - SSCBASE) < SSCSIZE) {
-        ssc_reg_wr (&ka->ssc, (pa - SSCBASE) >> 2, val, lnt, (int32) pa);
+        int32 rg = (pa - SSCBASE) >> 2;
+        if (sys_ka64a) {                                /* KA64A: the RSSC */
+            if ((rg == RSSC_IPORT) || (rg == RSSC_ICR)) /* input port, interval */
+                return;                                 /* counter: read only */
+            rg = ka64_rssc_rg (rg);
+            }
+        ssc_reg_wr (&ka->ssc, rg, val, lnt, (int32) pa);
         return;
         }
     if ((pa - NVRBASE) < NVRSIZE) {
@@ -1009,6 +1166,41 @@ dat = (dat & ~(insert[lnt] << sc)) | ((val & insert[lnt]) << sc);
 WriteReg (pa & ~03, dat, L_LONG);
 }
 
+/* KA64A machine check: the Rigel frame (EK-624EA-MG-001 table 4-9),
+   byte count 18: code, VA, VIBA, interrupt state (ICCS <6> in <22>, SISR
+   <15:1>), internal state (PC difference <31:24>, opcode <15:8>),
+   internal register.  The CVAX codes of the common code map to Rigel's:
+   a read error (80, 81) is 11 (DAL bus or data parity read error), a write
+   error (82, 83) is 12. */
+
+static int32 ka64_mchk (int32 p1, int32 p2, int32 opc, int32 cc, int32 delta)
+{
+int32 code, istate, sstate, acc;
+
+if ((p1 & 0xFE) == MCHK_READ)                           /* read error */
+    code = 0x11;
+else if ((p1 & 0xF0) == 0x80)                           /* write error */
+    code = 0x12;
+else code = p1;
+istate = ((iccs_rd () & 0x40) << 16) | (SISR & 0xFFFE);
+sstate = ((delta & 0xFF) << 24) | ((((uint32) opc) & 0xFF) << 8);
+sim_debug (KADEB_ERR, &ka_dev, "machine check %02X (Rigel %02X), VA %08X, PC %08X\n",
+           p1, code, p2, fault_PC);
+cc = intexc (SCB_MCHK, cc, 0, IE_SVE);                  /* take exception */
+acc = ACC_MASK (KERN);                                  /* in kernel mode */
+in_ie = 1;
+SP = SP - 28;                                           /* push 7 words */
+Write (SP, 0x18, L_LONG, WA);                           /* # bytes */
+Write (SP + 4, code, L_LONG, WA);                       /* code */
+Write (SP + 8, p2, L_LONG, WA);                         /* VA */
+Write (SP + 12, fault_PC, L_LONG, WA);                  /* VIBA */
+Write (SP + 16, istate, L_LONG, WA);                    /* interrupt state */
+Write (SP + 20, sstate, L_LONG, WA);                    /* internal state */
+Write (SP + 24, 0, L_LONG, WA);                         /* internal register */
+in_ie = 0;
+return cc;
+}
+
 /* Machine check: the CVAX frame (table 3-3), as on the KA655 */
 
 int32 machine_check (int32 p1, int32 opc, int32 cc, int32 delta)
@@ -1021,6 +1213,8 @@ if (in_ie)                                              /* in exc? panic */
 if (p1 & 0x80)                                          /* mref? set v/p */
     p1 = p1 + mchk_ref;
 p2 = mchk_va + 4;                                       /* save vap */
+if (sys_ka64a)                                          /* KA64A: Rigel frame */
+    return ka64_mchk (p1, p2, opc, cc, delta);
 for (i = hsir = 0; i < 16; i++) {                       /* find hsir */
     if ((SISR >> i) & 1)
         hsir = i;
@@ -1107,9 +1301,9 @@ for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {     /* loop thru dev */
     }
 xmi_init_tab ();                                        /* XMI nodes */
 for (c = 0; c < KA_NCPU; c++) {                         /* the model's CPUs */
-    ka62a[c].xn.name = sys_ka62b? "KA62B": "KA62A";     /* (also after RESTORE) */
-    ka62a[c].xn.xdev = sys_ka62b?                       /* (the SAVE file has */
-        ((KA62B_XREV << 16) | XDEV_KA62A): XDEV_KA62A;   /* only CPU 0's XDEV) */
+    ka62a[c].xn.name = ka_mod_name ();                  /* (also after RESTORE: */
+    ka62a[c].xn.xdev = ka_mod_xdev ();                  /* the SAVE file has only */
+                                                        /* CPU 0's XDEV) */
     if ((r = xmi_add_node (&ka62a[c].xn, ka62a[c].node)) != SCPE_OK)
         return r;
     }
@@ -1122,12 +1316,27 @@ return bi_count_rules ("");
 
 /* One KA62A context: its XMI node and its SSC */
 
+/* The CPU module of the model: name and XDEV (type and revision) */
+
+static const char *ka_mod_name (void)
+{
+return sys_ka64a? "KA64A": (sys_ka62b? "KA62B": "KA62A");
+}
+
+static uint32 ka_mod_xdev (void)
+{
+if (sys_ka64a)                                          /* KA64A: 0007 8082 */
+    return (KA64A_XREV << 16) | XDEV_KA64A;
+return sys_ka62b?                                       /* KA62A revision 0; */
+    ((KA62B_XREV << 16) | XDEV_KA62A): XDEV_KA62A;       /* KA62B: type 8001 too */
+}
+
 static void ka_ctx_init (int32 c)
 {
 KA_CTX *ka = &ka62a[c];
 
 ka->node = c + 1;                                       /* see above */
-ka->xn.name = sys_ka62b? "KA62B": "KA62A";
+ka->xn.name = ka_mod_name ();
 ka->xn.dev = &ka_dev;
 ka->xn.xber_impl = KA_XBER_IMPL;
 ka->xn.cmdr = TRUE;
@@ -1149,14 +1358,17 @@ static void ka_powerup (int32 c)
 {
 KA_CTX *ka = &ka62a[c];
 
-ka->xn.xdev = sys_ka62b?                                 /* KA62A revision 0; */
-    ((KA62B_XREV << 16) | XDEV_KA62A): XDEV_KA62A;       /* KA62B: type 8001 too */
+ka->xn.xdev = ka_mod_xdev ();
 ka->xn.xber = 0;
 ka->xn.xfadr = 0;
 ka->xgpr = 0;
 ka->csr1 = 0;
 ka->csr2 = CSR2_LOCKOUT | ((c == 0)? CSR2_BP: 0);
 ka->cadr = CADR_MBO;
+ka->creg = 0;
+ka->rcsr = 0;
+ka->accs = 0;
+memset (ka->cipr, 0, sizeof (ka->cipr));
 ka->mser = 0;
 ka->memerr = 0;
 ssc_ctx_powerup (&ka->ssc);
@@ -1185,14 +1397,14 @@ return SCPE_OK;
 
 t_stat ka_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 {
-fprintf (st, "KA62A / KA62B CPU module (KA)\n\n");
+fprintf (st, "KA62A / KA62B / KA64A CPU module (KA)\n\n");
 fprintf (st, "The KA device holds the registers of the KA62A CPU module (KA62B on the\n");
 fprintf (st, "VAX 6300) that are not VAX architecture: CSR1, CSR2, the XMI registers of\n");
 fprintf (st, "the CPU's node (XDEV, XBER, XFADR, XGPR), SYSTYPE, the CVAX's CADR, MSER,\n");
 fprintf (st, "SAVPC and SAVPSL, and the SSC (configuration, bus timeout, console select,\n");
-fprintf (st, "two timers) of CPU 0, the boot processor, XMI node 1.  The VAX 6220-6240\n");
-fprintf (st, "and 6320-6340 (SET CPU MODEL=) have CPUs at XMI nodes 2-4 too; VMS starts\n");
-fprintf (st, "them through the console communications area:\n\n");
+fprintf (st, "two timers) of CPU 0, the boot processor, XMI node 1.  The VAX 6220-6240,\n");
+fprintf (st, "6320-6340 and 6420-6440 (SET CPU MODEL=) have CPUs at XMI nodes 2-4 too;\n");
+fprintf (st, "VMS starts them through the console communications area:\n\n");
 fprintf (st, "   sim> SHOW KA CPUS                   each CPU: running or console mode\n\n");
 fprintf (st, "SYSTYPE (2004 0004) gives the system type (<31:24> 02, the KA62A/B), the\n");
 fprintf (st, "console revision (<23:16>), the series (<15:8>: 1 the 6000-200, 2 the\n");
@@ -1204,6 +1416,16 @@ fprintf (st, "81 for a PTE, SCB or PCB reference) with CNAK in XBER and the addr
 fprintf (st, "XFADR; a write sets CNAK and requests a hard error interrupt (IPL 1D, SCB\n");
 fprintf (st, "vector 60).  A private-space address nobody answers is an SSC bus timeout\n");
 fprintf (st, "(machine check 80 or 82).\n\n");
+fprintf (st, "The KA64A (VAX 6400, a Rigel CPU) differs: SID 0B000001; CREGWE at\n");
+fprintf (st, "2000 0000 in place of CSR1, RCSR in place of CSR2; the RSSC with its\n");
+fprintf (st, "timers at 2014 0160 and its input port (the node ID) at 2014 0040; the\n");
+fprintf (st, "Rigel's IPRs ACCS (28) and the cache registers 70-7F (kept, not acted\n");
+fprintf (st, "on); EEPROM writes take the byte number from data <9:8>; a machine check\n");
+fprintf (st, "has the Rigel frame (code 11 for a read error, 12 for a write error) and\n");
+fprintf (st, "a failed read sets PCSTS <11> with the address in PCERR (IPR 7E).  VMS\n");
+fprintf (st, "keeps data in the EEPROM (\"EEPROM VMS data area written\"); attach an\n");
+fprintf (st, "EEPROM file to keep it between runs:\n\n");
+fprintf (st, "   sim> ATTACH EEPROM eeprom6400.bin\n\n");
 fprintf (st, "Console halts, BOOT and restarts: HELP CPU.\n\n");
 fprint_set_help (st, dptr);
 fprint_show_help (st, dptr);
@@ -1213,7 +1435,7 @@ return SCPE_OK;
 
 const char *ka_description (DEVICE *dptr)
 {
-return "KA62A CPU module (CSRs, XMI registers, SSC)";
+return "KA62A/KA62B/KA64A CPU module (CSRs, XMI registers, SSC)";
 }
 
 /* NVR: the SSC's 1 KB battery RAM (as on the KA655) */
@@ -1311,6 +1533,75 @@ eep[exta] = (uint8) val;
 return SCPE_OK;
 }
 
+/* The KA64A's EEPROM table header (as VMS V5.5's SYSLOA9RR reads it at
+   EEPROM byte 0): longword 0 is the complement of an end-around sum of
+   longwords 1 to n-1 (n = the header length in bytes, word + 6 <14:0>,
+   / 4; each step adds a longword, adds 1 for each signed overflow and
+   rotates right by one); words from + C are the offsets of the areas
+   (0 ends the list, at most 28 hex); an area has its type in word + 4 and
+   its data from + C.  VMS needs a VMS area (type 9, 800 bytes, which VMS
+   writes itself) and a diagnostic area (type A, 200 bytes; VMS
+   initializes it when its version word + 2 is 0).  The console ROM's
+   own areas are not modelled.  Built when the EEPROM holds no valid header
+   (a new or blank EEPROM file); kept otherwise. */
+
+#define EEH_LEN         0x40                            /* header length */
+#define EEH_VMS         0x40                            /* VMS area entry */
+#define EEH_VMS_LEN     0x800                           /* its data */
+#define EEH_DIAG        (EEH_VMS + 0xC + EEH_VMS_LEN)   /* diagnostic area */
+#define EEH_DIAG_LEN    0x200
+
+static uint32 eep_lw (uint32 a)
+{
+return eep[a] | (eep[a + 1] << 8) | (eep[a + 2] << 16) | ((uint32) eep[a + 3] << 24);
+}
+
+static void eep_put (uint32 a, uint32 v, int32 n)
+{
+int32 i;
+
+for (i = 0; i < n; i++)
+    eep[a + i] = (uint8) ((v >> (8 * i)) & 0xFF);
+}
+
+static uint32 ka64_eep_sum (void)
+{
+uint32 n = ((eep[6] | (eep[7] << 8)) & 0x7FFF) >> 2;
+uint32 k, sum = 0;
+
+for (k = 1; k < n; k++) {
+    uint32 a = eep_lw (4 * k);
+    uint32 r = sum + a;
+    if ((~(sum ^ a) & (sum ^ r)) & 0x80000000u) {       /* signed overflow */
+        r = r + 1;
+        if (r == 0x80000000u)                           /* overflow again */
+            r = r + 1;
+        }
+    sum = (r >> 1) | (r << 31);                         /* rotate right 1 */
+    }
+return ~sum;
+}
+
+void ka64_eep_init (void)
+{
+uint32 len;
+
+if (eep == NULL)
+    return;
+len = (eep[6] | (eep[7] << 8)) & 0x7FFF;
+if ((len >= 0x10) && (len <= 0x400) && (eep_lw (0) == ka64_eep_sum ()))
+    return;                                             /* valid: keep */
+memset (eep, 0, EEH_DIAG + 0xC + EEH_DIAG_LEN);
+eep_put (6, EEH_LEN, 2);                                /* header length */
+eep_put (0xC, EEH_VMS, 2);                              /* area offsets */
+eep_put (0xE, EEH_DIAG, 2);
+eep_put (EEH_VMS, EEH_VMS_LEN, 4);                      /* VMS area: size, */
+eep_put (EEH_VMS + 4, 9, 2);                            /* type 9 */
+eep_put (EEH_DIAG, EEH_DIAG_LEN, 4);                    /* diagnostic area */
+eep_put (EEH_DIAG + 4, 0xA, 2);                         /* type A */
+eep_put (0, ka64_eep_sum (), 4);                        /* checksum */
+}
+
 t_stat eep_reset (DEVICE *dptr)
 {
 if (eep == NULL) {
@@ -1319,6 +1610,8 @@ if (eep == NULL) {
     }
 if (eep == NULL)
     return SCPE_MEM;
+if (sys_ka64a)                                          /* KA64A: table header */
+    ka64_eep_init ();
 return SCPE_OK;
 }
 
@@ -1330,7 +1623,11 @@ uptr->flags = uptr->flags | (UNIT_ATTABLE | UNIT_BUFABLE);
 r = attach_unit (uptr, cptr);
 if (r != SCPE_OK)
     uptr->flags = uptr->flags & ~(UNIT_ATTABLE | UNIT_BUFABLE);
-else uptr->hwmark = (uint32) uptr->capac;
+else {
+    uptr->hwmark = (uint32) uptr->capac;
+    if (sys_ka64a)                                      /* KA64A: a new or blank */
+        ka64_eep_init ();                               /* file gets the header */
+    }
 return r;
 }
 
@@ -1382,41 +1679,45 @@ return SCPE_OK;
 t_stat cpu_set_model (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
 static const char *names[] = { "6210", "6220", "6230", "6240",
-                               "6310", "6320", "6330", "6340" };
+                               "6310", "6320", "6330", "6340",
+                               "6410", "6420", "6430", "6440" };
 int32 m, c;
 
 if (cptr == NULL)
     return SCPE_ARG;
-for (m = 0; m < 2 * KA_NUM; m++) {
+for (m = 0; m < 3 * KA_NUM; m++) {
     if (strcmp (cptr, names[m]) == 0)
         break;
     }
-if (m >= 2 * KA_NUM)
-    return sim_messagef (SCPE_ARG, "MODEL=6210-6240 (KA62As) or 6310-6340 (KA62Bs); the last digit is the number of CPUs\n");
+if (m >= 3 * KA_NUM)
+    return sim_messagef (SCPE_ARG, "MODEL=6210-6240 (KA62As), 6310-6340 (KA62Bs) or 6410-6440 (KA64As); the last digit is the number of CPUs\n");
 sys_model = m % KA_NUM;
-sys_ka62b = m / KA_NUM;
+sys_ka62b = (m / KA_NUM) == 1;
+sys_ka64a = (m / KA_NUM) == 2;
 sys_systype = (sys_systype & ~SYSTYPE_SERIES) |          /* VMS: 6000-200 or -300 */
-    (sys_ka62b? SYSTYPE_6300: SYSTYPE_6200);
+    (sys_ka64a? SYSTYPE_6400: (sys_ka62b? SYSTYPE_6300: SYSTYPE_6200));
 for (c = 0; c < KA_NUM; c++) {                          /* module names and */
-    ka62a[c].xn.name = sys_ka62b? "KA62B": "KA62A";     /* XDEV revisions (not */
-    ka62a[c].xn.xdev = sys_ka62b?                       /* changed by a reset) */
-        ((KA62B_XREV << 16) | XDEV_KA62A): XDEV_KA62A;
+    ka62a[c].xn.name = ka_mod_name ();                  /* XDEVs (not changed */
+    ka62a[c].xn.xdev = ka_mod_xdev ();                  /* by a reset) */
     }
+if (sys_ka64a)                                          /* the KA64A's EEPROM */
+    ka64_eep_init ();                                   /* table header */
 reset_all (0);                                          /* the CPU nodes, halted */
 return SCPE_OK;
 }
 
 t_stat cpu_print_model (FILE *st)
 {
-fprintf (st, "VAX 6%d%d0", sys_ka62b? 3: 2, KA_NCPU);
+fprintf (st, "VAX 6%d%d0", sys_ka64a? 4: (sys_ka62b? 3: 2), KA_NCPU);
 return SCPE_OK;
 }
 
 t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 {
 fprintf (st, "Initial memory size is 64MB (two MS62A modules of 32MB).\n\n");
-fprintf (st, "Models: SET CPU MODEL=6210-6240 (KA62A) or 6310-6340 (KA62B: XDEV\n");
-fprintf (st, "revision 8002, SYSTYPE series 2, VMS shows \"VAX 6000-3n0\"); the last\n");
+fprintf (st, "Models: SET CPU MODEL=6210-6240 (KA62A), 6310-6340 (KA62B: XDEV\n");
+fprintf (st, "revision 8002, SYSTYPE series 2, VMS shows \"VAX 6000-3n0\") or 6410-6440\n");
+fprintf (st, "(KA64A, a Rigel CPU: XDEV 0007 8082, VMS shows \"VAX 6000-4n0\"); the last\n");
 fprintf (st, "digit is the number of CPUs (XMI nodes 1-4).  The CPUs take turns on the\n");
 fprintf (st, "host, CPU register QUANTUM instructions at a time; SHOW KA CPUS shows\n");
 fprintf (st, "them.\n\n");

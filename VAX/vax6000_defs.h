@@ -25,6 +25,8 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    VAX 6410-6440 (phase 8): sys_ka64a, MT_MAX and SSCSIZE
+                        for the KA64A
    22-Dec-2026  Ulli    VAX 6310-6340 (phase 8): sys_ka62b, MODEL string
    22-Dec-2026  Ulli    VAXBI and Unibus options (phase 6): DMF32 interrupts
    22-Dec-2026  Ulli    VAX 6220-6240 (phase 5): MOD_6220-6240, KA_NCPU,
@@ -95,7 +97,8 @@
 #define MT_CONPC        42                              /* SAVPC */
 #define MT_CONPSL       43                              /* SAVPSL */
 #define MT_IORESET      55
-#define MT_MAX          63                              /* last valid IPR */
+#define MT_MAX          (sys_ka64a? 0x9F: 63)           /* last valid IPR (KA64A: */
+                                                        /* to the vector IPRs, 9F) */
 
 /* Memory system error register, cache disable register (CVAX) */
 
@@ -113,6 +116,8 @@
 #define KA_NCPU         (sys_model + 1)                 /* CPUs of the model */
 extern int32 sys_model;
 extern int32 sys_ka62b;                                 /* 1: VAX 6300, KA62B CPUs */
+extern int32 sys_ka64a;                                 /* 1: VAX 6400, KA64A CPUs */
+extern void ka64_eep_init (void);
 
 /* CPUs: up to 4 KA62As on a VAX 6200 (decision D-10, figure 1-6); this
    phase runs one, context 0 */
@@ -140,7 +145,7 @@ extern int32 sys_ka62b;                                 /* 1: VAX 6300, KA62B CP
                         { UNIT_MSIZE, (8u << 25), NULL, "256M", &cpu_set_size, NULL, NULL, "Set Memory to 256M bytes (eight MS62A)" },    \
                         { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
 extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
-#define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={6210-6240|6310-6340}",          \
+#define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={62n0|63n0|64n0}",               \
                               &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
                             { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \
                               &cpu_set_vmb, &cpu_show_vmb, NULL, "Set/Display the VMB used by BOOT" }, \
@@ -164,7 +169,8 @@ extern t_stat cpu_show_serial (FILE *st, UNIT *uptr, int32 val, CONST void *desc
 #define EEPSIZE         (1u << EEPAWIDTH)
 #define EEPBASE2        0x20100000                      /* the EEPROM, not halt protected */
 #define SSCBASE         0x20140000                      /* SSC registers */
-#define SSCSIZE         0x150
+#define SSCSIZE         (sys_ka64a? 0x200: 0x150)       /* KA64A RSSC: timers at */
+                                                        /* + 160, ICR at + 1F8 */
 #define NVRBASE         0x20140400                      /* SSC battery RAM */
 #define NVRAWIDTH       10                              /* 1 KB */
 #define NVRSIZE         (1u << NVRAWIDTH)
