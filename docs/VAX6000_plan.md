@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/VAX6000_plan.md  v7, 2026-12-22 (v7: phase 3 done, section 13: DWMBA (vax6000_xbi.c), VAXBI 0-3 with KDB50, DWBUA, KLESI-B; shared hooks on ssc-shared (a64beee); patches 42 v3 and 43 v3; decisions for review; v6: Ulli sent 12 more manuals, 13 files (section 1); MS62A slot order from EK-620AA-MG-001 (commit 47d3c44, patch 43 v2); KA62B facts; review item 1 settled; v5: phase 2 done, section 12: skeleton vax6000, shared XMI module, patches 42 v2 and 43 v1; decisions taken by Claude listed for review; v4: phase 1 done, section 11: shared SSC, branch ssc-shared, patch 42 v1; v3: phase 0 done, section 10; details in docs/VAX6000_console_design.md v1; branches and the notes branch decided by Claude on Ulli's request; v2: Ulli's decisions D-1..D-11 recorded in section 9; v1: first plan for the VAX 6000 XMI-1 family, beginning with the VAX 6200; from EK-620AA-TM-001, EK-600EA-TM-001, EK-660EA-TM-001 and the fork's integration branch) -->
-# VAX 6000 (XMI-1) simulator: implementation plan (v7)
+<!-- open-simh-extended/docs/VAX6000_plan.md  v8, 2026-12-22 (v8: phases 4, 5, 6 and 8 (VAX 6300) done, sections 14-17; 6400 deferred (section 17); patches 42 v4 and 43 v4; v7: phase 3 done, section 13: DWMBA (vax6000_xbi.c), VAXBI 0-3 with KDB50, DWBUA, KLESI-B; shared hooks on ssc-shared (a64beee); patches 42 v3 and 43 v3; decisions for review; v6: Ulli sent 12 more manuals, 13 files (section 1); MS62A slot order from EK-620AA-MG-001 (commit 47d3c44, patch 43 v2); KA62B facts; review item 1 settled; v5: phase 2 done, section 12: skeleton vax6000, shared XMI module, patches 42 v2 and 43 v1; decisions taken by Claude listed for review; v4: phase 1 done, section 11: shared SSC, branch ssc-shared, patch 42 v1; v3: phase 0 done, section 10; details in docs/VAX6000_console_design.md v1; branches and the notes branch decided by Claude on Ulli's request; v2: Ulli's decisions D-1..D-11 recorded in section 9; v1: first plan for the VAX 6000 XMI-1 family, beginning with the VAX 6200; from EK-620AA-TM-001, EK-600EA-TM-001, EK-660EA-TM-001 and the fork's integration branch) -->
+# VAX 6000 (XMI-1) simulator: implementation plan (v8)
 
 Plan for a new simulator of the VAX 6000 family on the XMI bus in `vaxorcist/open-simh-extended`, beginning with the VAX 6200 (KA62A, "Calypso"). Phases 0-3 are done (sections 10-13): the `vax6000` simulator runs one KA62A with MS62A memory on the XMI and VAXBI 0-3 through the DWMBA (KDB50, DWBUA, KLESI-B); no console or BOOT yet. Decisions **D-n** (section 9) are Ulli's.
 
@@ -124,11 +124,11 @@ SIMH's `BOOT` does what the KA62A console does after its reset: build the CCA an
 | 1 | **Done 2026-12-21** (section 11): shared SSC (`vax_ssc.c`), MicroVAX 3900 switched to it | vax-diag, KA655 ROM self-test, VMS V5.5 boot and SHUTDOWN on the 3900, SAVE/RESTORE across builds |
 | 2 | **Done 2026-12-21** (section 12): skeleton `vax6000`, one KA62A: XMI bus, private space, node registers, MS62A nodes, CVAX IPRs, SSC console, interval timer, machine check, makefile/CMake | vax-diag EHKAA; EXAMINE of node space; NXM machine check with XBER/XFADR; HALT/CONTINUE; `tests/vax6000_phase2` |
 | 3 | **Done 2026-12-22** (section 13): DWMBA (XBI), VAXBI 0-3, KDB50, DWBUA, KLESI-B; INTR/IDENT with BVOR; WE IVINTR; DMA window kept, not enforced | probing of empty adapter/BI nodes as VMS does; `tests/vax6000_phase3` |
-| 4 | Native console and BOOT (section 6), RPB restart, HELP | VMS V5.5 from the KDB50: boot to login, SHUTDOWN, SHUTDOWN with reboot, CTRL/P halt and CONTINUE |
-| 5 | 6220-6240: CPU contexts, IP IVINTR (2101 xxxx), INTR routing (BIDR, MDIE), the secondaries' console (CCA commands), NHALT/NRST | V5.5 SMP on 2, 3, 4 CPUs; STOP/CPU and START/CPU of every secondary; SHUTDOWN; also at THROTTLE 400K; repeated runs |
-| 6 | Several DWMBAs (XMI nodes 1-4, B-E); DWBUA, DEBNA, DMB32, KLESI-B on the 6200; HELP for every new command | boot test for every bootable device (KDB50, KLESI-B tape, DEBNA where VMB can); SYSGEN SHOW/ADAPTER, AUTOCONFIGURE; DECnet pair 6200 - MicroVAX II (needs a disk with a DECnet license); DDCMP modes on the DMB32 |
+| 4 | **Done 2026-12-22** (section 14): native console and BOOT, CCA, RPB restart, reboot, CTRL/P, HELP | VMS V5.5 from the KDB50 and from a UDA50: boot, SHUTDOWN, reboot, CTRL/P and CONTINUE; `tests/vax6000_phase4` |
+| 5 | **Done 2026-12-22** (section 15): 6220-6240, up to four KA62As (VAX_MP core), the secondaries' console (CCA commands), NHALT/NRST; spin wait fix (known issue 220) | V5.5 SMP on 2, 3, 4 CPUs; STOP/CPU and START/CPU of every secondary; SHUTDOWN; repeated runs, also with load beside them; `tests/vax6000_phase5` |
+| 6 | **Done 2026-12-22** (section 16): DMB32 and DEBNA on any DWMBA's VAXBI, the 8800's Unibus devices behind the DWBUA, three DWMBAs; HELP CPU | SYSGEN AUTOCONFIGURE ALL, SHOW/ADAPTER, SHOW/CONFIGURATION with one and with three DWMBAs; `tests/vax6000_phase6`. Not done: tape and network boot (known issue 223), DECnet pair and DMB32 DDCMP (no DECnet license on the V5.5 disk) |
 | 7 | Dropped (no KA62A ROM images); revived only if images turn up | - |
-| 8 | 6300 / 6400 (/6500) per their manuals (D-9) | per model |
+| 8 | **6300 done 2026-12-22** (section 17): MODEL=6310-6340, KA62B. 6400 deferred (section 17: needs the KA64A register manual or a SYSLOA9RR analysis) | VMS V5.5 on a 6310 and SMP on 6320/6340; `tests/vax6000_phase8` |
 | 9 | Optional: CIBCA from CI-Mulligan (BOOT CI via HSC70), sound | per option |
 
 Every phase: known issues into `docs/SIMH_known_issues.md`, HELP checked, `git show --stat` and remote checks after commits/pushes, patch files.
@@ -268,3 +268,62 @@ All passed: `probe.ini` (DTYPEs of the DWMBA/B, DWBUA, KDB50; empty VAXBI node: 
 - Slips of my own caught by the tests before the commit: operand lengths (short literals, 4-byte immediates) made instructions overlap; the test programs now use 16-byte slots.
 
 Next: phase 4 (native console and BOOT; read the console chapters of EK-620AC-OM-003 and EK-620AA-MG-001 ch. 2-3 first). Phase 4's VMS boot will also be the first check of VMS's own DWMBA probing (SYSLOA9CC) and of KDB50 DMA through the DWMBA.
+
+## 14. Phase 4 results (2026-12-22)
+
+Branches: shared hooks on `ssc-shared` (741dfac: `vax_stddev.c` STD_HALT_CHAR; `vax_bi.h` BI_WINADDR, written into the BIIC SADR/EADR by `vax820_uba.c` and `vax820_klesib.c`), merged into `vax6000` (41d7928), commit 32edb72 (console). Tests: `tests/vax6000_phase4` (README there).
+
+### What was built
+- `VAX/vax6000_con.c` (new): BOOT (KDB, RQ, RQB-RQD) with SIMH's built-in VMB or a VMB.EXE copied from a VMS disk (SET CPU VMB=, D-3); the CCA (EK-620AA-TM-001 3.8.2) and the memory bitmap in the top pages of memory; R0-R5 and R7 as table 3-11; console halts: a HALT with SET CPU CONHALT restarts through the RPB, boots again with the last BOOT command when the restart fails or VMS asked for a reboot (CCA HFLAG REBOOT); CTRL/P stops the simulator in console mode ("?02 External halt"), CONTINUE resumes. SET/SHOW CPU SERIAL, HELP CPU "Booting".
+- `vax6000_ka.c`: SYSTYPE 0240 0101 (what VMS V5.5's SYSLOA9CC needs for "VAX 6000-210"), CSR1 answers in 2000 0000-2003 FFFF (VMS writes CSR1 with a MOVQ), console halt state saved.
+- `vax6000_xbi.c`: a read of VAXBI node 0's BICSR, with no node 0, returns the DWMBA/B's BICSR (VMS learns the DWMBA/B's node there).
+
+### Decided by Claude, for review
+1. CCA revision 2 (VMS enables the second-level cache only from 2), HW_REVISION per CPU: CVAX, SSC, FPA revision 10, COM_GRP 41, module revision "A1".
+2. The DWBUA's and KLESI-B's BIIC SADR holds the VAXBI address of its window (BI_WINADDR); VMS adds the adapter space to it.
+3. No KA62A console commands (D-2): BOOT, EXAMINE, DEPOSIT and CONTINUE are SIMH's.
+
+## 15. Phase 5 results (2026-12-22)
+
+Branches: shared hook 43479c7 (`vax_stddev.c` STD_CLK_TICK), merge 1030afb, commit 923c458; spin wait fix 465e6fa (shared) and 953828b. Tests: `tests/vax6000_phase5`.
+
+### What was built
+- MODEL=6210-6240: one to four KA62As (XMI nodes 1-4) on the VAX_MP core of `vax_cpu.c` (as the 8200 and 8800): CPU contexts, round robin with CPU register QUANTUM (100 instructions); each CPU has its own interrupt requests, ICCS, SSC and timer units, CCA node buffer.
+- Secondaries' console (`vax6000_con.c`): at every clock tick the console reads the commands VMS puts into a halted secondary's CCA RX buffer: `D/G r v` (deposit a register) and `S a` (start); TXDB console functions F02 (reboot), F03 (clear restart-in-progress), F04 (clear boot-in-progress); a secondary's other TXDB characters go to the console terminal, its TXCS always reads ready.
+- NHALT (XBER) halts a secondary into console mode, NRST resets it; IP IVINTR to every CPU named; SHOW KA CPUS.
+
+### Decided by Claude, for review
+1. The CPUs run in turns of QUANTUM instructions on one host thread; the simulator clock counts CPU 0's instructions.
+2. The secondaries' console polls once per clock tick (10 ms).
+3. TIR reads of the SSC timers imply at most 25 instructions per microsecond (SSC_MAX_IPUS, known issue 220): VMS V5.5 multiplies its SSC-calibrated delay loop counts with a spinlock's wait time into a 32-bit count, which overflowed on fast hosts (CPUSPINWAIT bug checks). With the cap UBDELAY is 4C, TENUSEC 4.
+
+### Found on the way
+Known issue 220 (FIXED, above). Traced with probes in a scratch build (not committed) and SYS.STB symbols: SMP$GL_CPU_MUTEX, the spinlock wait loop, SMP$CONTROLP_CPUS, EXE$GL_TIME_CONTROL bit 2.
+
+## 16. Phase 6 results (2026-12-22)
+
+Branches: shared commits 3439b04 (`vax_stddev.c` STD_VEC) and fae04ba (`vax_dmb.c` allows the VAX 6000), merges f974cee, 58d3c13, 4827e34, commit 953828b. Tests: `tests/vax6000_phase6`.
+
+### What was built
+- DMB32 (DMB) and DEBNA (ET) as VAXBI nodes on any DWMBA's VAXBI (SET dev BI=b NODE=n); behind the DWBUA the Unibus devices of the 8800 (RQ, RQB-RQD, TQ, TS, RL, HK, RK, RY, DZ, VH, DMF, LPT, CR, DT, TDC, XU, XUB, DMC, DMP, DUP, CH, UW; DMF32 interrupts added). VMS V5.5 autoconfigures them with one and with three DWMBAs. HELP CPU lists the options.
+- The console and clock DIBs carry no vector on the VAX 6000 (STD_NO_DIB_VEC): the KA62A returns these SCB offsets itself, and Unibus vectors 0C0-0FC (DZ) no longer clash.
+
+### Decided by Claude, for review
+1. The device set and defaults are the 8800's; several Unibus devices are enabled by default as there.
+2. VAXBI interrupt destinations (IDEST) are checked against the DWMBA/B's node (ka_node), which passes them to the CPUs named in BIDR.
+3. BOOT stays with the KDB50 and UDA50s: RK/RL boot through the built-in VMB failed (known issue 222); tape and network boot not offered (known issue 223).
+
+### Not done
+DECnet pair 6200 - MicroVAX II and DMB32 DDCMP modes (no DECnet license on the V5.5 disk); "Unknown0" in SHOW/ADAPTER (known issue 221).
+
+## 17. Phase 8 results (2026-12-22)
+
+Branch `vax6000`, commit cde3fe9. Tests: `tests/vax6000_phase8`, `tests/vax6000_phase5/smp.ini 63n0`.
+
+### VAX 6300 (done)
+- MODEL=6310-6340: KA62B CPUs. Facts used (EK-620AC-OM-003, SHOW CONFIGURATION examples and table E-1): the KA62B has XMI device type 8001 like the KA62A, revision 8002 in every example; the KA62B-S (VAXserver) has the same type. From SYSLOA9CC (phase 4): SYSTYPE <15:8> = 2 makes VMS's CPU name "VAX 6000-3n0".
+- SET CPU MODEL sets SYSTYPE <15:8> (1 or 2) and the XDEV revision; registers KA MODEL and KA62B keep the model in SAVE files. VMS V5.5 runs on the 6310 ("VAX 6000-310") and SMP on the 6320 and 6340.
+- Decided by Claude, for review: up to four KA62Bs (D-10; the 6300 family goes to 6360); the KA62B is modelled as a KA62A (same CVAX/SSC programming model; its faster clock does not matter here); license ID stays 1 (VAX), DEPOSIT KA SYSTYPE 02400202 for a VAXserver 6000-3n0.
+
+### VAX 6400 (deferred)
+The KA64A is a different CPU (Rigel chip set, device type 8082, "XRP" in the 300/400 service manual) with its own system registers, cache and console; VMS V5.5 runs it with SYSLOA9RR (on Ulli's disk, workspace copy). The register-level KA64A manual is not in the set (section 1), so building it means reading SYSLOA9RR for the registers (D-4 allows that, facts only) plus the Rigel CPU from the KA43 code. That is a phase of its own (estimate: as large as phases 2-4 together). Decision for Ulli: (a) send a KA64A technical manual if there is one, (b) go ahead from SYSLOA9RR, (c) stop at the 6300.
