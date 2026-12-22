@@ -26,6 +26,9 @@
    The author gratefully acknowledges the help of Stephen Shirron, Antonio
    Carlini, and Kevin Peterson in providing specifications for the Qbus VAX's
 
+   22-Dec-26    Ulli    VAX vector instructions: opcodes MFVP..VSMERGE and
+                        SCB_VPDIS/ABORT_VPDIS (vector processor disabled
+                        fault, SCB 68) for the VAX 6000-400's FV64A
    23-Apr-19    RMS     Added hook for unpredictable indexed immediate .aw
    05-Nov-11    RMS     Added PSL_IPL17 definition
    09-May-06    RMS     Added system PTE ACV error code
@@ -86,6 +89,7 @@
 #define ABORT_ARITH     (-SCB_ARITH)                    /* arithmetic trap */
 #define ABORT_ACV       (-SCB_ACV)                      /* access violation */
 #define ABORT_TNV       (-SCB_TNV)                      /* transl not vaid */
+#define ABORT_VPDIS     (-SCB_VPDIS)                    /* vector proc disabled */
 #define ABORT(x)        longjmp (save_env, (x))         /* abort */
 extern jmp_buf save_env;
 #define RSVD_INST_FAULT(opc) do {                                                                       \
@@ -397,6 +401,7 @@ extern jmp_buf save_env;
 #define SCB_CHMU        0x4C                            /* CHMU */
 #define SCB_CRDERR      0x54                            /* CRD err intr */
 #define SCB_MEMERR      0x60                            /* mem err intr */
+#define SCB_VPDIS       0x68                            /* vector processor disabled */
 #define SCB_IPLSOFT     0x80                            /* software intr */
 #define SCB_INTTIM      0xC0                            /* timer intr */
 #define SCB_EMULATE     0xC8                            /* emulation */
@@ -674,7 +679,18 @@ enum opcodes {
  MOVH, CMPH, MNEGH, TSTH, EMODH, POLYH, CVTHG,
  CLRO = 0x17C, MOVO, MOVAO, PUSHAO,
  CVTFH = 0x198, CVTFG = 0x199,
- CVTHF = 0x1F6, CVTHD = 0x1F7 };
+ CVTHF = 0x1F6, CVTHD = 0x1F7,
+ /* VAX vector instructions (DEC STD 032 chapter 13, table A-3) */
+ MFVP = 0x131, VLDL = 0x134, VGATHL, VLDQ, VGATHQ,
+ VVADDL = 0x180, VSADDL, VVADDG, VSADDG, VVADDF, VSADDF, VVADDD, VSADDD,
+ VVSUBL, VSSUBL, VVSUBG, VSSUBG, VVSUBF, VSSUBF, VVSUBD, VSSUBD,
+ VSTL = 0x19C, VSCATL, VSTQ, VSCATQ,
+ VVMULL = 0x1A0, VSMULL, VVMULG, VSMULG, VVMULF, VSMULF, VVMULD, VSMULD,
+ VSYNC, MTVP, VVDIVG, VSDIVG, VVDIVF, VSDIVF, VVDIVD, VSDIVD,
+ VVCMPL = 0x1C0, VSCMPL, VVCMPG, VSCMPG, VVCMPF, VSCMPF, VVCMPD, VSCMPD,
+ VVBISL, VSBISL, VVBICL = 0x1CC, VSBICL,
+ VVSRLL = 0x1E0, VSSRLL, VVSLLL = 0x1E4, VSSLLL, VVXORL = 0x1E8, VSXORL,
+ VVCVT = 0x1EC, IOTA, VVMERGE, VSMERGE };
 
 /* Repeated operations */
 

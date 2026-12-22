@@ -23,6 +23,8 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   22-Dec-26    Ulli    VAX vector instructions (IG_VECTR): decode table
+                        entries and names for the 63 vector opcodes
    13-Mar-17    RMS     Annotated intentional fall throughs in switch
                         Fixed certain indirect cases in parse (COVERITY)
    21-Mar-11    RMS     Modified string for STOP_BOOT message
@@ -426,13 +428,13 @@ const uint16 drom[NUM_INST][MAX_SPEC + 1] = {
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},    /* 130-13F */
-{0,                       0,      0,      0,      0,      0,      0},
+{2      +RB_L  +IG_VECTR, RW,     WL,     0,      0,      0,      0},    /* MFVP */
 {ODC(2) +RB_O  +IG_EXTAC, RD,     WO,     0,      0,      0,      0},    /* CVTDH */
 {2      +RB_L  +IG_BSGFL, RG,     WL,     0,      0,      0,      0},    /* CVTGF */
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
+{3             +IG_VECTR, RW,     AB,     RL,     0,      0,      0},    /* VLDL */
+{2             +IG_VECTR, RW,     AB,     0,      0,      0,      0},    /* VGATHL */
+{3             +IG_VECTR, RW,     AB,     RL,     0,      0,      0},    /* VLDQ */
+{2             +IG_VECTR, RW,     AB,     0,      0,      0,      0},    /* VGATHQ */
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
@@ -512,22 +514,22 @@ const uint16 drom[NUM_INST][MAX_SPEC + 1] = {
 {ODC(2) +RB_OL +IG_EXTAC, AO,     WL,     0,      0,      0,      0},    /* MOVAO*/
 {ODC(1) +RB_SP +IG_EXTAC, AO,     0,      0,      0,      0,      0},    /* PUSHAO*/
 #endif
-{0,                       0,      0,      0,      0,      0,      0},    /* 180-18F */
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVADDL */     /* 180-18F */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSADDL */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVADDG */
+{2             +IG_VECTR, RW,     RQ,     0,      0,      0,      0},    /* VSADDG */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVADDF */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSADDF */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVADDD */
+{2             +IG_VECTR, RW,     RQ,     0,      0,      0,      0},    /* VSADDD */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVSUBL */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSSUBL */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVSUBG */
+{2             +IG_VECTR, RW,     RQ,     0,      0,      0,      0},    /* VSSUBG */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVSUBF */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSSUBF */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVSUBD */
+{2             +IG_VECTR, RW,     RQ,     0,      0,      0,      0},    /* VSSUBD */
 {0,                       0,      0,      0,      0,      0,      0},    /* 190-19F */
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
@@ -540,26 +542,26 @@ const uint16 drom[NUM_INST][MAX_SPEC + 1] = {
 {2      +RB_Q  +IG_BSGFL, RF,     WQ,     0,      0,      0,      0},    /* CVTFG */
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},    /* 1A0-1AF */
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
+{3             +IG_VECTR, RW,     AB,     RL,     0,      0,      0},    /* VSTL */
+{2             +IG_VECTR, RW,     AB,     0,      0,      0,      0},    /* VSCATL */
+{3             +IG_VECTR, RW,     AB,     RL,     0,      0,      0},    /* VSTQ */
+{2             +IG_VECTR, RW,     AB,     0,      0,      0,      0},    /* VSCATQ */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVMULL */     /* 1A0-1AF */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSMULL */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVMULG */
+{2             +IG_VECTR, RW,     RQ,     0,      0,      0,      0},    /* VSMULG */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVMULF */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSMULF */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVMULD */
+{2             +IG_VECTR, RW,     RQ,     0,      0,      0,      0},    /* VSMULD */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VSYNC */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* MTVP */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVDIVG */
+{2             +IG_VECTR, RW,     RQ,     0,      0,      0,      0},    /* VSDIVG */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVDIVF */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSDIVF */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVDIVD */
+{2             +IG_VECTR, RW,     RQ,     0,      0,      0,      0},    /* VSDIVD */
 {0,                       0,      0,      0,      0,      0,      0},    /* 1B0-1BF */
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
@@ -576,20 +578,20 @@ const uint16 drom[NUM_INST][MAX_SPEC + 1] = {
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},    /* 1C0-1CF */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVCMPL */     /* 1C0-1CF */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSCMPL */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVCMPG */
+{2             +IG_VECTR, RW,     RQ,     0,      0,      0,      0},    /* VSCMPG */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVCMPF */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSCMPF */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVCMPD */
+{2             +IG_VECTR, RW,     RQ,     0,      0,      0,      0},    /* VSCMPD */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVBISL */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSBISL */
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVBICL */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSBICL */
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},    /* 1D0-1DF */
@@ -608,22 +610,22 @@ const uint16 drom[NUM_INST][MAX_SPEC + 1] = {
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},    /* 1E0-1EF */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVSRLL */     /* 1E0-1EF */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSSRLL */
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVSLLL */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSSLLL */
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVXORL */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* VSXORL */
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
-{0,                       0,      0,      0,      0,      0,      0},
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVCVT */
+{2             +IG_VECTR, RW,     RL,     0,      0,      0,      0},    /* IOTA */
+{1             +IG_VECTR, RW,     0,      0,      0,      0,      0},    /* VVMERGE */
+{2             +IG_VECTR, RW,     RQ,     0,      0,      0,      0},    /* VSMERGE */
 {0,                       0,      0,      0,      0,      0,      0},    /* 1F0-1FF */
 {0,                       0,      0,      0,      0,      0,      0},
 {0,                       0,      0,      0,      0,      0,      0},
@@ -683,7 +685,7 @@ NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,         /* 120 - 13F */
 NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-NULL, NULL, "CVTDH", "CVTGF", NULL, NULL, NULL, NULL,
+NULL, "MFVP", "CVTDH", "CVTGF", "VLDL", "VGATHL", "VLDQ", "VGATHQ",
 NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 "ADDG2", "ADDG3", "SUBG2", "SUBG3", "MULG2", "MULG3", "DIVG2", "DIVG3",
 "CVTGB", "CVTGW", "CVTGL", "CVTRGL", "CVTBG", "CVTWG", "CVTLG", "ACBG",
@@ -693,20 +695,20 @@ NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 "CVTHB", "CVTHW", "CVTHL", "CVTRHL", "CVTBH", "CVTWH", "CVTLH", "ACBH",
 "MOVH", "CMPH", "MNEGH", "TSTH", "EMODH", "POLYH", "CVTHG", NULL,
 NULL, NULL, NULL, NULL, "CLRO", "MOVO", "MOVAO", "PUSHAO",
-NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,         /* 180 - 19F */
+"VVADDL", "VSADDL", "VVADDG", "VSADDG", "VVADDF", "VSADDF", "VVADDD", "VSADDD",         /* 180 - 19F */
+"VVSUBL", "VSSUBL", "VVSUBG", "VSSUBG", "VVSUBF", "VSSUBF", "VVSUBD", "VSSUBD",
+NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+"CVTFH", "CVTFG", NULL, NULL, "VSTL", "VSCATL", "VSTQ", "VSCATQ",
+"VVMULL", "VSMULL", "VVMULG", "VSMULG", "VVMULF", "VSMULF", "VVMULD", "VSMULD",         /* 1A0 - 1BF */
+"VSYNC", "MTVP", "VVDIVG", "VSDIVG", "VVDIVF", "VSDIVF", "VVDIVD", "VSDIVD",
 NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-"CVTFH", "CVTFG", NULL, NULL, NULL, NULL, NULL, NULL,
-NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,         /* 1A0 - 1BF */
+"VVCMPL", "VSCMPL", "VVCMPG", "VSCMPG", "VVCMPF", "VSCMPF", "VVCMPD", "VSCMPD",         /* 1C0 - 1DF */
+"VVBISL", "VSBISL", NULL, NULL, "VVBICL", "VSBICL", NULL, NULL,
 NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,         /* 1C0 - 1DF */
-NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,         /* 1E0 - 1FF */
-NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+"VVSRLL", "VSSRLL", NULL, NULL, "VVSLLL", "VSSLLL", NULL, NULL,         /* 1E0 - 1FF */
+"VVXORL", "VSXORL", NULL, NULL, "VVCVT", "IOTA", "VVMERGE", "VSMERGE",
 NULL, NULL, NULL, NULL, NULL, NULL, "CVTHF", "CVTHD",
 NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 };
