@@ -483,6 +483,10 @@ resources."
   startup on a 6220 SMP with two KDM70s and disk work (INITIALIZE, COPY,
   DIFFERENCES, ANALYZE/DISK, BACKUP/VERIFY); SAVE/RESTORE while running;
   regressions on the vax6000, vax8200 and vax8800 pass.
+- **Commits:** `vax6000` 05ced64 (`PDP11/pdp11_rq.c` and the vax6000
+  files), `integration` = 05ced64; patch 43 v9 (13 commits; patch 42 v6
+  unchanged), checked with `git am --keep-cr` on 2b16653 (identical tree);
+  tests: `tests/vax6000_kdm70`; known issues 231, 232.
 - **Decisions for review:** docs/VAX6000_KDM70_design.md section 4
   (IDEST levels, IP write initializes, step 1 <15>, TMSCP without units,
   XDEV 1E11, default nodes, IDEST cleared at reset).
