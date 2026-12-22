@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax6000_vector/README.txt  v1
+open-simh-extended/tests/vax6000_vector/README.txt  v2 (v2: MONITOR VECTOR on 6420 VECTOR=2, Ulli's run)
 
 The FV64A vector processor of the VAX 6000-400 (docs/VAX6000_vector_design.md,
 docs/VAX6000_plan.md section 18).  Branches ssc-shared (e884bd3: shared
@@ -40,6 +40,12 @@ Results of 2026-12-22 (all PASSED):
   vector processors; CPUs 01 and 04 have the VECTOR capability.
 - 6440 VECTOR=1 (SMP; FV64A of CPU 3 at node 5, memory at A and 9): the
   same; only CPU 04 has VECTOR, the test process runs there.
+- MONITOR VECTOR (Ulli, 2026-12-22, 6420 VECTOR=2, full VMS startup on
+  node VAXCI1; MONITOR needs SPISHR installed, so not with the minimal
+  startup of vector.ini): the VECTOR PROCESSOR STATISTICS display lists
+  "Vector Present CPU ID 1" and "Vector Present CPU ID 4", Vector
+  Consumers Scheduled 86 and 87 % under a vector load: VMS schedules
+  vector work on both FV64As and spreads it evenly.
 - 6410 VECTOR=0: VT ends with %SYSTEM-F-OPCDEC at the first vector
   instruction (reserved instruction, as without an FV64A); UETVECTOR
   reports NOVECTOR.
