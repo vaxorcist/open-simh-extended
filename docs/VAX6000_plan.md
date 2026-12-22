@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/VAX6000_plan.md  v13, 2026-12-22 (v13: Ulli's answers E-1..E-9; phases 10-15 done: VAX 6510-6560 (KA65A) and 6610-6660 (KA66A, NVAX) with MS65A memory and DWMBBs, section 20 and docs/VAX6000_500_600_design.md; known issues 228 (SAVE crash) and 229 (RESTORE layout) fixed; patches 42 v6 and 43 v8; v12: plan for the VAX 6000-500 (KA65A) and -600 (KA66A), section 19, phases 10-16, decisions E-1..E-9 for Ulli; v11: the FV64A vector processor (VAX 6400), section 18 and docs/VAX6000_vector_design.md; patches 42 v5 and 43 v7; v10: five and six CPUs on the 6300 and 6400 (6350/6360, 6450/6460), section 17; patch 43 v6; v9: the VAX 6400 (KA64A) built from EK-624EA-MG-001 and SYSLOA9RR, section 17; patch 43 v5; v8: phases 4, 5, 6 and 8 (VAX 6300) done, sections 14-17; 6400 deferred (section 17); patches 42 v4 and 43 v4; v7: phase 3 done, section 13: DWMBA (vax6000_xbi.c), VAXBI 0-3 with KDB50, DWBUA, KLESI-B; shared hooks on ssc-shared (a64beee); patches 42 v3 and 43 v3; decisions for review; v6: Ulli sent 12 more manuals, 13 files (section 1); MS62A slot order from EK-620AA-MG-001 (commit 47d3c44, patch 43 v2); KA62B facts; review item 1 settled; v5: phase 2 done, section 12: skeleton vax6000, shared XMI module, patches 42 v2 and 43 v1; decisions taken by Claude listed for review; v4: phase 1 done, section 11: shared SSC, branch ssc-shared, patch 42 v1; v3: phase 0 done, section 10; details in docs/VAX6000_console_design.md v1; branches and the notes branch decided by Claude on Ulli's request; v2: Ulli's decisions D-1..D-11 recorded in section 9; v1: first plan for the VAX 6000 XMI-1 family, beginning with the VAX 6200; from EK-620AA-TM-001, EK-600EA-TM-001, EK-660EA-TM-001 and the fork's integration branch) -->
-# VAX 6000 simulator: implementation plan (v13)
+<!-- open-simh-extended/docs/VAX6000_plan.md  v14, 2026-12-22 (v14: the KDM70 XMI disk controller (devices KDM-KDMD), section 21 and docs/VAX6000_KDM70_design.md, from VMS V5.5's PUDRIVER, SYSLOA1202 and VMB; known issues 231, 232; DEMNA next, its technical manual (EK-DEMNA-TM-001) uploaded and OCRed; v13: Ulli's answers E-1..E-9; phases 10-15 done: VAX 6510-6560 (KA65A) and 6610-6660 (KA66A, NVAX) with MS65A memory and DWMBBs, section 20 and docs/VAX6000_500_600_design.md; known issues 228 (SAVE crash) and 229 (RESTORE layout) fixed; patches 42 v6 and 43 v8; v12: plan for the VAX 6000-500 (KA65A) and -600 (KA66A), section 19, phases 10-16, decisions E-1..E-9 for Ulli; v11: the FV64A vector processor (VAX 6400), section 18 and docs/VAX6000_vector_design.md; patches 42 v5 and 43 v7; v10: five and six CPUs on the 6300 and 6400 (6350/6360, 6450/6460), section 17; patch 43 v6; v9: the VAX 6400 (KA64A) built from EK-624EA-MG-001 and SYSLOA9RR, section 17; patch 43 v5; v8: phases 4, 5, 6 and 8 (VAX 6300) done, sections 14-17; 6400 deferred (section 17); patches 42 v4 and 43 v4; v7: phase 3 done, section 13: DWMBA (vax6000_xbi.c), VAXBI 0-3 with KDB50, DWBUA, KLESI-B; shared hooks on ssc-shared (a64beee); patches 42 v3 and 43 v3; decisions for review; v6: Ulli sent 12 more manuals, 13 files (section 1); MS62A slot order from EK-620AA-MG-001 (commit 47d3c44, patch 43 v2); KA62B facts; review item 1 settled; v5: phase 2 done, section 12: skeleton vax6000, shared XMI module, patches 42 v2 and 43 v1; decisions taken by Claude listed for review; v4: phase 1 done, section 11: shared SSC, branch ssc-shared, patch 42 v1; v3: phase 0 done, section 10; details in docs/VAX6000_console_design.md v1; branches and the notes branch decided by Claude on Ulli's request; v2: Ulli's decisions D-1..D-11 recorded in section 9; v1: first plan for the VAX 6000 XMI-1 family, beginning with the VAX 6200; from EK-620AA-TM-001, EK-600EA-TM-001, EK-660EA-TM-001 and the fork's integration branch) -->
+# VAX 6000 simulator: implementation plan (v14)
 
 Plan for a new simulator of the VAX 6000 family on the XMI bus in `vaxorcist/open-simh-extended`, beginning with the VAX 6200 (KA62A, "Calypso"). Phases 0-6 and 8 are done (sections 10-17): the `vax6000` simulator runs the VAX 6210-6240, 6310-6360 and 6410-6460 (one to four KA62As, one to six KA62Bs or KA64As) with MS62A memory on the XMI, VAXBI 0-3 through DWMBAs with the 8800's VAXBI and Unibus options, a SIMH-native console with BOOT, and VMS V5.5 SMP; the VAX 6400 can have FV64A vector processors (section 18). Section 19 plans the VAX 6000-500 and -600 (XMI-2); phases 10-15 built them (section 20): the 6510-6560 (KA65A, also with FV64As) and 6610-6660 (KA66A, NVAX) with MS65A memory and DWMBB adapters run VMS V5.5 SMP. Decisions **D-n** (section 9) are Ulli's.
 
@@ -457,3 +457,35 @@ Branches: `ssc-shared` cd59076 (shared: register array fixes of known issue 228 
 - **Results:** VMS V5.5 boots, runs and shuts down on 6510 (64 MB and 512 MB), 6610 (64 MB and 512 MB), SMP with all CPUs on 6560 and 6660 (restarted CPUs join late, known issue 225); vector tests and UETVECTOR on a 6520 with two FV64As; SAVE/RESTORE; regressions on the 6200 and 6400 (VMS boots, phase 2/3 tests, EHKAA), MicroVAX 3900 and VAX 8200 diagnostics.
 - **Found on the way:** known issue 228 (SAVE crashed since the FV64A commit; NEXREQ/NREQ past their arrays, also on the vax8800), 229 (RESTORE kept the old layout), both fixed.
 - **Not done:** phase 16 (32-bit mode, later if software needs it), XMI I/O options (E-6), DWMBB translation.
+
+## 21. XMI I/O options: the KDM70 (2026-12-22)
+
+Ulli: "Please continue with XMI I/O options such as the KDM70 and DEMNA"
+and "Start with the KDM70 - again I trust your decisions when I'm absent.
+Disassemble whatever you find useful and feel free to use any internet
+resources."
+
+- **Manuals:** EK-KDM70-UG-003 (Ulli; installation and acceptance only),
+  EK-DEMNA-IN-001 and EK-DEMNA-UG-001 (Ulli; installation, console; the
+  register summary of XDEV, XBER, XFADR, XFAER, XPUD and XCOMM), EK-DEMNA-
+  TM-001 (Ulli, 338 scanned pages, OCRed in the workspace for the DEMNA
+  work).  No register-level KDM70 manual found on the web (bitsavers'
+  XMI folder has KDA70 prototype schematics only).
+- **KDM70 done:** see docs/VAX6000_KDM70_design.md.  The register
+  interface comes from VMS V5.5: PUDRIVER (IP +40, SA +44, interrupt
+  destination +48, reset with IP = 1 and NHALT or NRST, step 1 without
+  <15>, purge/poll test), SYSLOA1202 (ADP type 1D, SCB vectors 100 + 4n),
+  VMB.EXE (boot device 43, node from R1<7:4>), STARLET (MSCP model 27).
+  Up to four KDM70s (KDM, KDMB, KDMC, KDMD), disabled by default, default
+  nodes B, 3, 5, 7; disks only (known issue 232); BOOT KDMn with VMS's
+  VMB.EXE.
+- **Results:** VMS V5.5 boots from a KDM70 on 6210, 6510 and 6610; full
+  startup on a 6220 SMP with two KDM70s and disk work (INITIALIZE, COPY,
+  DIFFERENCES, ANALYZE/DISK, BACKUP/VERIFY); SAVE/RESTORE while running;
+  regressions on the vax6000, vax8200 and vax8800 pass.
+- **Decisions for review:** docs/VAX6000_KDM70_design.md section 4
+  (IDEST levels, IP write initializes, step 1 <15>, TMSCP without units,
+  XDEV 1E11, default nodes, IDEST cleared at reset).
+- **Next:** the DEMNA (DEC LANcontroller 400, XMI Ethernet, EXDRIVER in
+  VMS V5.5) from EK-DEMNA-TM-001; then CIXCD and KFMSA if wanted.
+
