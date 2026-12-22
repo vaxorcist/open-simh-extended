@@ -23,6 +23,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   22-Dec-2026  Ulli    tmr_gstart, tmr_tstart (SSC_MAX_IPUS, vax_ssc.c)
    21-Dec-2026  Ulli    Taken out of vax_sysdev.c (docs/VAX6000_plan.md,
                         decision D-6), so that the MicroVAX 3900 (KA655)
                         and the VAX 6000 (KA62A, one SSC per CPU) share
@@ -138,6 +139,8 @@ struct ssc_ctx {
     uint32      tmr_tnir[SSC_NUM_TMR];                  /* timer next interval */
     int32       tmr_tivr[SSC_NUM_TMR];                  /* timer vector */
     t_bool      tmr_inst[SSC_NUM_TMR];                  /* waiting instructions, not usecs */
+    double      tmr_gstart[SSC_NUM_TMR];                /* sim_gtime at the last schedule */
+    uint32      tmr_tstart[SSC_NUM_TMR];                /* TIR at the last schedule */
     int32       adsm[SSC_NUM_TMR];                      /* address strobe match */
     int32       adsk[SSC_NUM_TMR];                      /* address strobe mask */
     /* set by the system with ssc_ctx_init: */

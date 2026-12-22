@@ -23,6 +23,11 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   22-Dec-2026  Ulli    SSC_MAX_IPUS: a model can cap the instructions per
+                        microsecond that a TIR read implies (VAX 6000: VMS
+                        V5.5 computes spin wait loop counts from its SSC
+                        timer calibration; on a fast host the product
+                        overflowed 32 bits: CPUSPINWAIT bug checks)
    21-Dec-2026  Ulli    Taken out of vax_sysdev.c (docs/VAX6000_plan.md,
                         decision D-6): the SSC registers and timers of the
                         KA655 as a context (SSC_CTX), one per SSC, so the
@@ -288,6 +293,15 @@ switch (rg) {
    programmed from the ROM for short duration delays.
 */
 
+/* SSC_MAX_IPUS (defined by a model): a TIR read while the timer runs reports
+   at least (instructions since the timer was scheduled) / SSC_MAX_IPUS
+   microseconds.  VMS V5.5 on the VAX 6000 calibrates its delay loops
+   (EXE$GL_UBDELAY, EXE$GL_TENUSEC, per CPU) with SSC timer 0 and multiplies
+   them with a spinlock's wait time (up to 30 seconds) into a 32-bit loop
+   count; a host that runs more than about 30 instructions per microsecond
+   overflows it, and the first wait for a busy spinlock ends in a CPUSPINWAIT
+   bug check.  The interrupt time is not changed (only the value read). */
+
 static int32 ssc_tmr_tir_rd (SSC_CTX *ssc, int32 tmr)
 {
 if (ssc->tmr_csr[tmr] & TMR_CSR_RUN) {                  /* running? then interpolate */
@@ -304,6 +318,17 @@ if (ssc->tmr_csr[tmr] & TMR_CSR_RUN) {                  /* running? then interpo
         tmr_units = "Microseconds";
         }
     cur_tir = ~usecs_remaining + 1;
+#if defined (SSC_MAX_IPUS)                              /* the model's CPU is not */
+    if (!ssc->tmr_inst[tmr]) {                          /* faster than SSC_MAX_IPUS */
+        double min_usecs = (sim_gtime () - ssc->tmr_gstart[tmr]) / SSC_MAX_IPUS;
+        double room = (double) (uint32) (0xFFFFFFFFu - ssc->tmr_tstart[tmr]);
+                                                        /* instructions per usec: at */
+        if (min_usecs > room)                           /* least this much time has */
+            min_usecs = room;                           /* passed (never past the */
+        if ((double) (uint32) (cur_tir - ssc->tmr_tstart[tmr]) < min_usecs)/* overflow) */
+            cur_tir = ssc->tmr_tstart[tmr] + (uint32) min_usecs;
+        }
+#endif
     sim_debug (SSC_DBG_REGR, ssc->dev, "tmr_tir_rd(tmr=%d) - 0x%X %s - %u usecs, Interpolated while running\n", tmr, cur_tir, tmr_units, usecs_remaining);
     return cur_tir;
     }
@@ -416,6 +441,8 @@ uint32 usecs_sched = ssc->tmr_tir[tmr] ? (~ssc->tmr_tir[tmr] + 1) : 0xFFFFFFFF;
 double usecs_sched_d = ssc->tmr_tir[tmr] ? (double)(~ssc->tmr_tir[tmr] + 1) : (1.0 + (double)0xFFFFFFFFu);
 
 sim_cancel (uptr);                                      /* Make sure not active */
+ssc->tmr_gstart[tmr] = sim_gtime ();                    /* start of this interval */
+ssc->tmr_tstart[tmr] = ssc->tmr_tir[tmr];               /* (SSC_MAX_IPUS) */
 if (ssc_in_rom (ssc) &&                                 /* running from ROM and */
     (usecs_sched < TMR_INC)) {                          /* short delay? */
     ssc->tmr_inst[tmr] = TRUE;                          /* wait for instructions */
