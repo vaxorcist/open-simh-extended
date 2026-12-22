@@ -1,7 +1,7 @@
-<!-- open-simh-extended/docs/VAX6000_plan.md  v11, 2026-12-22 (v11: the FV64A vector processor (VAX 6400), section 18 and docs/VAX6000_vector_design.md; patches 42 v5 and 43 v7; v10: five and six CPUs on the 6300 and 6400 (6350/6360, 6450/6460), section 17; patch 43 v6; v9: the VAX 6400 (KA64A) built from EK-624EA-MG-001 and SYSLOA9RR, section 17; patch 43 v5; v8: phases 4, 5, 6 and 8 (VAX 6300) done, sections 14-17; 6400 deferred (section 17); patches 42 v4 and 43 v4; v7: phase 3 done, section 13: DWMBA (vax6000_xbi.c), VAXBI 0-3 with KDB50, DWBUA, KLESI-B; shared hooks on ssc-shared (a64beee); patches 42 v3 and 43 v3; decisions for review; v6: Ulli sent 12 more manuals, 13 files (section 1); MS62A slot order from EK-620AA-MG-001 (commit 47d3c44, patch 43 v2); KA62B facts; review item 1 settled; v5: phase 2 done, section 12: skeleton vax6000, shared XMI module, patches 42 v2 and 43 v1; decisions taken by Claude listed for review; v4: phase 1 done, section 11: shared SSC, branch ssc-shared, patch 42 v1; v3: phase 0 done, section 10; details in docs/VAX6000_console_design.md v1; branches and the notes branch decided by Claude on Ulli's request; v2: Ulli's decisions D-1..D-11 recorded in section 9; v1: first plan for the VAX 6000 XMI-1 family, beginning with the VAX 6200; from EK-620AA-TM-001, EK-600EA-TM-001, EK-660EA-TM-001 and the fork's integration branch) -->
-# VAX 6000 (XMI-1) simulator: implementation plan (v11)
+<!-- open-simh-extended/docs/VAX6000_plan.md  v12, 2026-12-22 (v12: plan for the VAX 6000-500 (KA65A) and -600 (KA66A), section 19, phases 10-16, decisions E-1..E-9 for Ulli; v11: the FV64A vector processor (VAX 6400), section 18 and docs/VAX6000_vector_design.md; patches 42 v5 and 43 v7; v10: five and six CPUs on the 6300 and 6400 (6350/6360, 6450/6460), section 17; patch 43 v6; v9: the VAX 6400 (KA64A) built from EK-624EA-MG-001 and SYSLOA9RR, section 17; patch 43 v5; v8: phases 4, 5, 6 and 8 (VAX 6300) done, sections 14-17; 6400 deferred (section 17); patches 42 v4 and 43 v4; v7: phase 3 done, section 13: DWMBA (vax6000_xbi.c), VAXBI 0-3 with KDB50, DWBUA, KLESI-B; shared hooks on ssc-shared (a64beee); patches 42 v3 and 43 v3; decisions for review; v6: Ulli sent 12 more manuals, 13 files (section 1); MS62A slot order from EK-620AA-MG-001 (commit 47d3c44, patch 43 v2); KA62B facts; review item 1 settled; v5: phase 2 done, section 12: skeleton vax6000, shared XMI module, patches 42 v2 and 43 v1; decisions taken by Claude listed for review; v4: phase 1 done, section 11: shared SSC, branch ssc-shared, patch 42 v1; v3: phase 0 done, section 10; details in docs/VAX6000_console_design.md v1; branches and the notes branch decided by Claude on Ulli's request; v2: Ulli's decisions D-1..D-11 recorded in section 9; v1: first plan for the VAX 6000 XMI-1 family, beginning with the VAX 6200; from EK-620AA-TM-001, EK-600EA-TM-001, EK-660EA-TM-001 and the fork's integration branch) -->
+# VAX 6000 (XMI-1) simulator: implementation plan (v12)
 
-Plan for a new simulator of the VAX 6000 family on the XMI bus in `vaxorcist/open-simh-extended`, beginning with the VAX 6200 (KA62A, "Calypso"). Phases 0-6 and 8 are done (sections 10-17): the `vax6000` simulator runs the VAX 6210-6240, 6310-6360 and 6410-6460 (one to four KA62As, one to six KA62Bs or KA64As) with MS62A memory on the XMI, VAXBI 0-3 through DWMBAs with the 8800's VAXBI and Unibus options, a SIMH-native console with BOOT, and VMS V5.5 SMP; the VAX 6400 can have FV64A vector processors (section 18). Decisions **D-n** (section 9) are Ulli's.
+Plan for a new simulator of the VAX 6000 family on the XMI bus in `vaxorcist/open-simh-extended`, beginning with the VAX 6200 (KA62A, "Calypso"). Phases 0-6 and 8 are done (sections 10-17): the `vax6000` simulator runs the VAX 6210-6240, 6310-6360 and 6410-6460 (one to four KA62As, one to six KA62Bs or KA64As) with MS62A memory on the XMI, VAXBI 0-3 through DWMBAs with the 8800's VAXBI and Unibus options, a SIMH-native console with BOOT, and VMS V5.5 SMP; the VAX 6400 can have FV64A vector processors (section 18). Section 19 plans the VAX 6000-500 and -600 (XMI-2). Decisions **D-n** (section 9) are Ulli's.
 
 ## 1. Material used, and how far it was read
 
@@ -130,6 +130,13 @@ SIMH's `BOOT` does what the KA62A console does after its reset: build the CCA an
 | 7 | Dropped (no KA62A ROM images); revived only if images turn up | - |
 | 8 | **Done 2026-12-22** (section 17): MODEL=6310-6360 (KA62B), MODEL=6410-6460 (KA64A, Rigel, from EK-624EA-MG-001 and VMS's SYSLOA9RR) | VMS V5.5 on a 6310 and 6410, SMP on 6320/6340/6350/6440/6460, options on a 6410; `tests/vax6000_phase8` |
 | 9 | Optional: CIBCA from CI-Mulligan (BOOT CI via HSC70), sound | per option |
+| 10 | 6000-500/600 groundwork (section 19.6): read the rest of the manuals, SYSLOA1202/1302 facts, design doc | - |
+| 11 | XMI-2 node registers (shared `vax_xmi.c`) | phase 2/3 tests unchanged; EXAMINE of the new registers |
+| 12 | MS65A memory | VMB sizes memory; `nodes.ini`-like walk |
+| 13 | DWMBB adapter (compatibility mode, then page map translation) | phase 3 tests on a DWMBB; KDB50 DMA |
+| 14 | VAX 6510-6560 (KA65A), FV64A on the 500 | VMS V5.5 (SYSLOA1202) boot, SMP, SHUTDOWN, vector tests |
+| 15 | VAX 6610-6660 (KA66A, NVAX) | VMS V5.5 (SYSLOA1302) boot, SMP, SHUTDOWN |
+| 16 | Optional: 32-bit physical addresses (PAMODE), memory above 512 MB | only with software that uses it (E-3) |
 
 Every phase: known issues into `docs/SIMH_known_issues.md`, HELP checked, `git show --stat` and remote checks after commits/pushes, patch files.
 
@@ -349,3 +356,89 @@ Ulli's request ("try to implement the Vector Processor") after sending DEC STD 0
 - **Model:** SET CPU VECTOR=1 (an FV64A beside the last of up to four KA64As, at the next node) or VECTOR=2 (two pairs on a 6420: nodes 1+2 and 4+5); memory skips the FV64A nodes; the FV64A does not respond on the XMI. Every vector instruction runs to completion inside the scalar instruction; synchronous memory management faults; arithmetic exceptions disable the vector processor until software clears VPSR<AEX>.
 - **Results:** VMS V5.5 gives the CPU the VECTOR capability; our MACRO-32 test (19 vector instruction kinds against scalar results) passes on 6410/1, 6420/2 (SMP) and 6440/1 (SMP, the process runs on CPU 04), the vector divide by zero comes back as %SYSTEM-F-VARITH with the right summary and register mask; UETVECTOR ONE-PASS ends without errors on one and two vector processors; without an FV64A vector instructions are reserved (OPCDEC). Regressions passed (phase 2, 5, 8 tests, EHKAA on vax6000 and vax, vax8200 supervisor tests).
 - **Decided by Claude, for review:** which CPU gets the FV64A with VECTOR=1 (the last); two pairs only on a 6420; no hard error interrupt for illegal vector instructions; MOD_REV and the load/store chip revision 2; UNPREDICTABLE element bits written as 0; VMS's emulator VVIEF not tried.
+
+## 19. VAX 6000-500 and -600: plan (2026-12-22)
+
+Ulli's request: plan the implementation of the 6000-500 and -600. Both are XMI-2 systems (D-1 had left the 600 for a later project; this section takes both up).
+
+### 19.1 Material and how far it was read
+| Manual | Read for this plan |
+|---|---|
+| EK-650EA-HR-001, Model 500 Mini-Reference (169 pp.) | contents; ch. 3 (address space, completely); 4.1 IPR table; 4.2 private space table; 4.3 XMI register table; 4.4 machine check frame and parameters. **Not yet:** the register bit pages (values only on the page images; the text layer keeps field names, not all values), parse trees, ch. 5-7 bit pages |
+| EK-650EA-MG-001, Model 500 Service Manual (249 pp.) | searched (CPU count, vector option, SID). **Not yet read** |
+| EK-660EA-TM-001, Model 600 Technical User's Guide (414 pp.) | contents; 2.2.1-2.2.5.1 (data types, instruction set, address space, memory management, interrupts); tables 2-2, 2-25, 2-26 (all IPRs), 2-32, 2-33, the ROM/EEPROM map; 2.8.3.6 boot parameters; table 2-35 (CCA). **Not yet:** NVAX box descriptions, caches, the 140 pages of register bits (2.7), initialization/self-test (2.8), 2.9, error handling (2.10), MS65A ch. 3 |
+| EK-660EA-HR-001, EK-660EA-MG-001 (600 mini-reference, service manual) | searched only |
+| EK-600EA-TM-001, Platform Technical User's Guide | 2.2 (XMI addressing, 30/32-bit modes), 3.2 start (DWMBB address translation, table 3-1); register lists of 2.8 and 3.11. **Not yet:** the rest of ch. 2 and 3 |
+| EK-6500X-IP-001, VAX 6000-500 Illustrated Parts Breakdown | completely: a parts list only, nothing for the simulator |
+| VMS V5.5 SYSBOOT (workspace disassembly) | the SID type tables and the SYSLOA choice (19.3) |
+| VMS V5.5 SYSLOA1202, SYSLOA1302 (workspace extraction) | strings, the IPRs and I/O addresses they use, their PAMODE accesses |
+
+The other six PDFs sent with the request are the copies of 2026-12-21 (same pages, same text).
+
+### 19.2 Facts so far
+| | VAX 6000-500 | VAX 6000-600 |
+|---|---|---|
+| CPU module | KA65A ("MP-chip", Mariah family), XDEV 8080 | KA66A (NVAX), XDEV 8087 |
+| CPUs | up to 6 | up to 6 |
+| Memory | MS65A, XDEV 4001 (64 and 128 MB variants named), memory in the middle slots 6-9 first | MS65A |
+| VAXBI adapter | DWMBB/A (XDEV 2002) + DWMBB/B (DTYPE 2107); SYSLOA1202 also names the DWMBA | DWMBB (one 600 example shows DWMBB/B 210F revision 000A) |
+| Vector | FV64A (the 500 manuals describe it; HR ch. 7) | not offered (the 600 manuals mention vectors only in passing; SYSLOA1302 uses VMAC only) |
+| Addresses | XMI-2: memory from 0, I/O space E000 0000-FFFF FFFF; the CPU runs in 30-bit mode (platform guide: "30-bit mode used by models 200 through 500"), program addresses 2000 0000-3FFF FFFF reach E000 0000-FFFF FFFF | the same in 30-bit mode (table 2-2) after reset; IPR E7 PAMODE switches to 32-bit mode with 25-bit PFNs in PTEs |
+| IPRs | as the KA64A: 70-7F cache, 7B VINTSR, 90-9F vector, MCESR, ACCS, SAVPC/SAVPSL, TBTAG, TBDATA, IORESET | NVAX set: 0-44, 7A INTSYS, 7C PCSCR, 7D ECR, A0-B8 Cbox/NDAL, D0-D7 VIC/Ibox, E7-ED Mbox, F2-F8 P-cache; console and interval timer IPRs also at E100 0000-03FF (I/O space), IAK14-17 at E100 0100-010C, CWB at E100 0110 |
+| Private space | CREGWE E000 0000, ROM E004 0000/E00C 0000, EEPROM E00A 0000/E012 0000, MSSC at E014 0000 (timers +160, interval counter +1F8, RAM +400), DCSR/FDAL0-3 E100 0000-0038, IP/WE IVINTR E101 0000/E102 0000 | NCSR E000 0000, ROM E004 0000-E013 FFFF, EEPROM E00C 0000/E016 0000, watch chip TOY and BBU RAM E018 3000, IPORT E018 4000, OPORT0/1 E018 5000/6000, UART E018 7000, IPR space E100 0000, IP/WE IVINTR E101/E102 0000. No SSC: interval timer in the NVAX chip (ICCS with NICR/ICR) |
+| XMI node registers | XDEV, XBER0, XFADR0, XGPR, NSCSR +1C, XCR0 +24, XFAER0 +2C, XBEER0 +34, WFADR0/1 +40/+44 | the same set |
+| Machine check | frame byte count 18 (as the KA64A) | own frame (table 2-8, not yet read) |
+| Instruction set | not stated in the material read so far | MicroVAX set with D, F, G in hardware; H, octaword, POLY/EMOD/ACB F/D/G and compatibility mode emulated by macrocode; microcode assists for MATCHC/MOVTC/MOVTUC, decimal, CRC, EDITPC |
+| Console and boot | — | console at E004 0000; boot parameters as the 6200 (R0-R5, R7 = CCA, SP); CCA layout as the KA62A/KA64A, revision field and vector fields reserved |
+
+### 19.3 VMS V5.5 support (from the disk)
+- SYSBOOT takes SID types 1-17 (hex); for types 08, 0A, 0B and 14 it reads SYSTYPE at 2004 0004, for 12 and 13 at E004 0004 (with memory management off a 30-bit CPU sends this to 2004 0004).
+- SYSLOA choice: type 0A sub-type 2 → SYSLOA9CC, 0B/2 → SYSLOA9RR, **12/2 → SYSLOA1202** (SYSBOOT reads the node ID at E014 0040, the KA65A's MSSC IPORT: so type 12 is the KA65A), **13/2 → SYSLOA1302** (node ID from IPR 0E, CPUID of the KA66A). Both images are on the V5.5 disk.
+- SYSLOA1202 handles DWMBA and DWMBB, the cache, the FV64A ("Attached VECTOR processor disabled by EFC"), and logs XDEV, XBER, XFADR0, XGPR, NSCSR0, XCR0, XFAER0, XBEER0, WFADR0/1, SSCBTR, DCSR, FDAL0-3, BCSTS, BCCTL, BCERA, BCERT, PCERR, PCSTS, VINTSR, ACCS on errors. Its IPRs: the KA64A set (70-7F, 7B-7F, 90, 92, 9D-9F).
+- SYSLOA1302 uses NVAX IPRs A0-F8, 7D (ECR), 18-1B (ICCS, NICR, ICR, TODR), E7 PAMODE (**read only**), the I/O-space IAK registers E100 0100-010C, an "EEPROM restart history", "XNP" EEPROM table headers.
+- No MTPR to IPR E7 was found on the whole V5.5 disk (searched for the immediate-operand form), SYSBOOT and VMB do not write it: VMS V5.5 seems to keep the 600 in 30-bit mode (reset default). SIMH's 30-bit physical addresses (PAWIDTH 30) are then enough for both models (E-3).
+
+### 19.4 What can be reused
+- KA64A code (`vax6000_ka.c`): the KA65A is very close (IPR set, cache registers, machine check frame, RSSC/MSSC, CREG); the KA66A shares the console protocol, the CCA, IVINTR windows, BOOT and the secondaries' console.
+- `vax_vector.c`: the FV64A for the 500.
+- `vax6000_con.c`, `vax_xmi.c`, `vax6000_mem.c`, `vax6000_xbi.c`: extended, not rewritten.
+- SIMH's VAX CPU core: the MicroVAX instruction set as on the KA64A. Instructions the real chip emulates (POLY/EMOD/ACB F/D/G on the NVAX) can stay in hardware: VMS's emulator is then simply not called (a CPU diagnostic would notice; the core's NOEXF_VAX option is documented but not implemented).
+
+### 19.5 New work
+1. **XMI-2 node registers** (shared): NSCSR, XCR, XFAER, XBEER, WFADR0/1 for the new nodes; XMI-1 nodes unchanged.
+2. **MS65A** (`vax6000_mem.c`): its register set (MCTL1-4, MECER/MECEA, BECER/BECEA, STADR, ENADR, INTLV, BSCTL, BSADR, EECTL, TMOER), module sizes 64/128 MB (more from the manuals), 512 MB in 30-bit mode.
+3. **DWMBB** (`vax6000_xbi.c`): DWMBB/A registers (AUTLR, ACSR, ARVR, XFAER, ABEAR, the page map RAM of 64 K entries, translation modes of table 3-1), DWMBA compatibility mode (power-up default) first, translation as VMS needs it.
+4. **KA65A** (MODEL=6510-6560): SID type 12, the KA64A model with the KA65A's addresses (E-space = 2xxx xxxx in 30-bit mode), DCSR/FDAL0-3, XMI-2 node registers, its SYSTYPE, FV64A (SET CPU VECTOR).
+5. **KA66A** (MODEL=6610-6660; new file `vax6000_ka66.c`): the NVAX IPRs (MT_MAX up to FF), IPRs in I/O space at E100 0000, IAK and CWB, ICCS/NICR/ICR and ECR, the console UART and watch chip (TOY, BBU RAM), NEXMI NCSR/IPORT/OPORT0/1, EEPROM, CPUID, machine check frame and error registers (kept and returned, no cache model), PAMODE stored.
+6. **32-bit physical addresses** (optional, E-3): a shared MMU change (PAWIDTH 32, 25-bit PFN when PAMODE<0> = 1) for these models only.
+
+### 19.6 Phases (numbers continue section 7)
+| Phase | Work | Test |
+|---|---|---|
+| 10 | Read completely: 650 HR ch. 4-7 bit pages (page images for values), 650 MG ch. on configuration/console/self-test, 660 TM ch. 2.6-2.10 and 3, 660 HR, platform guide ch. 2 and 3; SYSLOA1202/1302 facts (as for SYSLOA9CC/9RR): node discovery, cache and error setup, secondary start, EEPROM areas; design doc `docs/VAX6000_500_600_design.md` | - |
+| 11 | XMI-2 node registers | phase 2/3 tests unchanged |
+| 12 | MS65A | VMB memory sizing on a 6510; `nodes.ini`-like walk |
+| 13 | DWMBB (compatibility mode, then PMRs) | phase 3/6 tests with a DWMBB; KDB50 boot through it |
+| 14 | KA65A, MODEL=6510-6560, FV64A | VMS V5.5 from the KDB50 (SYSLOA1202): boot, SHUTDOWN, reboot; SMP 2-6 with STOP/START CPU; vector tests of `tests/vax6000_vector`; 6200-6400 regressions |
+| 15 | KA66A, MODEL=6610-6660 | VMS V5.5 (SYSLOA1302): boot, SHUTDOWN, SMP; regressions |
+| 16 | Optional 32-bit mode (E-3) | software that sets PAMODE |
+
+Every phase as before: known issues, HELP, commit/push checks, patches, plan, `integration` moved up after the tests.
+
+### 19.7 Risks
+- No technical user's guide for the KA65A: the mini-reference gives the registers, SYSLOA1202 has to give the behaviour (as SYSLOA9RR did for the KA64A).
+- The NVAX error and cache registers are many; SYSLOA1302's start-up may expect specific values from them (cache enable sequences, "EEPROM restart history").
+- KA66A console hardware differs from the SSC (UART, watch chip, interval timer in the chip with NICR/ICR).
+- DWMBB page map translation, if VMS enables it.
+- Test software: only VMS V5.5 (D-8); no diagnostics for the 500/600.
+
+### 19.8 Decisions for Ulli
+- **E-1 Order:** the 500 first (closest to the 6400), then the 600. Proposal: yes.
+- **E-2 Simulator:** both in `vax6000` (MODEL=65n0 and 66n0) or a separate simulator for the NVAX 600. Proposal: one simulator, the KA66A in its own file.
+- **E-3 32-bit physical mode:** VMS V5.5 does not seem to use it, so 30-bit mode first and 32-bit mode later (phase 16) only if Ulli has software that uses it. Proposal: yes.
+- **E-4 DWMBB:** compatibility mode first, page map translation when VMS uses it. Proposal: yes.
+- **E-5 FV64A on the 500:** SET CPU VECTOR as on the 6400 (configuration rules from the 500 manuals). Proposal: yes.
+- **E-6 XMI I/O options** (KDM70, DEMNA, both named by SYSLOA1202/1302): not in this plan. Proposal: later, separately.
+- **E-7 Patches:** shared changes stay in patch 42 (ssc-shared), the vax6000 parts in patch 43; or new numbers for the 500/600. Proposal: continue 42/43.
+- **E-8 Test material:** besides VMS V5.5, does Ulli have VMS V5.5-2 or later, ULTRIX, or diagnostics for the 500/600?
+- **E-9 CPUs:** up to six on both (both service manuals). Proposal: yes.
