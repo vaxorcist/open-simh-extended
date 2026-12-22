@@ -25,6 +25,9 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    VAX 6350/6360 and 6450/6460: KA_NUM 6, KA_NUM_62A 4,
+                        SET CPU nnM through ka_set_size (memory slots)
+                        (EK-624EA-MG-001: up to six KA62Bs or KA64As)
    22-Dec-2026  Ulli    VAX 6410-6440 (phase 8): sys_ka64a, MT_MAX and SSCSIZE
                         for the KA64A
    22-Dec-2026  Ulli    VAX 6310-6340 (phase 8): sys_ka62b, MODEL string
@@ -107,22 +110,27 @@
 #define CADR_MBO        0x0C
 
 /* System models (SET CPU MODEL=): the last digit is the number of CPUs
-   (decision D-5); 62n0 has KA62As, 63n0 (phase 8) KA62Bs (sys_ka62b) */
+   (decision D-5); 62n0 has KA62As (n 1-4), 63n0 KA62Bs (sys_ka62b) and
+   64n0 KA64As (sys_ka64a), n 1-6 */
 
 #define MOD_6210        0                               /* one KA62A */
 #define MOD_6220        1                               /* two */
 #define MOD_6230        2                               /* three */
 #define MOD_6240        3                               /* four */
+#define MOD_6x50        4                               /* five (KA62B, KA64A) */
+#define MOD_6x60        5                               /* six (KA62B, KA64A) */
 #define KA_NCPU         (sys_model + 1)                 /* CPUs of the model */
 extern int32 sys_model;
 extern int32 sys_ka62b;                                 /* 1: VAX 6300, KA62B CPUs */
 extern int32 sys_ka64a;                                 /* 1: VAX 6400, KA64A CPUs */
 extern void ka64_eep_init (void);
 
-/* CPUs: up to 4 KA62As on a VAX 6200 (decision D-10, figure 1-6); this
-   phase runs one, context 0 */
+/* CPUs: up to 4 KA62As on a VAX 6200 (decision D-10, EK-620AA-TM-001
+   figure 1-6); up to 6 KA62Bs (VAX 6350, 6360) or KA64As (VAX 6450, 6460):
+   EK-624EA-MG-001 1.2, 3.2 and table 6-2.  CPU c is XMI node c + 1. */
 
-#define KA_NUM          4
+#define KA_NUM          6                               /* CPU contexts */
+#define KA_NUM_62A      4                               /* most KA62As */
 
 /* Memory: MS62A modules of 32 MB, up to 8 (256 MB, figure 1-6) */
 
@@ -135,16 +143,19 @@ extern void ka64_eep_init (void);
 #define INITMEMSIZE     (1 << 26)                       /* 64 MB: two modules */
 #define MEMSIZE         (cpu_unit.capac)
 #define ADDR_IS_MEM(x)  (((uint32) (x)) < MEMSIZE)
-#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 25), NULL,  "32M", &cpu_set_size, NULL, NULL, "Set Memory to 32M bytes (one MS62A)" },       \
-                        { UNIT_MSIZE, (2u << 25), NULL,  "64M", &cpu_set_size, NULL, NULL, "Set Memory to 64M bytes (two MS62A)" },       \
-                        { UNIT_MSIZE, (3u << 25), NULL,  "96M", &cpu_set_size, NULL, NULL, "Set Memory to 96M bytes (three MS62A)" },     \
-                        { UNIT_MSIZE, (4u << 25), NULL, "128M", &cpu_set_size, NULL, NULL, "Set Memory to 128M bytes (four MS62A)" },     \
-                        { UNIT_MSIZE, (5u << 25), NULL, "160M", &cpu_set_size, NULL, NULL, "Set Memory to 160M bytes (five MS62A)" },     \
-                        { UNIT_MSIZE, (6u << 25), NULL, "192M", &cpu_set_size, NULL, NULL, "Set Memory to 192M bytes (six MS62A)" },      \
-                        { UNIT_MSIZE, (7u << 25), NULL, "224M", &cpu_set_size, NULL, NULL, "Set Memory to 224M bytes (seven MS62A)" },    \
-                        { UNIT_MSIZE, (8u << 25), NULL, "256M", &cpu_set_size, NULL, NULL, "Set Memory to 256M bytes (eight MS62A)" },    \
+#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 25), NULL,  "32M", &ka_set_size, NULL, NULL, "Set Memory to 32M bytes (one MS62A)" },       \
+                        { UNIT_MSIZE, (2u << 25), NULL,  "64M", &ka_set_size, NULL, NULL, "Set Memory to 64M bytes (two MS62A)" },       \
+                        { UNIT_MSIZE, (3u << 25), NULL,  "96M", &ka_set_size, NULL, NULL, "Set Memory to 96M bytes (three MS62A)" },     \
+                        { UNIT_MSIZE, (4u << 25), NULL, "128M", &ka_set_size, NULL, NULL, "Set Memory to 128M bytes (four MS62A)" },     \
+                        { UNIT_MSIZE, (5u << 25), NULL, "160M", &ka_set_size, NULL, NULL, "Set Memory to 160M bytes (five MS62A)" },     \
+                        { UNIT_MSIZE, (6u << 25), NULL, "192M", &ka_set_size, NULL, NULL, "Set Memory to 192M bytes (six MS62A)" },      \
+                        { UNIT_MSIZE, (7u << 25), NULL, "224M", &ka_set_size, NULL, NULL, "Set Memory to 224M bytes (seven MS62A)" },    \
+                        { UNIT_MSIZE, (8u << 25), NULL, "256M", &ka_set_size, NULL, NULL, "Set Memory to 256M bytes (eight MS62A)" },    \
                         { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
 extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
+extern t_stat ka_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+extern t_stat cpu_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+extern int32 mem_slots (int32 ncpu);                    /* MS62A slots beside ncpu CPUs */
 #define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={62n0|63n0|64n0}",               \
                               &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
                             { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \

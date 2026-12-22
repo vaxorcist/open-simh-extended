@@ -25,6 +25,8 @@
 
    mem          MS62A memory modules
 
+   22-Dec-2026  Ulli    Memory skips the nodes of CPUs 5 and 6 (VAX 6350/6360,
+                        6450/6460): mem_node
    21-Dec-2026  Ulli    Memory nodes in DEC's order A, 9, 8, ... (EK-620AA-MG-001)
    21-Dec-2026  Ulli    First version (docs/VAX6000_plan.md, phase 2)
 
@@ -102,6 +104,38 @@ static const int32 mem_node_tab[MEM_NUM] = {            /* table 4-1 */
     0xA, 0x9, 0x8, 0x7, 0x6, 0x5, 0xB, 0xC
     };
 
+/* MS62A slots that ncpu CPUs (nodes 1 to ncpu) leave free */
+
+int32 mem_slots (int32 ncpu)
+{
+int32 t, k = 0;
+
+for (t = 0; t < MEM_NUM; t++) {
+    if (mem_node_tab[t] > ncpu)
+        k++;
+    }
+return k;
+}
+
+/* XMI node of memory module i: the i-th node of mem_node_tab that no CPU
+   holds (CPU c is node c + 1).  With five or six CPUs (VAX 6350/6360,
+   6450/6460) nodes 5 and 6 are processor slots (EK-624EA-MG-001 3.2, 5.3:
+   processors from slot 1 to 6, memory from A down, then B and C), so the
+   modules move on to B and C.  -1: no free memory slot. */
+
+static int32 mem_node (int32 i)
+{
+int32 t, k = 0;
+
+for (t = 0; t < MEM_NUM; t++) {
+    if (mem_node_tab[t] <= KA_NCPU)                     /* a CPU's node */
+        continue;
+    if (k++ == i)
+        return mem_node_tab[t];
+    }
+return -1;
+}
+
 MS62A_CTX ms62a[MEM_NUM];
 
 t_stat mem_reset (DEVICE *dptr);
@@ -167,7 +201,10 @@ if (mem_dev.flags & DEV_DIS)
 if (ms62a[0].xn.name == NULL)                           /* before the first reset */
     mem_ctx_init ();
 for (i = 0; i < n; i++) {
-    if ((r = xmi_add_node (&ms62a[i].xn, mem_node_tab[i])) != SCPE_OK)
+    if (mem_node (i) < 0)                               /* CPUs in 5 and 6 */
+        return sim_messagef (SCPE_IERR, "%dMB needs %d MS62A modules; with %d CPUs the XMI has slots for %d (%dMB)\n",
+                             (int32) (MEMSIZE >> 20), n, KA_NCPU, i, i * (MS62A_SIZE >> 20));
+    if ((r = xmi_add_node (&ms62a[i].xn, mem_node (i))) != SCPE_OK)
         return r;
     }
 return SCPE_OK;
@@ -313,7 +350,7 @@ t_stat cpu_show_memory (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 int32 i, n = mem_count ();
 
 for (i = 0; i < n; i++)
-    fprintf (st, "MS62A at XMI node %X: %3dMB from %08X\n", mem_node_tab[i],
+    fprintf (st, "MS62A at XMI node %X: %3dMB from %08X\n", mem_node (i),
              MS62A_SIZE >> 20, i * MS62A_SIZE);
 fprintf (st, "Total memory: %dMB\n", (int32) (MEMSIZE >> 20));
 return SCPE_OK;
@@ -325,7 +362,9 @@ fprintf (st, "MS62A memory modules (MEM)\n\n");
 fprintf (st, "Each 32MB of memory (SET CPU 32M to 256M) is one MS62A module with its\n");
 fprintf (st, "own XMI node: the first at node A, then 9, 8, 7, 6, 5, B, C.  The modules\n");
 fprintf (st, "answer their XMI registers (XDEV 4001, XBER, SEADR, MCTL1, MECER, MECEA,\n");
-fprintf (st, "MCTL2, TCY, interlock flags); module n has memory from n * 32MB.\n\n");
+fprintf (st, "MCTL2, TCY, interlock flags); module n has memory from n * 32MB.  A node\n");
+fprintf (st, "that a CPU holds (5 and 6 with five or six CPUs) is skipped, so a model\n");
+fprintf (st, "with six CPUs holds up to six modules (192MB).\n\n");
 fprintf (st, "   sim> SET CPU 128M\n");
 fprintf (st, "   sim> SHOW CPU MEMORY\n");
 fprintf (st, "   sim> SHOW XMI CONFIG\n\n");
