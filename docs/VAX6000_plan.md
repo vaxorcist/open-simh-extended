@@ -380,7 +380,7 @@ The other six PDFs sent with the request are the copies of 2026-12-21 (same page
 |---|---|---|
 | CPU module | KA65A ("MP-chip", Mariah family), XDEV 8080 | KA66A (NVAX), XDEV 8087 |
 | CPUs | up to 6 | up to 6 |
-| Memory | MS65A, XDEV 4001 (64 and 128 MB variants named), memory in the middle slots 6-9 first | MS65A |
+| Memory | MS65A, XDEV 4001 (64 and 128 MB variants named); the middle slots 6-9 take no modules with I/O cables, the examples put memory there | MS65A |
 | VAXBI adapter | DWMBB/A (XDEV 2002) + DWMBB/B (DTYPE 2107); SYSLOA1202 also names the DWMBA | DWMBB (one 600 example shows DWMBB/B 210F revision 000A) |
 | Vector | FV64A (the 500 manuals describe it; HR ch. 7) | not offered (the 600 manuals mention vectors only in passing; SYSLOA1302 uses VMAC only) |
 | Addresses | XMI-2: memory from 0, I/O space E000 0000-FFFF FFFF; the CPU runs in 30-bit mode (platform guide: "30-bit mode used by models 200 through 500"), program addresses 2000 0000-3FFF FFFF reach E000 0000-FFFF FFFF | the same in 30-bit mode (table 2-2) after reset; IPR E7 PAMODE switches to 32-bit mode with 25-bit PFNs in PTEs |
