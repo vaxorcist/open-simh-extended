@@ -29,6 +29,8 @@
    nvr          KA62A SSC battery RAM
    eeprom       KA62A EEPROM
 
+   22-Dec-2026  Ulli    Phase 8: VAX 6310-6340 (KA62B: XDEV revision 8002,
+                        SYSTYPE <15:8> 2), registers MODEL and KA62B
    22-Dec-2026  Ulli    Phase 6: HELP CPU names the VAXBI and Unibus options
    22-Dec-2026  Ulli    VAX 6220-6240 (phase 5): up to four KA62As (VAX_MP,
                         one KA_CTX each, KA_CUR the running one), each with
@@ -140,6 +142,11 @@
 /* SYSTYPE (3-72) */
 
 #define SYSTYPE_KA62A   0x02000000                      /* <31:24> = 02 */
+#define KA62B_XREV      0x8002                          /* KA62B XDEV revision, as in */
+                                                        /* EK-620AC-OM-003 examples */
+#define SYSTYPE_SERIES  0x0000FF00                      /* <15:8>: VMS's series */
+#define SYSTYPE_6200    0x00000100                      /* 6000-200 (KA62A) */
+#define SYSTYPE_6300    0x00000200                      /* 6000-300 (KA62B) */
 #define SYSTYPE_DEF     (SYSTYPE_KA62A | 0x00400101)    /* console 4.0, 6200, */
                                                         /* license 1 */
 
@@ -188,6 +195,7 @@ extern void cpu_start (int32 cpu, uint32 addr);
 int32 cpu_int_req[KA_NUM][IPL_HLVL] = { { 0 } };                    /* the CPU's own requests, */
                                                         /* IPL 14-17 (int_req: DWBUA) */
 int32 sys_model = MOD_6210;
+int32 sys_ka62b = 0;                                    /* 1: KA62Bs (VAX 6300) */
 uint32 sys_systype = SYSTYPE_DEF;                       /* SYSTYPE (ROM + 4) */
 uint8 *eep = NULL;                                      /* EEPROM data */
 uint32 *nvr = NULL;                                     /* battery RAM */
@@ -267,7 +275,9 @@ REG ka_reg[] = {
     { HRDATAD (XBER,    ka62a[0].xn.xber,   32, "XMI bus error register") },
     { HRDATAD (XFADR,   ka62a[0].xn.xfadr,  32, "XMI failing address register") },
     { HRDATAD (XGPR,    ka62a[0].xgpr,      32, "XMI general purpose register") },
-    { HRDATAD (SYSTYPE, sys_systype,        32, "system type (ROM + 4): <31:24> 02 KA62A, <23:16> console revision, <7:0> license ID") },
+    { HRDATAD (SYSTYPE, sys_systype,        32, "system type (ROM + 4): <31:24> 02 KA62A/B, <23:16> console revision, <15:8> series (1 6200, 2 6300), <7:0> license ID") },
+    { DRDATAD (MODEL,   sys_model,           2, "number of CPUs - 1 (SET CPU MODEL)"), REG_HRO },
+    { FLDATAD (KA62B,   sys_ka62b,  0,          "KA62B CPUs, VAX 6300 (SET CPU MODEL)"), REG_HRO },
     { HRDATAD (CADR,    ka62a[0].cadr,       8, "cache disable register") },
     { HRDATAD (MSER,    ka62a[0].mser,       8, "memory system error register") },
     { HRDATAD (SAVPC,   ka62a[0].conpc,     32, "PC at console halt") },
@@ -1096,7 +1106,10 @@ for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {     /* loop thru dev */
         }
     }
 xmi_init_tab ();                                        /* XMI nodes */
-for (c = 0; c < KA_NCPU; c++) {                         /* the model's KA62As */
+for (c = 0; c < KA_NCPU; c++) {                         /* the model's CPUs */
+    ka62a[c].xn.name = sys_ka62b? "KA62B": "KA62A";     /* (also after RESTORE) */
+    ka62a[c].xn.xdev = sys_ka62b?                       /* (the SAVE file has */
+        ((KA62B_XREV << 16) | XDEV_KA62A): XDEV_KA62A;   /* only CPU 0's XDEV) */
     if ((r = xmi_add_node (&ka62a[c].xn, ka62a[c].node)) != SCPE_OK)
         return r;
     }
@@ -1114,7 +1127,7 @@ static void ka_ctx_init (int32 c)
 KA_CTX *ka = &ka62a[c];
 
 ka->node = c + 1;                                       /* see above */
-ka->xn.name = "KA62A";
+ka->xn.name = sys_ka62b? "KA62B": "KA62A";
 ka->xn.dev = &ka_dev;
 ka->xn.xber_impl = KA_XBER_IMPL;
 ka->xn.cmdr = TRUE;
@@ -1136,7 +1149,8 @@ static void ka_powerup (int32 c)
 {
 KA_CTX *ka = &ka62a[c];
 
-ka->xn.xdev = XDEV_KA62A;                               /* revision 0 */
+ka->xn.xdev = sys_ka62b?                                 /* KA62A revision 0; */
+    ((KA62B_XREV << 16) | XDEV_KA62A): XDEV_KA62A;       /* KA62B: type 8001 too */
 ka->xn.xber = 0;
 ka->xn.xfadr = 0;
 ka->xgpr = 0;
@@ -1171,18 +1185,19 @@ return SCPE_OK;
 
 t_stat ka_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 {
-fprintf (st, "KA62A CPU module (KA)\n\n");
-fprintf (st, "The KA device holds the registers of the KA62A CPU module that are not\n");
-fprintf (st, "VAX architecture: CSR1, CSR2, the XMI registers of the CPU's node (XDEV,\n");
-fprintf (st, "XBER, XFADR, XGPR), SYSTYPE, the CVAX's CADR, MSER, SAVPC and SAVPSL, and\n");
-fprintf (st, "the SSC (configuration, bus timeout, console select, two timers) of CPU\n");
-fprintf (st, "0, the boot processor, XMI node 1.  The VAX 6220-6240 (SET CPU MODEL=)\n");
-fprintf (st, "have KA62As at XMI nodes 2-4 too; VMS starts them through the console\n");
-fprintf (st, "communications area:\n\n");
-fprintf (st, "   sim> SHOW KA CPUS                   each KA62A: running or console mode\n\n");
-fprintf (st, "SYSTYPE (2004 0004) gives the system type (<31:24> 02, the KA62A), the\n");
-fprintf (st, "console revision (<23:16>), the series (<15:8>: 1 the 6000-200) and the\n");
-fprintf (st, "license ID (<7:0>: 1 VAX, 2 VAXserver); VMS names the CPU from it:\n\n");
+fprintf (st, "KA62A / KA62B CPU module (KA)\n\n");
+fprintf (st, "The KA device holds the registers of the KA62A CPU module (KA62B on the\n");
+fprintf (st, "VAX 6300) that are not VAX architecture: CSR1, CSR2, the XMI registers of\n");
+fprintf (st, "the CPU's node (XDEV, XBER, XFADR, XGPR), SYSTYPE, the CVAX's CADR, MSER,\n");
+fprintf (st, "SAVPC and SAVPSL, and the SSC (configuration, bus timeout, console select,\n");
+fprintf (st, "two timers) of CPU 0, the boot processor, XMI node 1.  The VAX 6220-6240\n");
+fprintf (st, "and 6320-6340 (SET CPU MODEL=) have CPUs at XMI nodes 2-4 too; VMS starts\n");
+fprintf (st, "them through the console communications area:\n\n");
+fprintf (st, "   sim> SHOW KA CPUS                   each CPU: running or console mode\n\n");
+fprintf (st, "SYSTYPE (2004 0004) gives the system type (<31:24> 02, the KA62A/B), the\n");
+fprintf (st, "console revision (<23:16>), the series (<15:8>: 1 the 6000-200, 2 the\n");
+fprintf (st, "6000-300; SET CPU MODEL sets it) and the license ID (<7:0>: 1 VAX,\n");
+fprintf (st, "2 VAXserver); VMS names the CPU from it:\n\n");
 fprintf (st, "   sim> DEPOSIT KA SYSTYPE 02400102    a VAXserver 6000-2n0\n\n");
 fprintf (st, "A read of an address no XMI node answers is a machine check (code 80, or\n");
 fprintf (st, "81 for a PTE, SCB or PCB reference) with CNAK in XBER and the address in\n");
@@ -1366,34 +1381,45 @@ return SCPE_OK;
 
 t_stat cpu_set_model (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
-static const char *names[] = { "6210", "6220", "6230", "6240" };
-int32 m;
+static const char *names[] = { "6210", "6220", "6230", "6240",
+                               "6310", "6320", "6330", "6340" };
+int32 m, c;
 
 if (cptr == NULL)
     return SCPE_ARG;
-for (m = 0; m < KA_NUM; m++) {
+for (m = 0; m < 2 * KA_NUM; m++) {
     if (strcmp (cptr, names[m]) == 0)
         break;
     }
-if (m >= KA_NUM)
-    return sim_messagef (SCPE_ARG, "MODEL=6210, 6220, 6230 or 6240 (the last digit is the number of KA62As)\n");
-sys_model = m;
-reset_all (0);                                          /* the KA62A nodes, halted */
+if (m >= 2 * KA_NUM)
+    return sim_messagef (SCPE_ARG, "MODEL=6210-6240 (KA62As) or 6310-6340 (KA62Bs); the last digit is the number of CPUs\n");
+sys_model = m % KA_NUM;
+sys_ka62b = m / KA_NUM;
+sys_systype = (sys_systype & ~SYSTYPE_SERIES) |          /* VMS: 6000-200 or -300 */
+    (sys_ka62b? SYSTYPE_6300: SYSTYPE_6200);
+for (c = 0; c < KA_NUM; c++) {                          /* module names and */
+    ka62a[c].xn.name = sys_ka62b? "KA62B": "KA62A";     /* XDEV revisions (not */
+    ka62a[c].xn.xdev = sys_ka62b?                       /* changed by a reset) */
+        ((KA62B_XREV << 16) | XDEV_KA62A): XDEV_KA62A;
+    }
+reset_all (0);                                          /* the CPU nodes, halted */
 return SCPE_OK;
 }
 
 t_stat cpu_print_model (FILE *st)
 {
-fprintf (st, "VAX 62%d0", KA_NCPU);
+fprintf (st, "VAX 6%d%d0", sys_ka62b? 3: 2, KA_NCPU);
 return SCPE_OK;
 }
 
 t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 {
 fprintf (st, "Initial memory size is 64MB (two MS62A modules of 32MB).\n\n");
-fprintf (st, "Models: SET CPU MODEL=6210, 6220, 6230 or 6240, the last digit the number\n");
-fprintf (st, "of KA62A CPUs (XMI nodes 1-4).  The CPUs take turns on the host,\n");
-fprintf (st, "CPU register QUANTUM instructions at a time; SHOW KA CPUS shows them.\n\n");
+fprintf (st, "Models: SET CPU MODEL=6210-6240 (KA62A) or 6310-6340 (KA62B: XDEV\n");
+fprintf (st, "revision 8002, SYSTYPE series 2, VMS shows \"VAX 6000-3n0\"); the last\n");
+fprintf (st, "digit is the number of CPUs (XMI nodes 1-4).  The CPUs take turns on the\n");
+fprintf (st, "host, CPU register QUANTUM instructions at a time; SHOW KA CPUS shows\n");
+fprintf (st, "them.\n\n");
 fprintf (st, "I/O: up to four VAXBIs, each behind a DWMBA (HELP XBI).  VAXBI options:\n");
 fprintf (st, "KDB50 (KDB), DMB32 (DMB), DEBNA (ET), KLESI-B (TB) and the DWBUA (UBA)\n");
 fprintf (st, "with the Unibus devices behind it (RQ, RQB-RQD, TQ, TS, RL, HK, RK, RY,\n");

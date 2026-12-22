@@ -25,6 +25,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    VAX 6310-6340 (phase 8): sys_ka62b, MODEL string
    22-Dec-2026  Ulli    VAXBI and Unibus options (phase 6): DMF32 interrupts
    22-Dec-2026  Ulli    VAX 6220-6240 (phase 5): MOD_6220-6240, KA_NCPU,
                         CPU_CTX, cpu_int_req per CPU, STD_CLK_TICK
@@ -103,7 +104,7 @@
 #define CADR_MBO        0x0C
 
 /* System models (SET CPU MODEL=): the last digit is the number of CPUs
-   (decision D-5).  Phase 2 builds one KA62A: the VAX 6210 */
+   (decision D-5); 62n0 has KA62As, 63n0 (phase 8) KA62Bs (sys_ka62b) */
 
 #define MOD_6210        0                               /* one KA62A */
 #define MOD_6220        1                               /* two */
@@ -111,6 +112,7 @@
 #define MOD_6240        3                               /* four */
 #define KA_NCPU         (sys_model + 1)                 /* CPUs of the model */
 extern int32 sys_model;
+extern int32 sys_ka62b;                                 /* 1: VAX 6300, KA62B CPUs */
 
 /* CPUs: up to 4 KA62As on a VAX 6200 (decision D-10, figure 1-6); this
    phase runs one, context 0 */
@@ -138,7 +140,7 @@ extern int32 sys_model;
                         { UNIT_MSIZE, (8u << 25), NULL, "256M", &cpu_set_size, NULL, NULL, "Set Memory to 256M bytes (eight MS62A)" },    \
                         { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
 extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
-#define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={6210|6220|6230|6240}",           \
+#define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={6210-6240|6310-6340}",          \
                               &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
                             { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \
                               &cpu_set_vmb, &cpu_show_vmb, NULL, "Set/Display the VMB used by BOOT" }, \
