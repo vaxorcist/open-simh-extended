@@ -25,6 +25,8 @@
 
    vec          vector processors (one per scalar processor at most)
 
+   22-Dec-2026  Ulli    Registers VR and IND over their elements: SAVE
+                        crashed (known issue 228)
    22-Dec-2026  Ulli    First version (docs/VAX6000_vector_design.md)
 
    The VAX vector architecture (DEC STD 032 chapters 13 and 14) as the
@@ -137,7 +139,7 @@ static void vec_illegal (int32 c, int32 opc, int32 cntrl);
 UNIT vec_unit = { UDATA (NULL, 0, 0) };
 
 REG vec_reg[] = {
-    { BRDATAD (VR, vec_vr, 16, 64, VEC_NUM * VEC_NREG * VEC_NELEM,
+    { BRDATAD (VR, vec_vr[0][0], 16, 64, VEC_NUM * VEC_NREG * VEC_NELEM,
                "vector registers (CPU, register, element)") },
     { BRDATAD (VMR, vec_vmr, 16, 64, VEC_NUM, "vector mask registers") },
     { BRDATAD (VLR, vec_vlr, 16, 7, VEC_NUM, "vector length registers") },
@@ -146,7 +148,7 @@ REG vec_reg[] = {
     { BRDATAD (VAER, vec_vaer, 16, 32, VEC_NUM, "vector arithmetic exceptions") },
     { BRDATAD (VIADR, vec_viadr, 16, 11, VEC_NUM, "indirect register address") },
     { BRDATAD (VIDHI, vec_vidhi, 16, 32, VEC_NUM, "indirect data <63:32>") },
-    { BRDATAD (IND, vec_ind, 16, 32, VEC_NUM * (IND_SIZE - IND_CTL),
+    { BRDATAD (IND, vec_ind[0], 16, 32, VEC_NUM * (IND_SIZE - IND_CTL),
                "control registers 400-7FF") },
     { BRDATAD (NODE, vec_node, 16, 4, VEC_NUM, "XMI nodes (0 = none)") },
     { DRDATAD (COUNT, vec_count, 32, "vector instructions executed") },

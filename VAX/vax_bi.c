@@ -24,6 +24,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    Device type 210F (DWMBB/B) in SHOW BI NODES
    22-Dec-2026  Ulli    VAX 6000: bi_host.bi_text for the SHOW BI NODES
                         heading of each VAXBI (the DWMBA's XMI node); the
                         DWMBA/B's device type 2107 in SHOW BI NODES
@@ -502,6 +503,7 @@ switch (t) {
     case 0x010E: return "KDB50 disk controller";
     case 0x010F: return "DEBNT Ethernet adapter";
     case 0x2107: return "DWMBA/B (XMI-VAXBI adapter)";
+    case 0x210F: return "DWMBB/B (XMI-VAXBI adapter)";
     case 0x410F: return "DEBNA Ethernet adapter";
     default:
         break;
