@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax6000_vector/README.txt  v2 (v2: MONITOR VECTOR on 6420 VECTOR=2, Ulli's run)
+open-simh-extended/tests/vax6000_vector/README.txt  v3 (v3: VMS debugger on VT, Ulli's run; v2: MONITOR VECTOR on 6420 VECTOR=2, Ulli's run)
 
 The FV64A vector processor of the VAX 6000-400 (docs/VAX6000_vector_design.md,
 docs/VAX6000_plan.md section 18).  Branches ssc-shared (e884bd3: shared
@@ -46,6 +46,27 @@ Results of 2026-12-22 (all PASSED):
   "Vector Present CPU ID 1" and "Vector Present CPU ID 4", Vector
   Consumers Scheduled 86 and 87 % under a vector load: VMS schedules
   vector work on both FV64As and spreads it evenly.
+- VMS debugger (Ulli, 2026-12-22, normally booted system; with the
+  minimal startup of vector.ini the debugger does not start, its
+  shareable images are not installed).  Commands, in DCL:
+      MACRO/ENABLE=VECTOR/DEBUG VT
+      LINK/DEBUG VT
+      RUN VT
+  then at the debugger prompt:
+      STEP/VECTOR_INSTRUCTION        (stops before the next vector instruction)
+      EXAMINE %VLR
+      EXAMINE %V0                    (%V0-%V15; V0 works too; 64 elements)
+      EXAMINE %VCR
+      EXAMINE %VMR
+  (HELP Built_in_Symbols lists %Vn, %VCR, %VLR, %VMR; VAX DEBUG V5.5 has
+  no DUMP command.  HELP needs a Return per level to get back to the
+  debugger prompt.)  Results, all as expected: after four steps (MTVLR,
+  two VLDLs, before VVADDL) VLR 00000040, V0 = A[i] = 3i-50 (FFFFFFCE,
+  FFFFFFD1, ... 0000008B), VMR 0; one more step, V2 = A+B = 3i-50+i*i
+  (FFFFFFCE, FFFFFFD2, FFFFFFD8, ... element 63 0000100C).  The debugger
+  reads the vector state VMS saved for the process, so VMS's saving of
+  vector context works too.  Not tried: EXAMINE %V2[5], DEPOSIT,
+  SET BREAK/VECTOR_INSTRUCTION.
 - 6410 VECTOR=0: VT ends with %SYSTEM-F-OPCDEC at the first vector
   instruction (reserved instruction, as without an FV64A); UETVECTOR
   reports NOVECTOR.
