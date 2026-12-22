@@ -1,4 +1,5 @@
-open-simh-extended/tests/vax6000_phase8/README.txt  v2
+open-simh-extended/tests/vax6000_phase8/README.txt  v3
+v3: five and six CPUs (VAX 6350/6360, 6450/6460, commit 30970c1), six.ini
 v2: the VAX 6400 (KA64A) tests
 
 Phase 8 of docs/VAX6000_plan.md: the VAX 6300 (MODEL=6310-6340, KA62B,
@@ -26,6 +27,21 @@ VAX 6400:
   START/CPU, SHUTDOWN COMPLETE.
 - EEPROM kept: with ATTACH EEPROM <file> before BOOT, the first boot
   writes VMS's data area, the second does not ("written" not shown).
+
+Five and six CPUs (EK-624EA-MG-001: up to six KA62Bs or KA64As):
+- six.ini [model] [disk] [cpu]: VMS V5.5 SMP, default MODEL=6460; waits
+  30 s for the secondaries, SHOW CPU, STOP/CPU and START/CPU of the CPU
+  named by the third argument (default 6), SHOW CPU, SHUTDOWN.
+  Run: "six.ini 6460 <disk>" ("VAX 6000-460", CPUs 01-06 active, CPU 06
+  stopped and joined again), "six.ini 6350 <disk> 5" ("VAX 6000-350",
+  CPUs 01-05, CPU 05 stopped and joined again), "six.ini 6410 <disk> 1"
+  (uniprocessor boot and SHUTDOWN).  All SHUTDOWN COMPLETE.
+- Memory placement: MODEL=6460 puts the MS62A modules at nodes A, 9, 8, 7,
+  B, C (SHOW XMI CONFIG); SET CPU 224M is refused with six CPUs, SET CPU
+  MODEL=6360 refused with 224M; MODEL=6450 takes 224M (nodes A-6, B, C);
+  MODEL=6250 is refused (KA62As stay at four).
+  Regressions with that build: phase2 and phase3 tests (restore.ini of the
+  stored SAVE file too), ../vax6000_phase5/smp.ini 6240, vax-diag EHKAA.
 
 Results of 2026-12-22: all PASSED.  Regressions with the same build:
 tests/vax6000_phase2, phase3, phase4 rpb.ini and v55_boot.ini (6210),
