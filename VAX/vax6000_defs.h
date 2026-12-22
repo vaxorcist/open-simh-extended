@@ -25,6 +25,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    VAXBI and Unibus options (phase 6): DMF32 interrupts
    22-Dec-2026  Ulli    VAX 6220-6240 (phase 5): MOD_6220-6240, KA_NCPU,
                         CPU_CTX, cpu_int_req per CPU, STD_CLK_TICK
    22-Dec-2026  Ulli    VAXBI through the DWMBA (phase 3): nexus, node and
@@ -189,6 +190,9 @@ extern t_stat cpu_show_serial (FILE *st, UNIT *uptr, int32 val, CONST void *desc
 #define XBI_XMI_NODE(b) (((b) == 0)? 0xD: ((b) == 1)? 0xE: ((b) == 2)? 0xC: \
                         ((b) == 3)? 0xB: ((b) == 4)? 0x1: 0x2) /* VAXBI -> XMI node */
 #define XBI_BI_NODE     1                               /* the DWMBA/B's VAXBI node */
+#define ka_node(c)      XBI_BI_NODE                     /* VAXBI interrupts go to the */
+                                                        /* DWMBA/B, which passes them */
+                                                        /* to the CPUs on the XMI */
 #define ADP_V_NODE      25                              /* adapter space: XMI node */
 #define ADP_BASE(n)     (0x20000000u + ((uint32) (n) << ADP_V_NODE))
 #define ADP_OFS         0x01FFFFFF                      /* offset in it (VAXBI <24:0>) */
@@ -385,6 +389,11 @@ typedef struct {
 extern int32 cpu_int_req[KA_NUM][IPL_HLVL];             /* each CPU's own requests */
 #define STD_INT_REQ     cpu_int_req[0]                  /* vax_stddev.c: CPU 0's */
 #define STD_HALT_CHAR   0x10                            /* CTRL/P halts (3.3.8) */
+#define SSC_MAX_IPUS    25                              /* vax_ssc.c: TIR reads imply at */
+                                                        /* most 25 instructions per usec */
+                                                        /* (VMS spin wait counts) */
+#define STD_NO_DIB_VEC                                  /* the KA62A returns the console */
+                                                        /* and clock vectors itself */
 #define STD_SET_INT(dv) cpu_int_req[0][IPL_##dv] = cpu_int_req[0][IPL_##dv] | (INT_##dv)
 #define STD_CLR_INT(dv) cpu_int_req[0][IPL_##dv] = cpu_int_req[0][IPL_##dv] & ~(INT_##dv)
 #define STD_CLK_TICK()  ka_clk_tick ()                  /* the other CPUs' interval */
@@ -451,6 +460,32 @@ void ka_clk_tick (void);                                /* timers, the consoles'
 #define IPL_CR          (0x16 - IPL_HMIN)
 #define IPL_DZRX        (0x15 - IPL_HMIN)
 #define IPL_DZTX        (0x15 - IPL_HMIN)
+/* DMF32: eight vectors at BR5, bits 24-31 (sync rx/tx, parallel A/B,
+   async rx/tx, line printer, unused) */
+#define INT_V_DMFSRX    24
+#define INT_V_DMFSTX    25
+#define INT_V_DMFDRA    26
+#define INT_V_DMFDRB    27
+#define INT_V_DMFARX    28
+#define INT_V_DMFATX    29
+#define INT_V_DMFLP     30
+#define INT_V_DMFUN     31
+#define INT_DMFSRX      (1u << INT_V_DMFSRX)
+#define INT_DMFSTX      (1u << INT_V_DMFSTX)
+#define INT_DMFDRA      (1u << INT_V_DMFDRA)
+#define INT_DMFDRB      (1u << INT_V_DMFDRB)
+#define INT_DMFARX      (1u << INT_V_DMFARX)
+#define INT_DMFATX      (1u << INT_V_DMFATX)
+#define INT_DMFLP       (1u << INT_V_DMFLP)
+#define INT_DMFUN       (1u << INT_V_DMFUN)
+#define IPL_DMFSRX      (0x15 - IPL_HMIN)
+#define IPL_DMFSTX      (0x15 - IPL_HMIN)
+#define IPL_DMFDRA      (0x15 - IPL_HMIN)
+#define IPL_DMFDRB      (0x15 - IPL_HMIN)
+#define IPL_DMFARX      (0x15 - IPL_HMIN)
+#define IPL_DMFATX      (0x15 - IPL_HMIN)
+#define IPL_DMFLP       (0x15 - IPL_HMIN)
+#define IPL_DMFUN       (0x15 - IPL_HMIN)
 #define IPL_HK          (0x15 - IPL_HMIN)
 #define IPL_RL          (0x15 - IPL_HMIN)
 #define IPL_RQ          (0x15 - IPL_HMIN)

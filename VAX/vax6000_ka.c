@@ -29,6 +29,7 @@
    nvr          KA62A SSC battery RAM
    eeprom       KA62A EEPROM
 
+   22-Dec-2026  Ulli    Phase 6: HELP CPU names the VAXBI and Unibus options
    22-Dec-2026  Ulli    VAX 6220-6240 (phase 5): up to four KA62As (VAX_MP,
                         one KA_CTX each, KA_CUR the running one), each with
                         its own interrupt requests, SSC timers and ICCS (CPUs
@@ -1393,5 +1394,10 @@ fprintf (st, "Initial memory size is 64MB (two MS62A modules of 32MB).\n\n");
 fprintf (st, "Models: SET CPU MODEL=6210, 6220, 6230 or 6240, the last digit the number\n");
 fprintf (st, "of KA62A CPUs (XMI nodes 1-4).  The CPUs take turns on the host,\n");
 fprintf (st, "CPU register QUANTUM instructions at a time; SHOW KA CPUS shows them.\n\n");
+fprintf (st, "I/O: up to four VAXBIs, each behind a DWMBA (HELP XBI).  VAXBI options:\n");
+fprintf (st, "KDB50 (KDB), DMB32 (DMB), DEBNA (ET), KLESI-B (TB) and the DWBUA (UBA)\n");
+fprintf (st, "with the Unibus devices behind it (RQ, RQB-RQD, TQ, TS, RL, HK, RK, RY,\n");
+fprintf (st, "DZ, VH, DMF, LPT, CR, DT, TDC, XU, XUB, DMC, DMP, DUP, CH, UW); SET dev\n");
+fprintf (st, "BI=b and NODE=n place a VAXBI device, SHOW XBI NODES lists them.\n\n");
 return con_help (st);
 }

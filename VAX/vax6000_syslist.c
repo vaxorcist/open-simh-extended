@@ -25,6 +25,8 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   22-Dec-2026  Ulli    Phase 6: DMB32, DEBNA (VAXBI nodes) and the Unibus
+                        devices of the 8800 behind the DWBUA
    22-Dec-2026  Ulli    VAXBI (phase 3): XBI (DWMBA), KDB50, KLESI-B, DWBUA
                         with RQ, RQB-RQD, TQ
    21-Dec-2026  Ulli    First version: CPU, XMI, KA62A, MS62A, console
@@ -55,6 +57,9 @@ extern DEVICE tb_dev;
 extern DEVICE uba_dev;
 extern DEVICE rq_dev, rqb_dev, rqc_dev, rqd_dev;
 extern DEVICE tq_dev;
+extern DEVICE dmb_dev, et_dev;
+extern DEVICE dt_dev, tdc_dev, cr_dev, lpt_dev, rl_dev, hk_dev, rk_dev, ry_dev, ts_dev;
+extern DEVICE dz_dev, dmf_dev, vh_dev, xu_dev, xub_dev, dmc_dev, dmp_dev, dup_dev, ch_dev, uw_dev;
 extern UNIT cpu_unit;
 extern void WriteB (uint32 pa, int32 val);
 
@@ -71,13 +76,34 @@ DEVICE *sim_devices[] = {
     &tto_dev,
     &xbi_dev,                                   /* DWMBAs: XMI to VAXBI */
     &kdb_dev,                                   /* KDB50 (VAXBI node) */
+    &dmb_dev,                                   /* DMB32 (VAXBI node) */
+    &et_dev,                                    /* DEBNA (VAXBI node) */
     &tb_dev,                                    /* KLESI-B (VAXBI node) */
     &uba_dev,                                   /* DWBUA (VAXBI node) and its */
-    &rq_dev,                                    /* Unibus devices */
+    &dt_dev,                                    /* Unibus devices */
+    &tdc_dev,
+    &dz_dev,
+    &dmf_dev,
+    &vh_dev,
+    &cr_dev,
+    &lpt_dev,
+    &rl_dev,
+    &hk_dev,
+    &rk_dev,
+    &rq_dev,
     &rqb_dev,
     &rqc_dev,
     &rqd_dev,
+    &ry_dev,
+    &ts_dev,
     &tq_dev,
+    &xu_dev,
+    &xub_dev,
+    &dmc_dev,
+    &dmp_dev,
+    &dup_dev,
+    &ch_dev,
+    &uw_dev,
     NULL
     };
 

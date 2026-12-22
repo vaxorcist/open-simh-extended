@@ -1781,7 +1781,14 @@ VAX6000 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
 	${VAXD}/vax6000_ka.c ${VAXD}/vax6000_mem.c ${VAXD}/vax6000_syslist.c \
 	${VAXD}/vax6000_xbi.c ${VAXD}/vax6000_con.c ${VAXD}/vax_bi.c ${VAXD}/vax_bi_dma.c \
 	${VAXD}/vax820_uba.c ${VAXD}/vax820_klesib.c \
-	${PDP11D}/pdp11_rq.c ${PDP11D}/pdp11_tq.c ${PDP11D}/pdp11_io_lib.c
+	${VAXD}/vax_debna.c ${VAXD}/vax_dmb.c \
+	${VAXD}/vax_combo_lib.c ${VAXD}/vax_dmf.c ${VAXD}/vax_uw.c \
+	${PDP11D}/pdp11_rl.c ${PDP11D}/pdp11_rq.c ${PDP11D}/pdp11_ts.c \
+	${PDP11D}/pdp11_dz.c ${PDP11D}/pdp11_lp.c ${PDP11D}/pdp11_tq.c \
+	${PDP11D}/pdp11_xu.c ${PDP11D}/pdp11_ry.c ${PDP11D}/pdp11_cr.c \
+	${PDP11D}/pdp11_hk.c ${PDP11D}/pdp11_vh.c ${PDP11D}/pdp11_dmc.c \
+	${PDP11D}/pdp11_td.c ${PDP11D}/pdp11_tc.c ${PDP11D}/pdp11_rk.c \
+	${PDP11D}/pdp11_io_lib.c ${PDP11D}/pdp11_ch.c ${PDP11D}/pdp11_dup.c
 VAX6000_OPT = -DVM_VAX -DVAX_6000 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${AIO_CCDEFS}
 
 
