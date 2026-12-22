@@ -26,6 +26,8 @@
    nbi          NBI 0 and NBI 1: the NBIAs on the NMI and the NBIBs of
                 VAXBI 0-3
 
+   22-Dec-2026  Ulli    Register NREQ over the right elements (known issue
+                        228: it read and restored past nexus_req)
    22-Dec-2026  Ulli    bi_host: the new bi_text entry (NULL, vax_bi.c's
                         NBI heading)
    18-Dec-2026  Ulli    VAX 8820-8840 (phase 8): a third NBI (PBIA 2,
@@ -195,7 +197,7 @@ REG nbi_reg[] = {
     { HRDATAD (BER5,     nbib[5].ber, 32, "VAXBI 5's NBIB bus error") },
     { HRDATAD (IDEST5, nbib[5].idest, 32, "VAXBI 5's NBIB interrupt destination") },
     { HRDATAD (BCICSR5, nbib[5].bcic, 32, "VAXBI 5's NBIB BCI control/status") },
-    { BRDATAD (NREQ, nexus_req, 16, 32, NEXUS_HLVL * BI_REQ_WORDS, "BI node interrupt requests: BR4 NBI 0-2, BR5 NBI 0-2, ... (bit: node + 16 * BI on the NBI)") },
+    { BRDATAD (NREQ, nexus_req[0], 16, 32, NEXUS_HLVL * BI_REQ_WORDS, "BI node interrupt requests: BR4 NBI 0-2, BR5 NBI 0-2, ... (bit: node + 16 * BI on the NBI)") },
     { NULL }
     };
 

@@ -25,6 +25,7 @@
 
    wtc          Watch chip
    
+   22-Dec-2026  Ulli    VAX 6000 (KA66A): battery-backed as on the KA820
    02-Dec-2026  Ulli    KA820 (wtc_rd_pa/wtc_wr_pa): registers on even
                         addresses with the data in their byte lane, the RAM
                         reachable, the PCI bus's one-bit data rotation, and
@@ -623,9 +624,9 @@ if (sim_switches & SWMASK ('P')) {                      /* powerup? */
     wtc_csrc = 0;
     wtc_csrd = 0;
     wtc_mode = WTC_MODE_VMS;
-#if defined (VAX_820)
-    wtc_set_valid ();                                   /* KA820: battery- */
-#endif                                                  /* backed (185) */
+#if defined (VAX_820) || defined (VAX_6000)
+    wtc_set_valid ();                                   /* KA820, KA66A: */
+#endif                                                  /* battery-backed (185) */
     }
 return SCPE_OK;
 }
@@ -690,6 +691,13 @@ fprintf (st, "year 82, so VMS takes the time without asking for it).  With a TOD
 fprintf (st, "file (sim> ATTACH TODR file) the chip keeps the time the program last set\n");
 fprintf (st, "in that file and runs on from it across simulator runs; a new file starts\n");
 fprintf (st, "from the host's time with its real year (STD mode), so VMS asks once.\n\n");
+#endif
+#if defined (VAX_6000)
+fprintf (st, "VAX 6000: the chip is the KA66A's (VAX 6600), at E018 3000 - E018 303F\n");
+fprintf (st, "(2018 3000 in 30-bit mode): the clock registers give the host's time, the\n");
+fprintf (st, "50 bytes of RAM keep what is written, and the chip is battery-backed, so\n");
+fprintf (st, "VMS takes its time without asking.  The other VAX 6000 CPUs do not have\n");
+fprintf (st, "it (their TODR is the SSC's).\n\n");
 #endif
 return SCPE_OK;
 }
