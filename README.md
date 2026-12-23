@@ -1,4 +1,4 @@
-<!-- open-simh-extended/README.md  v20 (v20: SET CPU PRIMARY: another CPU of a VAX 8800/8820-8840 as the primary; v19: the two generations Nautilus and Polarstar, VAX 8810, 8820N/8810N; v18: VAX 8820/8830/8840 models of vax8800; v17: VAX 8800 with two NBIs and four VAXBIs; v16: new simulator vax8800 (VAX 8500/8550/8700/8800, two CPUs, NBI, VAXBI devices, console storage); branches bi-shared, vax8800; v15: VAX 8200/8300 battery-backed watch chip, no date prompt at every boot; branch ka820-toy; v14: VMS SHUTDOWN from the KDB50 no longer hangs at OPCCRASH (crash dump of physical page 0); branch rq-map0; v13: a saved KA820 EEPROM image (DEC's EBUCA EEPROM.IMA) attaches as it is, the console RCX50 as the diagnostics check it; v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
+<!-- open-simh-extended/README.md  v21 (v21: new simulator vax6000 (VAX 6200, 6300, 6400, 6500, 6600; FV64A vector processors; MS62A/MS65A memory; DWMBA/DWMBB with the VAXBI devices; KDM70; native console; VMS V5.5 SMP); shared SSC module; branches ssc-shared, vax6000; v20: SET CPU PRIMARY: another CPU of a VAX 8800/8820-8840 as the primary; v19: the two generations Nautilus and Polarstar, VAX 8810, 8820N/8810N; v18: VAX 8820/8830/8840 models of vax8800; v17: VAX 8800 with two NBIs and four VAXBIs; v16: new simulator vax8800 (VAX 8500/8550/8700/8800, two CPUs, NBI, VAXBI devices, console storage); branches bi-shared, vax8800; v15: VAX 8200/8300 battery-backed watch chip, no date prompt at every boot; branch ka820-toy; v14: VMS SHUTDOWN from the KDB50 no longer hangs at OPCCRASH (crash dump of physical page 0); branch rq-map0; v13: a saved KA820 EEPROM image (DEC's EBUCA EEPROM.IMA) attaches as it is, the console RCX50 as the diagnostics check it; v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
 # open-simh-extended
 
 **A fork of [Open SIMH](https://github.com/open-simh/simh) with new devices and
@@ -87,6 +87,34 @@ The work is by Ulli (vaxorcist), developed with Claude (Anthropic).
   first generation (Nautilus) also by its later names 8820N and 8810N.
   `SET CPU PRIMARY` makes another CPU the primary (8820-8840: `PRIMARY=n`,
   8800: `PRIMARY=LEFT|RIGHT`).
+- **VAX 6000 family** (new simulator `vax6000`) on the XMI bus, with
+  `SET CPU MODEL=`:
+  - VAX 6210-6240 (KA62A, CVAX, one to four CPUs), 6310-6360 (KA62B, one
+    to six) and 6410-6460 (KA64A, Rigel, one to six), with MS62A memory;
+  - VAX 6510-6560 (KA65A, one to six) and 6610-6660 (KA66A, NVAX, one to
+    six), XMI-2 systems with MS65A memory up to 512 MB;
+  - FV64A vector processors on the 6400 and 6500 (`SET CPU VECTOR=1|2`):
+    VMS V5.5 gives the CPUs the VECTOR capability, and DEC's UETVECTOR
+    runs without errors;
+  - VAXBI 0-3 through DWMBA adapters (DWMBB on the 6500 and 6600) with the
+    VAX 8200/8800 VAXBI devices: KDB50 (bootable), DWBUA with the Unibus
+    devices, DMB32, DEBNA, KLESI-B;
+  - up to four KDM70 XMI disk controllers (`KDM`-`KDMD`, bootable; disks
+    only);
+  - where DEC's manuals give no register-level detail (KA64A, KA65A,
+    KA66A, KDM70), it was worked out from VMS V5.5's own code;
+  - a SIMH-native console: `BOOT` with SIMH's built-in VMB or VMS's own
+    `VMB.EXE` (`SET CPU VMB=file`, needed for the 6600 and the KDM70), the
+    console communications area, restart and reboot, CTRL/P, and the
+    console commands VMS sends to the secondary CPUs.
+
+  VMS V5.5 boots, runs SMP on all CPUs (`STOP/CPU`, `START/CPU`) and shuts
+  down on all five families; SAVE/RESTORE works while it runs. DEC's CVAX
+  diagnostic EHKAA passes on the 6200. Not yet: tape and network boot,
+  tapes on the KDM70, 32-bit physical addresses on the 6600; DEC's console
+  ROMs are not used. The CVAX SSC is now a shared module (`vax_ssc.c`),
+  also used by the MicroVAX 3900, as are the XMI bus (`vax_xmi.c`) and the
+  vector processor (`vax_vector.c`).
 - **VAX-11/730 RB730**: disk images in DEC logical block order (an RB02
   cartridge is interchangeable with an RL02 on the RL11), the SIMH disk
   library (VHD, autosizing), and status, seek and range fixes.
@@ -100,7 +128,7 @@ The work is by Ulli (vaxorcist), developed with Claude (Anthropic).
 | Branch | Content |
 |---|---|
 | `integration` | everything below, together (default branch) |
-| `dmv11-dmp11`, `dmf32`, `dmc-ultrix`, `vax8200-uba`, `rb730`, `sound`, `vax8300-mp`, `dmb32`, `kdb50`, `debna`, `klesib`, `dmb32-sync`, `realism`, `vaxbi-config`, `ka820-clock`, `dmb32-trib`, `ts-online`, `dmv-boot`, `rq-xtime`, `help-boot`, `dmp-dmr-boot`, `m9312-roms`, `deuna-boot`, `dmc-bootstrap`, `tmxr-peer`, `wait-interrupt`, `xq-boot`, `dup-boot`, `dmv-mp-boot`, `nopeer`, `listen-reuse`, `duv11`, `rsx-sync`, `loopback`, `help-show`, `ka820-vds`, `rq-map0`, `ka820-toy`, `bi-shared`, `vax8800` | one topic each (`vax8800` builds on `bi-shared`) |
+| `dmv11-dmp11`, `dmf32`, `dmc-ultrix`, `vax8200-uba`, `rb730`, `sound`, `vax8300-mp`, `dmb32`, `kdb50`, `debna`, `klesib`, `dmb32-sync`, `realism`, `vaxbi-config`, `ka820-clock`, `dmb32-trib`, `ts-online`, `dmv-boot`, `rq-xtime`, `help-boot`, `dmp-dmr-boot`, `m9312-roms`, `deuna-boot`, `dmc-bootstrap`, `tmxr-peer`, `wait-interrupt`, `xq-boot`, `dup-boot`, `dmv-mp-boot`, `nopeer`, `listen-reuse`, `duv11`, `rsx-sync`, `loopback`, `help-show`, `ka820-vds`, `rq-map0`, `ka820-toy`, `bi-shared`, `vax8800`, `ssc-shared`, `vax6000` | one topic each (`vax8800` builds on `bi-shared`, `vax6000` on `ssc-shared`) |
 | `notes` | documentation, tools, test scripts and the same work as patch files |
 | `master` | Open SIMH, unchanged |
 
@@ -108,7 +136,8 @@ The work is by Ulli (vaxorcist), developed with Claude (Anthropic).
 
     git clone https://github.com/vaxorcist/open-simh-extended
     cd open-simh-extended
-    make vax780        # or any other simulator; install the SDL2 development files for sound
+    make vax780        # or any other simulator (vax8200, vax8800, vax6000, ...);
+                       # install the SDL2 development files for sound
 
 The descriptions, known issues and test results are in the
 [`notes` branch](https://github.com/vaxorcist/open-simh-extended/tree/notes).
