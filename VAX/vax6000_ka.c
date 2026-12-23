@@ -29,6 +29,8 @@
    nvr          KA62A SSC battery RAM
    eeprom       KA62A EEPROM
 
+   23-Dec-2026  Ulli    A plain SHOW KA shows the model and which CPU's SSC
+                        timer each unit is (it showed empty unit lines)
    22-Dec-2026  Ulli    KDM70s: their XMI INTRs in eval_int and get_vector
                         (kdm_int_levels, kdm_vector) and their XMI nodes in
                         build_dib_tab (kdm_build_tab; pdp11_rq.c)
@@ -396,10 +398,16 @@ REG ka_reg[] = {
     };
 
 t_stat ka_show_cpus (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+t_stat ka_show_model (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+t_stat ka_show_timer (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 
 MTAB ka_mod[] = {
     { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "CPUS", NULL, NULL, &ka_show_cpus, NULL,
-      "Display the KA62As: node, running or console mode, PC, PSL" },
+      "Display the CPUs: node, running or console mode, PC, PSL" },
+    { MTAB_XTD|MTAB_VDV, 0, "", NULL, NULL, &ka_show_model, NULL,
+      NULL },                                           /* plain SHOW KA: model */
+    { MTAB_XTD|MTAB_VUN, 0, "TIMER", NULL, NULL, &ka_show_timer, NULL,
+      "Display which CPU's SSC timer the unit is" },
     { 0 }
     };
 
@@ -1785,7 +1793,8 @@ fprintf (st, "two timers) of CPU 0, the boot processor, XMI node 1.  The VAX 622
 fprintf (st, "(SET CPU MODEL=) have CPUs at XMI nodes 2-4 too, the 6320-6360 and\n");
 fprintf (st, "6420-6460 at XMI nodes 2-6;\n");
 fprintf (st, "VMS starts them through the console communications area:\n\n");
-fprintf (st, "   sim> SHOW KA CPUS                   each CPU: running or console mode\n\n");
+fprintf (st, "   sim> SHOW KA CPUS                   each CPU: running or console mode\n");
+fprintf (st, "   sim> SHOW KA                        the model, and each unit's SSC timer\n\n");
 fprintf (st, "SYSTYPE (2004 0004) gives the system type (<31:24> 02, the KA62A/B), the\n");
 fprintf (st, "console revision (<23:16>), the series (<15:8>: 1 the 6000-200, 2 the\n");
 fprintf (st, "6000-300; SET CPU MODEL sets it) and the license ID (<7:0>: 1 VAX,\n");
@@ -2068,6 +2077,50 @@ for (c = 0; c < KA_NCPU; c++) {
         fprintf (st, "       FV64A vector processor at XMI node %X, ACCS<0> %d\n",
                  ka_lay_vec (c, KA_NCPU, sys_nvec), ka62a[c].accs & ACCS_VECTOR);
     }
+return SCPE_OK;
+}
+
+/* A plain SHOW KA: the model in one line ("VAX 6420, 2 CPUs (KA64A), 1
+   FV64A"; SCP adds the units), and for each unit which SSC timer it is */
+
+static int32 ka_series (void)                           /* 2-6: 62x0-66x0 */
+{
+if (sys_ka66a)
+    return 6;
+if (sys_ka65a)
+    return 5;
+if (sys_ka64a)
+    return 4;
+return sys_ka62b? 3: 2;
+}
+
+t_stat ka_show_model (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+int32 c, nv = 0;
+
+for (c = 0; c < KA_NCPU; c++)
+    nv = nv + (ka_lay_vec (c, KA_NCPU, sys_nvec) != 0);
+fprintf (st, "VAX 6%d%d0, %d CPU%s (%s)", ka_series (), KA_NCPU, KA_NCPU,
+         (KA_NCPU == 1)? "": "s", ka_mod_name ());
+if (nv)
+    fprintf (st, ", %d FV64A", nv);
+return SCPE_OK;
+}
+
+t_stat ka_show_timer (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+int32 u = (int32) (uptr - ka_unit);
+int32 c = u / 2;
+const char *ssc = sys_ka65a? "MSSC": (sys_ka64a? "RSSC": "SSC");
+
+if ((u < 0) || (u >= 2 * KA_NUM))
+    return SCPE_IERR;
+fprintf (st, "CPU %d, %s timer %d", c, ssc, u & 1);
+if (sys_ka66a)
+    fprintf (st, " (not used: the KA66A has no SSC)");
+else if (c >= KA_NCPU)
+    fprintf (st, " (not used: the 6%d%d0 has %d CPU%s)", ka_series (), KA_NCPU,
+             KA_NCPU, (KA_NCPU == 1)? "": "s");
 return SCPE_OK;
 }
 
