@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/VAX6000_KDM70_design.md  v1, 2026-12-22 (v1: the KDM70 XMI disk controller on the vax6000: facts from the KDM70 User Guide, the VAX 6000 installation guide and VMS V5.5 (PUDRIVER, SYSLOA1202, VMB.EXE, STARLET definitions), decisions, tests) -->
-# VAX 6000: the KDM70 XMI disk controller (design, v1)
+<!-- open-simh-extended/docs/VAX6000_KDM70_design.md  v2, 2026-12-23 (v2: the tape side (section 7: KDMT-KDMDT, TA81/TA90, hosted TQ context), the KDB50/KDM70 SET lists and HELP; v1: the KDM70 XMI disk controller on the vax6000: facts from the KDM70 User Guide, the VAX 6000 installation guide and VMS V5.5 (PUDRIVER, SYSLOA1202, VMB.EXE, STARLET definitions), decisions, tests) -->
+# VAX 6000: the KDM70 XMI disk and tape controller (design, v2)
 
 Ulli asked on 2026-12-22 to continue with the XMI I/O options, beginning
 with the KDM70.  No register-level manual of the KDM70 is available: the
@@ -99,10 +99,10 @@ VMB=file (SIMH's built-in VMB has no KDM70 code).
    with it set (VMB).
 4. **Self-test passes at once** after NRST (as the KDB50 in SIMH).
 5. **TMSCP connection:** the real KDM70 serves tapes on it; VMS V5.5
-   connects to it for model 27.  The simulated one answers SET CONTROLLER
-   CHARACTERISTICS with success and every unit command with "unit
-   offline" (no tape units); credits on that connection are only the
-   command's own.  Tapes on the KDM70 are not simulated (known issue 232).
+   connects to it for model 27.  Since v2 the tape side is simulated
+   (section 7); with the tape device disabled the old answer stays: SET
+   CONTROLLER CHARACTERISTICS succeeds, every unit command ends "unit
+   offline", the credit is the command's own.
 6. **XDEV revision 1E11** after DEC's firmware table (3.00 [1E11]).
 7. **Default nodes** B (DEC's SHOW ALL example), 3, 5, 7; the reversed
    module order and the 6000-400 slot rule (T2022 not in 5-A) are not
@@ -136,3 +136,87 @@ VMS names: the port of the KDM70 at the lower node is PUA (DUA), the next
 PUB (DUB); each port shows error count 1 after its initialization, as the
 KDB50's does in the same run (probably the initialization event that the
 User Guide mentions in 3.4.1; not checked with ANALYZE/ERROR_LOG).
+
+## 7. The tape side (v2, 2026-12-23)
+
+Ulli asked why the tapes were left out (I had deferred them to get disk
+booting first, without saying so plainly) and: "Please add the tape side
+to the KDM70 next".
+
+**Facts.**
+- EK-KDM70-UG-003: eight SDI/STI ports, any mix of RA disks, TA tapes and
+  ESE disks, at most two ports for tape formatters (1.1); with integral
+  formatter drives (TA81) at most two tape drives, with formatter-slave
+  drives (TA90) eight (two formatter masters, six slaves) (1.2); tape unit
+  numbers 0-255 for the TA78, TA79 and TA81, 0-9999 for the TA90
+  (Table 1-3).
+- VMS V5.5 TUDRIVER: a table of media identifiers and device types; TA81
+  = media ID 6D681051 (MU TA81), DT$_TA81 9; TA90 = 6D68105A, DT$_TA90 21.
+  VMS takes the drive type from the media identifier.
+- Unit models: a VMS V5.5 error log formatter image holds the tape names
+  in the order TA78, TU81, TK50, TA81, TA79, (blank), TA90, RV60, SVS00,
+  TF85, TF70, TA91, (blank), TK70, RV20, TM32.  Read as unit models 1-16
+  this matches what SIMH already uses (TU81 2, TK50 3, TK70 14), so the
+  TA81 is 4 and the TA90 7 (derived, not stated anywhere I found).
+- BTD$K_KDM70TAPE (44) is defined, but VMS V5.5's VMB has no entry for
+  it: no tape boot.
+
+**The simulation.**
+- Devices KDMT, KDMBT, KDMCT, KDMDT (the tape sides of KDM, KDMB, KDMC,
+  KDMD), in `pdp11_tq.c`, disabled by default, four units each, TA81
+  (default) or TA90 for all four.  A tape device needs its KDM70 enabled
+  (`kdm_build_tab` refuses otherwise).
+- A *hosted* TQ context (`TQ_CTX` with hput, hfatal, hxfer): no rings, no
+  init steps (CST_UP with the port), no host timer of its own.  The
+  KDM70's port (`rq_quesvc`) copies each TMSCP command packet, frees its
+  own packet and calls `tq_kdm_cmd`; the TQ code runs it as on any TMSCP
+  controller; each response or attention message goes back through
+  `kdm_tape_put`, which takes a port packet and calls `rq_putpkt`.
+  `rq_putpkt` keeps the credit field the tape server set (its own credit
+  count) on the TMSCP connection.
+- Data: `kdm_tape_xfer`, physical or mapped (bit 31; the map field of the
+  command, `xma`, has the physical address of the PTEs), split at pages
+  as `rq_readb`.
+- Fatal errors of the tape server (e.g. no free packet) stop the port
+  (`rq_fatal`); every port reset (IP write, NRST, fatal error, RESET)
+  resets the tape server.
+- SCC: controller model 27, version 11/30 (the KDM70's).  Unit numbers:
+  SET KDMTn UNIT=n refuses more than 255 (TA81) or 9999 (TA90).
+- Realism mode: at most two enabled TA81s; disks plus tape formatter
+  ports (TA81: one per drive; TA90: one for the four drives) at most
+  eight; checked at BOOT/RUN (`kdm_build_tab`).
+- Realism streams of the TQ code are now one row per context
+  (`tq_strm_tab[6]`, `sidx`), for TQ, TB and the four tape sides.
+
+**Decisions (Claude, for review).**
+1. Device names KDMT, KDMBT, KDMCT, KDMDT.
+2. TA81 and TA90 only (the two types the guide names with their port
+   rules); TA78, TA79, TA91 not offered (port rules unknown).
+3. The four units are one formatter's (no second TA90 formatter, so at
+   most four TA90s instead of eight).
+4. Credits on the TMSCP connection: 3 initially, then as the TQ code (up
+   to 4 commands outstanding), because the port's 32 packets are shared
+   with the disks.
+5. Capacities 180 MB (TA81, as the TU81) and 200 MB (TA90); TA90 format
+   code TF_3480 | 1.
+6. A response while the port is not up is dropped.
+7. No BOOT.
+
+**HELP and SET lists (Ulli, 2026-12-23).**  The KDB50 and KDM70 used
+RQ's SET list, so HELP KDM listed SET KDM RQDX1 ... RUX50 (refused) and
+the non-SDI drive types.  Now `rq_nat_mod_build` makes their own lists
+from `rq_mod` at the first reset: no controller types, SDI drive types
+only (RA60-RA92, ESE20-ESE58, RAUSER/RA8U), the NODE help of the device,
+no BI on the KDM70; HELP KDB and HELP KDM have their own text after the
+introduction (`rq_help_nat`).  Known issue 234.
+
+**Tests (2026-12-23, tests/vax6000_kdm70).**
+
+| Test | Result |
+|---|---|
+| tape.ini: 6210, full startup from KDM0, two TA81s | MUA0 "device type TA81"; INITIALIZE, BACKUP to MUA0, BACKUP/LIST (33 files), restore, DIFFERENCES 0, BACKUP/VERIFY to MUA1; error counts 0; SHUTDOWN complete |
+| tape90.ini: KDM70 at node 3, two TA90s, unit 1234 | "device type TA90", MUA0 and MUA1234, same steps; SHUTDOWN complete |
+| tqtb.ini: KDMT (MUA0), TQ (MUB0), TB (MUC0) in one VMS | INITIALIZE, BACKUP/VERIFY, BACKUP/LIST on each; SHUTDOWN complete |
+| boot, data (6220 SMP), save1/save2 | pass (data: 0 differences, IDEST 20002) |
+| Console: KDMT without KDM, realism with 3 TA81s, 8 disks + TA90, unit 300 on a TA81, SET KDM RQDX3, SET KDM0 RD54 | refused with messages |
+| Regressions: phase 4 v55_vmb (KDB50), klesib/tu81_rule.ini (vax8200), builds of vax6000, vax8200, vax8800, microvax3900, pdp11, vax780 | pass |
