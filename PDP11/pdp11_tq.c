@@ -25,7 +25,14 @@
 
    tq           TQK50 tape controller
    tb           KLESI-B TMSCP port (VAX 8200, VAXBI; adapter in vax820_klesib.c)
+   kdmt         KDM70 tape side (VAX 6000, XMI; port in pdp11_rq.c)
 
+   23-Dec-26    Ulli    VAX 6000: the KDM70's tape side (devices KDMT,
+                        KDMBT, KDMCT, KDMDT; TA81 and TA90 drives): a
+                        hosted context without rings, whose commands and
+                        responses go through the KDM70's port (pdp11_rq.c);
+                        mapped buffer descriptors; realism streams per
+                        context (known issue 232)
    17-Nov-26    Ulli    Realism mode: SET TB ENABLE makes a TB of another
                         type a TU81 (known issues 77)
    17-Nov-26    Ulli    Realism mode: the KLESI-B (TB) connects TU81 drives
@@ -265,6 +272,38 @@ struct tqpkt {
 #define TQU_MAXC        2000                            /* max cap MB */
 #define TQU_EMAXC       2000000000                      /* ext max cap MB */
 
+/* The KDM70's STI tape drives (vax6000, controller of the hosted contexts
+   below).  Media identifiers from VMS V5.5's TUDRIVER (its table of media
+   identifiers and device types: TA81 = DT$_TA81 9, TA90 = DT$_TA90 21).
+   Unit models from the order of the tape names in a VMS V5.5 error log
+   formatter table (TA78, TU81, TK50, TA81, TA79, -, TA90, ...), which
+   matches SIMH's known TU81 2, TK50 3 and TK70 14.  Controller model and
+   port model 27 and the version are the KDM70's (pdp11_rq.c, MSCP model 27,
+   hardware 11, firmware 3.0).  Capacities and the TA90's format code are
+   chosen (Claude): 180 MB as the TU81, 200 MB for a 3480 cartridge. */
+
+#define TA81_TYPE       4                               /* TA81 (KDM70) */
+#define TA81_UQPM       27                              /* KDM70 port */
+#define TA81_CMOD       27                              /* KDM70 ctrl ID */
+#define TA81_UMOD       4                               /* unit ID */
+#define TA81_MED        0x6D681051                      /* media ID MU TA81 */
+#define TA81_CREV       ((0x11 << 8) | 30)              /* KDM70 revs */
+#define TA81_FREV       0                               /* formatter revs */
+#define TA81_UREV       0                               /* unit revs */
+#define TA81_CAP        (180 * (1 << 20))               /* capacity */
+#define TA81_FMT        (TF_9TK|TF_9TK_GRP)             /* menu */
+
+#define TA90_TYPE       5                               /* TA90 (KDM70) */
+#define TA90_UQPM       27                              /* KDM70 port */
+#define TA90_CMOD       27                              /* KDM70 ctrl ID */
+#define TA90_UMOD       7                               /* unit ID */
+#define TA90_MED        0x6D68105A                      /* media ID MU TA90 */
+#define TA90_CREV       ((0x11 << 8) | 30)              /* KDM70 revs */
+#define TA90_FREV       0                               /* formatter revs */
+#define TA90_UREV       0                               /* unit revs */
+#define TA90_CAP        (200 * (1 << 20))               /* capacity */
+#define TA90_FMT        (TF_3480|0x0001)                /* menu */
+
 #define TQ_DRV(d) \
     d##_UQPM, \
     d##_CMOD, d##_MED,  d##_FMT,  d##_CAP, \
@@ -291,13 +330,17 @@ static struct drvtyp drv_tab[] = {
     { TQ_DRV (TQ7), "TK70" },
     { TQ_DRV (TQ8), "TU81" },
     { TQ_DRV (TQU), "TKUSER" },
+    { TQ_DRV (TA81), "TA81" },                          /* KDM70 (vax6000) only */
+    { TQ_DRV (TA90), "TA90" },
     };
 
 /* Data */
 
 /* Controller context.  The TQ code serves several TMSCP controllers: the
    TQ device (controller 0, Unibus or Qbus) and, on the VAX 8200, the
-   KLESI-B's port (controller 1, KLESIB device, VAXBI).  Each controller's
+   KLESI-B's port (controller 1, KLESIB device, VAXBI) and, on the VAX
+   6000, the tape side of each KDM70 (hosted contexts, see the end of this
+   file).  Each controller's
    state is a TQ_CTX; the code below uses the old names (tq_sa, tq_cq,
    tq_unit, tq_dev, ...), which are macros for the current controller's
    fields (tqc).  Every entry point (register access, unit services,
@@ -338,12 +381,26 @@ struct tq_ctx {
     int32       (*ww) (uint32 ba, int32 bc, const uint16 *buf);
     void        (*setint) (void);                       /* interrupt request */
     void        (*clrint) (void);                       /* and its release */
+    int32       sidx;                                   /* row in tq_strm_tab */
+    /* Hosted: a TMSCP server behind another controller's port (the
+       KDM70's, pdp11_rq.c).  No rings and no init steps: commands come
+       from the port (tq_kdm_cmd), responses go to it through hput,
+       fatal errors stop the port through hfatal, and data transfers go
+       through hxfer with the command's map (xma, mapped descriptors). */
+    t_bool      (*hput) (int32 k, uint16 *d);           /* response to the port */
+    void        (*hfatal) (int32 k, uint32 err);        /* fatal error of the port */
+    int32       (*hxfer) (int32 k, uint32 ba, uint32 ma, int32 bc, uint8 *buf, t_bool wr);
+    int32       hidx;                                   /* the port's index */
+    uint32      xma;                                    /* map of the current transfer */
     };
 int32 tq_itime = 200;                                   /* init time, except */
 int32 tq_itime4 = 10;                                   /* stage 4 */
 int32 tq_qtime = 200;                                   /* queue time */
 int32 tq_xtime = 500;                                   /* transfer time */
 int32 tq_rwtime = 2000000;                              /* rewind time 2 sec (adjusted later) */
+#define TQ_HCREDITS     3                               /* hosted: up to 4 commands (decided
+                                                           by Claude: the KDM70's port shares
+                                                           its 32 packets with the disks) */
 
 /* TK50 cartridge streamer (realism mode, see above) */
 
@@ -359,8 +416,9 @@ static const SND_STRM_TYPE tq_tk50 = {
     };
 SND_STRM_REGS tq_sregs;                                 /* the drives' registers */
 static t_bool tq_sregs_set = FALSE;                     /* (all controllers) */
-static SND_STREAMER tq_strm_tab[2][TQ_NUMDR];           /* the drives (per controller) */
-static t_addr tq_pos0_tab[2][TQ_NUMDR];                 /* position at a command's start */
+#define TQ_NCTX         6                               /* TQ, TB, 4 KDM70 tape sides */
+static SND_STREAMER tq_strm_tab[TQ_NCTX][TQ_NUMDR];     /* the drives (per controller) */
+static t_addr tq_pos0_tab[TQ_NCTX][TQ_NUMDR];           /* position at a command's start */
 
 /* Command table - legal modifiers (low 16b) and flags (high 16b) */
 
@@ -702,8 +760,8 @@ DEVICE tq_dev = {
 #define tq_unit         (tqc->unit)
 #define tq_dev          (*tqc->dev)
 #define tq_dib          (*tqc->dib)
-#define tq_strm         (tq_strm_tab[(tqc == &tq_ctx0) ? 0 : 1])
-#define tq_pos0         (tq_pos0_tab[(tqc == &tq_ctx0) ? 0 : 1])
+#define tq_strm         (tq_strm_tab[tqc->sidx])
+#define tq_pos0         (tq_pos0_tab[tqc->sidx])
 #define TQ_RB(a,b,c)    (tqc->rb (a, b, c))
 #define TQ_RW(a,b,c)    (tqc->rw (a, b, c))
 #define TQ_WB(a,b,c)    (tqc->wb (a, b, c))
@@ -719,11 +777,23 @@ extern UNIT tb_unit[];
 extern DEVICE tb_dev;
 TQ_CTX tq_ctx1;                                         /* the KLESI-B's port */
 #endif
+#if defined (VAX_6000)                                  /* VAX 6000: KDM70 tape sides */
+#define KDMT_NUM        4                               /* (as RQ_KDM_NUM, pdp11_rq.c) */
+extern DEVICE kdmt_dev[KDMT_NUM];
+extern UNIT kdmt_unit[KDMT_NUM][TQ_NUMDR + 2];
+TQ_CTX tq_kdm_ctx[KDMT_NUM];
+#endif
 
 static void tq_ctx_init (TQ_CTX *c, DEVICE *dptr, int32 typ, t_bool unibus);
 
 static void tq_set_ctx_dev (DEVICE *dptr)
 {
+#if defined (VAX_6000)
+if ((dptr >= kdmt_dev) && (dptr < kdmt_dev + KDMT_NUM)) {
+    tqc = &tq_kdm_ctx[dptr - kdmt_dev];
+    return;
+    }
+#endif
 #if defined (VAX_BI)                                    /* VAX 8200, VAX 8800 */
 if (dptr == &tb_dev) {
     tqc = &tq_ctx1;
@@ -735,6 +805,12 @@ tqc = &tq_ctx0;
 
 static void tq_set_ctx_unit (UNIT *uptr)
 {
+#if defined (VAX_6000)
+if ((uptr >= &kdmt_unit[0][0]) && (uptr < &kdmt_unit[KDMT_NUM][0])) {
+    tqc = &tq_kdm_ctx[(uptr - &kdmt_unit[0][0]) / (TQ_NUMDR + 2)];
+    return;
+    }
+#endif
 #if defined (VAX_BI)                                    /* VAX 8200, VAX 8800 */
 if ((uptr >= tb_unit) && (uptr < tb_unit + TQ_NUMDR + 2)) {
     tqc = &tq_ctx1;
@@ -1040,7 +1116,8 @@ for (i = 0; i < TQ_NUMDR; i++) {                        /* poll */
         }
     nuptr->flags = nuptr->flags & ~UNIT_ATP;
     }
-if ((tq_hat > 0) && (--tq_hat == 0))                    /* host timeout? */
+if ((tqc->hput == NULL) &&                              /* (hosted: the port's timer) */
+    (tq_hat > 0) && (--tq_hat == 0))                    /* host timeout? */
     tq_fatal (PE_HAT);                                  /* fatal err */ 
 return SCPE_OK;
 }
@@ -1755,6 +1832,7 @@ sim_debug (DBG_TRC, &tq_dev, "tq_svc(unit=%d, pkt=%d, cmd=%s, mdf=0x%0X, bc=0x%0
 res->io_complete = 0;
 if (pkt == 0)                                           /* what??? */
     return SCPE_IERR;
+tqc->xma = GETP32 (pkt, RW_MAPL);                       /* hosted: map of mapped buffers */
 if (!tq_hasvol (uptr)) {                                 /* not attached/loaded? */
     tq_mot_end (uptr, 0, ST_OFL | SB_OFL_NV, 0);        /* offl no vol */
     return SCPE_OK;
@@ -2284,6 +2362,19 @@ if (up)
 else
     sim_debug (DBG_REQ, &tq_dev, "rsp=%04X, sts=%04X\n", 
                                tq_pkt[pkt].d[RSP_OPF], tq_pkt[pkt].d[RSP_STS]);
+if (tqc->hput) {                                        /* hosted: to the port */
+    if ((GETP (pkt, UQ_HCTC, TYP) == UQ_TYP_SEQ) &&     /* seq end packet: */
+        (GETP (pkt, CMD_OPC, OPC) & OP_END)) {          /* this server's credits */
+        cr = (tq_credits >= 14)? 14: tq_credits;
+        tq_credits = tq_credits - cr;
+        tq_pkt[pkt].d[UQ_HCTC] |= ((cr + 1) << UQ_HCTC_V_CR);
+        }
+    if (!tqc->hput (tqc->hidx, tq_pkt[pkt].d))          /* fatal: the port's reset */
+        return ERR;                                     /* has freed all packets */
+    tq_enqh (&tq_freq, pkt);                            /* pkt is free */
+    tq_pbsy = tq_pbsy - 1;                              /* decr busy cnt */
+    return OK;
+    }
 if (!tq_getdesc (&tq_rq, &desc))                        /* get rsp desc */
     return ERR;
 if ((desc & UQ_DESC_OWN) == 0) {                        /* not valid? */
@@ -2480,6 +2571,10 @@ t_bool tq_fatal (uint32 err)
 sim_debug (DBG_TRC, &tq_dev, "tq_fatal\n");
 
 sim_debug (DBG_REQ, &tq_dev, "fatal err=%X\n", err);
+if (tqc->hput) {                                        /* hosted: the port's error */
+    tqc->hfatal (tqc->hidx, err);                       /* (its reset resets this) */
+    return ERR;
+    }
 tq_reset (&tq_dev);                                     /* reset device */
 tq_sa = SA_ER | err;                                    /* SA = dead code */
 tq_csta = CST_DEAD;                                     /* state = dead */
@@ -2588,6 +2683,12 @@ for (i = 0; i < TQ_NPKTS; i++) {                        /* all pkts free */
 tq_rspq = 0;                                            /* no q'd rsp pkts */
 tq_pbsy = 0;                                            /* all pkts free */
 tq_pip = 0;                                             /* not polling */
+if (tqc->hput) {                                        /* hosted: up with the port */
+    tq_csta = CST_UP;                                   /* (no init steps) */
+    tq_sa = 0;
+    tq_credits = TQ_HCREDITS;                           /* fewer credits (the port's */
+    tq_hat = 0;                                         /* packets are shared) */
+    }
 TQ_CLRINT;                                           /* clr intr req */
 for (i = 0; i < TQ_NUMDR + 2; i++) {                    /* init units */
     uptr = tq_dev.units + i;
@@ -2602,6 +2703,8 @@ for (i = 0; i < TQ_NUMDR + 2; i++) {                    /* init units */
     if (uptr->results == NULL)
         return SCPE_MEM;
     }
+if (tqc->hput)                                          /* hosted: attention messages */
+    sim_activate_after (&tq_unit[TQ_TIMER], 1000000);   /* need the timer */
 return SCPE_OK;
 }
 
@@ -2913,8 +3016,18 @@ uint32 i, cap;
 uint32 max = sim_taddr_64? TQU_EMAXC: TQU_MAXC;
 t_stat r;
 
-if ((val < 0) || (val > TQU_TYPE) || ((val != TQU_TYPE) && cptr))
+if (tqc->hput ? ((val != TA81_TYPE) && (val != TA90_TYPE)) :  /* hosted: KDM70 drives */
+                ((val < 0) || (val > TQU_TYPE)))
     return SCPE_ARG;
+if ((val != TQU_TYPE) && cptr)
+    return SCPE_ARG;
+if (tqc->hput && (val == TA81_TYPE)) {                  /* KDM70 unit numbers */
+    for (i = 0; i < TQ_NUMDR; i++) {
+        if (tq_unit[i].unit_plug > 255)
+            return sim_messagef (SCPE_ARG, "%s: unit number %d: a TA81 has 0-255 (SET %s UNIT=n)\n",
+                                 sim_uname (&tq_unit[i]), tq_unit[i].unit_plug, sim_uname (&tq_unit[i]));
+        }
+    }
 for (i = 0; i < TQ_NUMDR; i++) {
     if (tq_unit[i].flags & UNIT_ATT)
         return SCPE_ALATT;
@@ -2977,6 +3090,9 @@ if (cptr == NULL)
 plug = (int32) get_uint (cptr, 10, 0xFFFFFFFF, &r);
 if ((r != SCPE_OK) || (plug > 65534))
     return sim_messagef (SCPE_ARG, "Invalid Unit Plug Number: %s\n", cptr);
+if (tqc->hput && (plug > ((tq_typ == TA81_TYPE) ? 255 : 9999)))   /* KDM70 (EK-KDM70-UG */
+    return sim_messagef (SCPE_ARG, "%s: a %s has unit numbers 0-%d\n",  /* Table 1-3) */
+                         sim_uname (uptr), drv_tab[tq_typ].name, (tq_typ == TA81_TYPE) ? 255 : 9999);
 if (uptr->unit_plug == plug)
     return SCPE_OK;
 for (i=0; i < dptr->numunits - 2; i++)
@@ -3258,6 +3374,7 @@ t_stat tb_reset (DEVICE *dptr)
 {
 sim_sound_register_enable_check (&tb_rlz_enable_check);    /* realism: TU81 only */
 if (!tq_ctx1.inited) {                                  /* the adapter's hooks */
+    tq_ctx1.sidx = 1;                                   /* (realism streams) */
     tq_ctx1.rb = &kb_rb;
     tq_ctx1.rw = &kb_rw;
     tq_ctx1.wb = &kb_wb;
@@ -3301,3 +3418,281 @@ return "KLESI-B VAXBI TMSCP tape adapter";
 }
 
 #endif
+
+/* KDM70 tape side (KDMT, KDMBT, KDMCT, KDMDT): the VAX 6000
+
+   The KDM70 (pdp11_rq.c, devices KDM-KDMD) is one UQSSP port with an MSCP
+   disk server and a TMSCP tape server (VMS V5.5's PUDRIVER connects to
+   both, the TMSCP server on connection 1).  The tape server is this TQ
+   code in a hosted context per KDM70: the port passes each TMSCP command
+   packet to tq_kdm_cmd, and this code passes each response and attention
+   message to the port (kdm_tape_put), which puts it in the port's
+   response ring with this server's credits.  Data transfers are the
+   KDM70's XMI memory accesses, through the command's map for mapped
+   buffer descriptors (kdm_tape_xfer).  A fatal error stops the port;
+   the port's resets reset this context.
+
+   Drives: TA81 (default) or TA90, four units (KDMT0-KDMT3); the guide
+   (EK-KDM70-UG-003) allows two TA81s (integral formatters, one STI port
+   each) or two TA90 formatters with slaves (eight drives); here the four
+   units are one formatter's.  Its unit numbers are 0-255 for the TA81 and
+   0-9999 for the TA90.  A tape device works only while its KDM70 is
+   enabled.  VMS names the drives MUAn (the KDM70's tape class driver
+   controller).  VMS V5.5's VMB has no KDM70 tape boot (BTD$K_KDM70TAPE 44
+   is defined but not in its device table), so there is no BOOT. */
+
+#if defined (VAX_6000)
+
+extern t_bool kdm_tape_put (int32 k, uint16 *d);        /* pdp11_rq.c */
+extern void kdm_tape_fatal (int32 k, uint32 err);
+extern int32 kdm_tape_xfer (int32 k, uint32 ba, uint32 ma, int32 bc, uint8 *buf, t_bool wr);
+extern void kdm_tape_show (FILE *st, int32 k);
+
+t_stat kdmt_reset (DEVICE *dptr);
+static t_stat kdmt_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+static const char *kdmt_description (DEVICE *dptr);
+static t_stat kdmt_show_ctlr (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+
+DIB kdmt_dib[KDMT_NUM];                                 /* (vector unused) */
+
+#define KDMT_UNITS \
+    { { UDATA (&tq_svc, UNIT_IDLE|UNIT_ATTABLE|UNIT_DISABLE|UNIT_ROABLE, TA81_CAP) }, \
+      { UDATA (&tq_svc, UNIT_IDLE|UNIT_ATTABLE|UNIT_DISABLE|UNIT_ROABLE, TA81_CAP) }, \
+      { UDATA (&tq_svc, UNIT_IDLE|UNIT_ATTABLE|UNIT_DISABLE|UNIT_ROABLE, TA81_CAP) }, \
+      { UDATA (&tq_svc, UNIT_IDLE|UNIT_ATTABLE|UNIT_DISABLE|UNIT_ROABLE, TA81_CAP) }, \
+      { UDATA (&tq_tmrsvc, UNIT_IDLE|UNIT_DIS, 0) }, \
+      { UDATA (&tq_quesvc, UNIT_IDLE|UNIT_DIS, 0) } }
+
+UNIT kdmt_unit[KDMT_NUM][TQ_NUMDR + 2] = {
+    KDMT_UNITS, KDMT_UNITS, KDMT_UNITS, KDMT_UNITS
+    };
+
+#define KDMT_REGS(n) \
+    { GRDATAD (CSTA,          tq_kdm_ctx[n].csta, DEV_RDX,  4, 0, "controller state") }, \
+    { GRDATAD (PERR,          tq_kdm_ctx[n].perr, DEV_RDX,  9, 0, "port error number") }, \
+    { GRDATAD (CFLGS,        tq_kdm_ctx[n].cflgs, DEV_RDX, 16, 0, "controller flags") }, \
+    { DRDATAD (FREE,          tq_kdm_ctx[n].freq, 5,              "head of free packet list") }, \
+    { DRDATAD (RESP,          tq_kdm_ctx[n].rspq, 5,              "head of response packet list") }, \
+    { DRDATAD (PBSY,          tq_kdm_ctx[n].pbsy, 5,              "number of busy packets") }, \
+    { DRDATAD (CRED,       tq_kdm_ctx[n].credits, 5,              "host credits") }, \
+    { DRDATAD (HTMO,          tq_kdm_ctx[n].htmo, 17,             "host timeout value") }, \
+    { URDATAD (CPKT,      kdmt_unit[n][0].cpkt, 10, 5, 0, TQ_NUMDR, 0, "current packet, units 0 to 3") }, \
+    { URDATAD (PKTQ,      kdmt_unit[n][0].pktq, 10, 5, 0, TQ_NUMDR, 0, "packet queue, units 0 to 3") }, \
+    { URDATAD (UFLG,        kdmt_unit[n][0].uf, DEV_RDX, 16, 0, TQ_NUMDR, 0, "unit flags, units 0 to 3") }, \
+    { URDATAD (POS,        kdmt_unit[n][0].pos, 10, T_ADDR_W, 0, TQ_NUMDR, 0, "position, units 0 to 3") }, \
+    { URDATAD (OBJP,      kdmt_unit[n][0].objp, 10, 32, 0, TQ_NUMDR, 0, "object position, units 0 to 3") }, \
+    { VBRDATAD (PKTS,          tq_kdm_ctx[n].pkt, DEV_RDX, 16, TQ_NPKTS * (TQ_PKT_SIZE_W + 1), "packet buffers, 33W each, 32 entries") }, \
+    { URDATAD (PLUG, kdmt_unit[n][0].unit_plug, 10, 32, 0, TQ_NUMDR, PV_LEFT | REG_RO, "unit number, units 0 to 3") }, \
+    { DRDATA  (DEVTYPE,         tq_kdm_ctx[n].typ, 3), REG_HRO }, \
+    { NULL }
+
+REG kdmt_reg0[] = { KDMT_REGS (0) };
+REG kdmt_reg1[] = { KDMT_REGS (1) };
+REG kdmt_reg2[] = { KDMT_REGS (2) };
+REG kdmt_reg3[] = { KDMT_REGS (3) };
+
+MTAB kdmt_mod[] = {
+    { MTAB_XTD|MTAB_VUN, 0, "write enabled", "WRITEENABLED",
+        &set_writelock, &show_writelock,   NULL, "Write enable tape drive" },
+    { MTAB_XTD|MTAB_VUN, 1, NULL, "LOCKED",
+        &set_writelock, NULL,   NULL, "Write lock tape drive" },
+    { MTAB_XTD|MTAB_VDV,  TA81_TYPE,          NULL,  "TA81",
+        &tq_set_type, NULL, NULL, "Set TA81 drive type (default)"  },
+    { MTAB_XTD|MTAB_VDV,  TA90_TYPE,          NULL,  "TA90",
+        &tq_set_type, NULL, NULL, "Set TA90 drive type" },
+    { MTAB_XTD|MTAB_VDV,         0,         "TYPE",  NULL,
+        NULL, &tq_show_type, NULL, "Display drive type" },
+    { MTAB_XTD|MTAB_VDV,         0,        "KDM70",  NULL,
+        NULL, &kdmt_show_ctlr, NULL, "Display the KDM70 (device, XMI node)" },
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "UNIT", "UNIT=val (TA81 0-255, TA90 0-9999)",
+      &tq_set_plug, &tq_show_plug, NULL, "Set/Display unit number" },
+    { MTAB_XTD|MTAB_VDV|MTAB_NMO, TQ_SH_FR, "FREEQ", NULL,
+        NULL, &tq_show_ctrl, NULL, "Display free queue" },
+    { MTAB_XTD|MTAB_VDV|MTAB_NMO, TQ_SH_UN, "UNITQ", NULL,
+        NULL, &tq_show_ctrl, NULL, "Display all unit queues" },
+    { MTAB_XTD|MTAB_VUN|MTAB_NMO, 0,        "UNITQ", NULL,
+        NULL, &tq_show_unitq, NULL, "Display unit queue" },
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "FORMAT", "FORMAT",
+        &sim_tape_set_fmt, &sim_tape_show_fmt, NULL, "Set/Display tape format (SIMH, E11, TPC, P7B, AWS, TAR)" },
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0,       "CAPACITY", "CAPACITY",
+        &sim_tape_set_capac, &sim_tape_show_capac, NULL, "Set/Display capacity" },
+    { 0 }
+    };
+
+DEBTAB kdmt_debug[] = {
+  {"TRACE",   DBG_TRC,   "trace routine calls"},
+  {"REQ",     DBG_REQ,   "display transfer requests"},
+  {"TAPE",    DBG_TAP,   "display sim_tape activities"},
+  {"STR",     DBG_STR,   "display tape structure detail"},
+  {"POS",     DBG_POS,   "display position activities"},
+  {"DATA",    DBG_DAT,   "display transfer data"},
+  {0}
+};
+
+#define KDMT_DEV(nm, n) \
+    { nm, kdmt_unit[n], kdmt_reg##n, kdmt_mod, \
+      TQ_NUMDR + 2, 10, T_ADDR_W, 1, DEV_RDX, 8, \
+      NULL, NULL, &kdmt_reset, \
+      NULL, &tq_attach, &tq_detach, \
+      &kdmt_dib[n], DEV_DISABLE | DEV_DIS | DEV_DEBUG | DEV_TAPE, \
+      0, kdmt_debug, \
+      NULL, NULL, &kdmt_help, NULL, NULL, \
+      &kdmt_description }
+
+DEVICE kdmt_dev[KDMT_NUM] = {
+    KDMT_DEV ("KDMT",  0),
+    KDMT_DEV ("KDMBT", 1),
+    KDMT_DEV ("KDMCT", 2),
+    KDMT_DEV ("KDMDT", 3)
+    };
+
+/* Memory hooks of a hosted context: data through the port (the ring and
+   word hooks are never used: no rings) */
+
+static int32 tq_h_rb (uint32 ba, int32 bc, uint8 *buf)
+{
+return tqc->hxfer (tqc->hidx, ba, tqc->xma, bc, buf, FALSE);
+}
+
+static int32 tq_h_wb (uint32 ba, int32 bc, const uint8 *buf)
+{
+return tqc->hxfer (tqc->hidx, ba, tqc->xma, bc, (uint8 *) buf, TRUE);
+}
+
+static int32 tq_h_rw (uint32 ba, int32 bc, uint16 *buf)
+{
+return bc;                                              /* (not used) */
+}
+
+static int32 tq_h_ww (uint32 ba, int32 bc, const uint16 *buf)
+{
+return bc;                                              /* (not used) */
+}
+
+static void tq_h_int (void)
+{
+return;                                                 /* (the port interrupts) */
+}
+
+/* Device reset (also the port's resets, tq_kdm_port_reset) */
+
+t_stat kdmt_reset (DEVICE *dptr)
+{
+int32 k = (int32) (dptr - kdmt_dev);
+TQ_CTX *c = &tq_kdm_ctx[k];
+
+if (!c->inited) {                                       /* the port's hooks */
+    c->rb = &tq_h_rb;
+    c->rw = &tq_h_rw;
+    c->wb = &tq_h_wb;
+    c->ww = &tq_h_ww;
+    c->setint = &tq_h_int;
+    c->clrint = &tq_h_int;
+    c->hput = &kdm_tape_put;
+    c->hfatal = &kdm_tape_fatal;
+    c->hxfer = &kdm_tape_xfer;
+    c->hidx = k;
+    c->sidx = 2 + k;
+    tq_ctx_init (c, dptr, TA81_TYPE, TRUE);
+    }
+tqc = c;
+return tq_reset_body (dptr);
+}
+
+/* Interface to the KDM70 (pdp11_rq.c) */
+
+t_bool tq_kdm_enabled (int32 k)                         /* the tape device enabled? */
+{
+return tq_kdm_ctx[k].inited && !(kdmt_dev[k].flags & DEV_DIS);
+}
+
+void tq_kdm_port_reset (int32 k)                        /* the port was reset */
+{
+if (!tq_kdm_ctx[k].inited)                              /* (its own reset comes) */
+    return;
+tqc = &tq_kdm_ctx[k];
+tq_reset_body (&kdmt_dev[k]);
+}
+
+t_bool tq_kdm_cmd (int32 k, const uint16 *d)            /* a TMSCP command packet */
+{
+uint16 pkt;
+
+tqc = &tq_kdm_ctx[k];
+if (!tq_deqf (&pkt))                                    /* (none free: fatal) */
+    return ERR;
+memcpy (tq_pkt[pkt].d, d, TQ_PKT_SIZE);
+sim_debug (DBG_REQ, &tq_dev, "cmd=%04X(%3s), mod=%04X, unit=%d, bc=%04X%04X, ma=%04X%04X\n",
+           tq_pkt[pkt].d[CMD_OPC], tq_cmdname[tq_pkt[pkt].d[CMD_OPC]&0x3f],
+           tq_pkt[pkt].d[CMD_MOD], tq_pkt[pkt].d[CMD_UN],
+           tq_pkt[pkt].d[RW_BCH], tq_pkt[pkt].d[RW_BCL],
+           tq_pkt[pkt].d[RW_BAH], tq_pkt[pkt].d[RW_BAL]);
+return tq_mscp (pkt, TRUE);
+}
+
+/* STI ports used (the KDM70 has eight SDI/STI ports, at most two for
+   tape formatters, EK-KDM70-UG-003 1.2): a TA81 is a drive with an
+   integral formatter (one port each, at most two); the TA90 drives are
+   one formatter's (one port).  -1 and a reason if the tapes break the
+   rule. */
+
+int32 tq_kdm_ports (int32 k, const char **why)
+{
+int32 i, n = 0;
+
+*why = NULL;
+if (!tq_kdm_enabled (k))
+    return 0;
+for (i = 0; i < TQ_NUMDR; i++) {
+    if (!(kdmt_unit[k][i].flags & UNIT_DIS))
+        n = n + 1;
+    }
+if (tq_kdm_ctx[k].typ == TA81_TYPE) {
+    if (n > 2) {
+        *why = "a KDM70 connects at most two TA81 drives (each has its formatter and an STI port)";
+        return -1;
+        }
+    return n;
+    }
+return (n > 0) ? 1 : 0;
+}
+
+static t_stat kdmt_show_ctlr (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+DEVICE *dptr = find_dev_from_unit (uptr);
+
+kdm_tape_show (st, (int32) (dptr - kdmt_dev));
+return SCPE_OK;
+}
+
+static t_stat kdmt_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+fprintf (st, "KDM70 Tape Side (KDMT, KDMBT, KDMCT, KDMDT)\n\n");
+fprintf (st, "The KDM70 (HELP KDM) serves disks and tapes through one port: its TMSCP tape\n");
+fprintf (st, "server is the device KDMT for the KDM70 KDM, KDMBT for KDMB, KDMCT for KDMC\n");
+fprintf (st, "and KDMDT for KDMD.  Each has four units, the tape drives on the KDM70's STI\n");
+fprintf (st, "ports.  The tape devices are disabled by default and work only while their\n");
+fprintf (st, "KDM70 is enabled:\n\n");
+fprintf (st, "   sim> SET KDM ENABLED\n");
+fprintf (st, "   sim> SET KDMT ENABLED\n");
+fprintf (st, "   sim> SET KDMT TA90            (TA81, default, or TA90)\n");
+fprintf (st, "   sim> ATTACH KDMT0 backup.tap\n\n");
+fprintf (st, "VMS names the drives MUAn (MUBn ... when other tape controllers come first);\n");
+fprintf (st, "unit numbers (SET KDMTn UNIT=n) are 0-255 for the TA81 and 0-9999 for the\n");
+fprintf (st, "TA90.  The guide allows at most two TA81s (each has its own formatter and\n");
+fprintf (st, "STI port) or up to eight TA90s on two formatters; the four units here are\n");
+fprintf (st, "one formatter's.  The realism mode (SET REALISM ENABLED) checks the ports:\n");
+fprintf (st, "at most two TA81s, and the disks and tape formatters together at most\n");
+fprintf (st, "eight.  There is no BOOT from the KDM70's tapes (VMS V5.5's VMB has none).\n\n");
+fprint_set_help (st, dptr);
+fprint_show_help (st, dptr);
+fprint_reg_help (st, dptr);
+return SCPE_OK;
+}
+
+static const char *kdmt_description (DEVICE *dptr)
+{
+return "KDM70 XMI TMSCP tape server (STI)";
+}
+
+#endif /* VAX_6000 */
