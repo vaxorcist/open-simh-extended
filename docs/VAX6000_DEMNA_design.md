@@ -202,4 +202,6 @@ initialization, PARAM, SYSID, USTART 0 and LAT's user (type 60-04, 3
 multicasts), transmits; a MicroVAX 3900 (XQ) with the same disk (other
 SCSSYSTEMID) on a UDP link (`attach ex udp:...`) sees the X6000 service
 and its announcements, and SET HOST/LAT X6000 from the MicroVAX connects
-through the DEMNA (session established, the X6000 banner shown).
+through the DEMNA: login as SYSTEM on LTA5003:, DCL commands and a
+DIRECTORY listing over the session (tests/vax6000_demna).  Code: vax6000
+ce61faf, patch 43 v12; known issue 235.
