@@ -23,6 +23,8 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   23-Dec-26    Ulli    WriteB, WriteW, WriteU: MP_MERGE (atomic while CPU
+                        processes run, vax_mp.h)
    02-Dec-26    Ulli    VAX 8200: hooks for the KA820 cache and the MS820
                         ECC diagnostic mode (VAX_820 only)
    29-Nov-13    RMS     Reworked unaligned flows
@@ -51,6 +53,7 @@
 #define VAX_MMU_H_ 1
 
 #include "vax_defs.h"
+#include "vax_mp.h"                                     /* MP_MERGE */
 #include <setjmp.h>
 
 typedef struct {
@@ -383,7 +386,7 @@ if (ADDR_IS_MEM (pa)) {
     int32 id = pa >> 2;
     int32 sc = (pa & 3) << 3;
     int32 mask = 0xFF << sc;
-    M[id] = (M[id] & ~mask) | (val << sc);
+    MP_MERGE (&M[id], mask, val << sc);
     }
 else {
     mchk_ref = REF_V;
@@ -399,8 +402,10 @@ static SIM_INLINE void WriteW (uint32 pa, int32 val)
 {
 if (ADDR_IS_MEM (pa)) {
     int32 id = pa >> 2;
-    M[id] = (pa & 2)? (M[id] & 0xFFFF) | (val << 16):
-        (M[id] & ~0xFFFF) | val;
+    if (pa & 2)
+        MP_MERGE (&M[id], 0xFFFF0000, val << 16);
+    else
+        MP_MERGE (&M[id], 0x0000FFFF, val & 0xFFFF);
     }
 else {
     mchk_ref = REF_V;
@@ -456,7 +461,7 @@ static SIM_INLINE void WriteU (uint32 pa, int32 val, int32 lnt)
 if (ADDR_IS_MEM (pa)) {
     int32 bo = pa & 3;
     int32 sc = bo << 3;
-    M[pa >> 2] = (M[pa >> 2] & ~(insert[lnt] << sc)) | ((val & insert[lnt]) << sc);
+    MP_MERGE (&M[pa >> 2], insert[lnt] << sc, (val & insert[lnt]) << sc);
     }
 else {
     mchk_ref = REF_V;

@@ -413,6 +413,7 @@ add_simulator(vax6000
     SOURCES
         vax_cpu.c
         vax_cpu1.c
+        vax_mp.c
         vax_fpa.c
         vax_cis.c
         vax_octa.c
@@ -634,6 +635,7 @@ add_simulator(vax8200
     SOURCES
         vax_cpu.c
         vax_cpu1.c
+        vax_mp.c
         vax_fpa.c
         vax_cis.c
         vax_octa.c
@@ -744,6 +746,7 @@ add_simulator(vax8800
     SOURCES
         vax_cpu.c
         vax_cpu1.c
+        vax_mp.c
         vax_fpa.c
         vax_cis.c
         vax_octa.c

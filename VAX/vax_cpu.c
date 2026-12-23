@@ -25,6 +25,12 @@
 
    cpu          VAX central processor
 
+   23-Dec-26    Ulli    VAX_MP: SET CPU MP=TURNS|PROCESSES, MPWINDOW, MPSTART,
+                        SHOW CPU MP (vax_mp.c); with MP=PROCESSES the
+                        secondaries run in host processes of their own:
+                        sim_instr starts and ends them, the interlocked
+                        instructions hold the interlock, guest memory comes
+                        from mp_mem_alloc; cpu_mp_save
    22-Dec-26    Ulli    VAX vector instructions: reserved instruction fault
                         unless the system has a vector processor (VAX_VEC,
                         VEC_PRESENT), else executed by vec_op; vector
@@ -348,7 +354,10 @@ int32 cpu_mp_test = 0;                                  /* switch even to self *
    splits/merges the condition codes and re-evaluates the derived state
    (map registers, access mode, interrupts, prefetch). */
 
-void cpu_mp_switch (int32 to)
+/* Save the running processor's state into its context (also used by its
+   CPU process at the end of a run, vax_mp.c) */
+
+void cpu_mp_save (void)
 {
 CPU_CTX *c = &cpu_ctx[cur_cpu];
 
@@ -362,6 +371,13 @@ c->SISR = SISR; c->ASTLVL = ASTLVL; c->mapen = mapen; c->pme = pme;
 c->trpirq = trpirq; c->hlt_pin = hlt_pin; c->mem_err = mem_err; c->crd_err = crd_err;
 c->p1 = p1; c->p2 = p2; c->mxpr_cc_vc = mxpr_cc_vc; c->badabo = badabo;
 c->mchk_va = mchk_va; c->mchk_ref = mchk_ref;
+}
+
+void cpu_mp_switch (int32 to)
+{
+CPU_CTX *c;
+
+cpu_mp_save ();
 c = &cpu_ctx[to];
 memcpy (R, c->R, sizeof (c->R));
 memcpy (STK, c->STK, sizeof (c->STK));
@@ -384,6 +400,8 @@ static int32 cpu_mp_next (void)
 {
 int32 i, n;
 
+if (mp_atomic)                                          /* MP=PROCESSES: each process */
+    return cur_cpu;                                     /* runs its own CPU */
 for (i = 1; i <= KA_NUM; i++) {
     n = (cur_cpu + i) % KA_NUM;
     if (cpu_mp_run[n])
@@ -399,12 +417,16 @@ void cpu_setreg (int32 cpu, int32 rg, int32 val)
 {
 if ((cpu <= 0) || (cpu >= KA_NUM) || cpu_mp_run[cpu])   /* only a halted secondary */
     return;
+if (mp_route_check ("a console deposit", cpu))          /* in its own process */
+    return;
 cpu_ctx[cpu].R[rg & 0xF] = val;
 }
 
 void cpu_start (int32 cpu, uint32 addr)
 {
 if ((cpu <= 0) || (cpu >= KA_NUM) || cpu_mp_run[cpu])
+    return;
+if (mp_route_check ("the start", cpu))                  /* in its own process */
     return;
 cpu_ctx[cpu].R[nPC] = (int32) addr;
 cpu_ctx[cpu].PSL = PSL_IS | PSL_IPL1F;                  /* kernel, IS, IPL 31 */
@@ -423,6 +445,8 @@ t_bool cpu_mp_stop (int32 cpu, int32 code)
 int32 pc;
 
 if ((cpu <= 0) || (cpu >= KA_NUM) || !cpu_mp_run[cpu])
+    return FALSE;
+if ((cpu != cur_cpu) && mp_route_check ("the halt", cpu))  /* in its own process */
     return FALSE;
 cpu_mp_run[cpu] = FALSE;
 if (cpu == cur_cpu) {                                   /* the running one */
@@ -566,6 +590,7 @@ REG cpu_reg[] = {
 #if defined (VAX_MP)
     { DRDATAD (QUANTUM, cpu_mp_quantum, 16, "multiprocessor: instructions per turn") },
     { DRDATA (MPTEST, cpu_mp_test, 1), REG_HIDDEN },
+    { DRDATAD (MPWINDOW, mp_window, 32, "multiprocessor: time window of the CPU processes (instructions)") },
 #endif
     { NULL }
     };
@@ -582,6 +607,14 @@ MTAB cpu_mod[] = {
       NULL, &cpu_show_virt, NULL, "show translation for address arg in KESU mode" },
     CPU_MODEL_MODIFIERS  /* Model specific cpu modifiers from vaxXXX_defs.h */
     CPU_INST_MODIFIERS   /* Model specific cpu instruction modifiers from vaxXXX_defs.h */
+#if defined (VAX_MP)
+    { MTAB_XTD|MTAB_VDV|MTAB_NMO|MTAB_VALR, 0, "MP", "MP={TURNS|PROCESSES}",
+      &mp_set_mode, &mp_show, NULL, "multiprocessor: CPUs take turns, or run in host processes" },
+    { MTAB_XTD|MTAB_VDV|MTAB_NMO|MTAB_VALR, 0, NULL, "MPWINDOW=n",
+      &mp_set_window, NULL, NULL, "multiprocessor: time window of the CPU processes" },
+    { MTAB_XTD|MTAB_VDV|MTAB_NMO|MTAB_VALR, 0, NULL, "MPSTART=n:address",
+      &mp_set_start, NULL, NULL, "multiprocessor: start halted secondary n (test aid)" },
+#endif
     { 0 }
     };
 
@@ -652,6 +685,15 @@ if ((PSL & PSL_MBZ) ||                                  /* validate PSL<mbz> */
         (PSL & (PSL_IS|PSL_IPL))) ||
     ((PSL & PSL_IS) && ((PSL & PSL_IPL) == 0)))         /* is => ipl > 0 */
     return sim_messagef (SCPE_STOP, "Unreasonable PSL value: %08X\r\n", PSL);
+#if defined (VAX_MP)
+if ((ret = mp_run_start ()) != SCPE_OK)                 /* MP=PROCESSES: the CPU */
+    return ret;                                         /* processes (vax_mp.c) */
+if (mp_self != 0) {                                     /* in CPU process n: */
+    cpu_mp_switch (mp_self);                            /* run CPU n */
+    if (!cpu_mp_run[mp_self])                           /* halted: wait for the */
+        mp_child_halted ();                             /* end of the run */
+    }
+#endif
 cc = PSL & CC_MASK;                                     /* split PSL */
 PSL = PSL & ~CC_MASK;
 in_ie = 0;                                              /* not in exc */
@@ -661,9 +703,12 @@ SET_IRQL;                                               /* eval interrupts */
 FLUSH_ISTR;                                             /* clear prefetch */
 
 abortval = setjmp (save_env);                           /* set abort hdlr */
+MP_IUNLOCK;                                             /* interlock of an aborted instr */
 if (abortval > 0) {                                     /* sim stop? */
     PSL = PSL | cc;                                     /* put PSL together */
 #if defined (VAX_MP)
+    if (mp_self != 0)                                   /* CPU process: hand over */
+        mp_child_exit (abortval);                       /* and end (no return) */
     if (cur_cpu != 0) {                                 /* SCP sees processor 0 */
         sim_printf ("\r\n%%SIM-INFO: stopped while KA%d was running: its PC=%08X, PSL=%08X\r\n",
                     cur_cpu, PC, PSL);                  /* (SCP shows the primary) */
@@ -676,6 +721,9 @@ if (abortval > 0) {                                     /* sim stop? */
         cpu_show_hist_records (hst_log, FALSE, hst_log_p, (hst_p < hst_log_p) ? hst_lnt - (hst_log_p - hst_p) : hst_p - hst_log_p);
         hst_log_p = hst_p;                              /* record everything logged */
         }
+#if defined (VAX_MP)
+    abortval = mp_run_end (abortval);                   /* the CPU processes' state */
+#endif
     return abortval;                                    /* return to SCP */
     }
 else if (abortval < 0) {                                /* mm or rsrv or int */
@@ -816,7 +864,16 @@ for ( ;; ) {
         }
 
 #if defined (VAX_MP)
-    if (--cpu_mp_qleft <= 0) {                          /* end of this turn? */
+    if ((--cpu_mp_qleft <= 0) && mp_atomic) {           /* MP=PROCESSES turn end */
+        cpu_mp_qleft = cpu_mp_quantum;
+        if ((temp = mp_poll ()) != SCPE_OK)             /* a stop request */
+            ABORT (temp);
+        if ((mp_self != 0) && !cpu_mp_run[mp_self]) {   /* this CPU halted */
+            PSL = PSL | cc;
+            mp_child_halted ();                         /* (ends the process) */
+            }
+        }
+    if (cpu_mp_qleft <= 0) {                            /* end of this turn? */
         int32 nxt = cpu_mp_next ();
 
         cpu_mp_qleft = cpu_mp_quantum;
@@ -2004,6 +2061,7 @@ for ( ;; ) {
         break;
 
     case ADAWI:
+        MP_ILOCK;                                       /* interlocked (MP) */
         if (op1 >= 0) temp = R[op1] & WMASK;            /* reg? ADDW2 */
         else {
             if (op2 & 1)                                /* mem? chk align */
@@ -2012,6 +2070,7 @@ for ( ;; ) {
             }
         r = (op0 + temp) & WMASK;
         WRITE_W (r);
+        MP_IUNLOCK;
         CC_ADD_W (r, op0, temp);                        /* set cc's */
         break;
 
@@ -2666,12 +2725,20 @@ for ( ;; ) {
         break;
 
     case BBSS: case BBSSI:
-        if (op_bb_x (opnd, 1, acc))                     /* br if set, set */
+        if (opc == BBSSI)                               /* interlocked (MP) */
+            MP_ILOCK;
+        temp = op_bb_x (opnd, 1, acc);
+        MP_IUNLOCK;
+        if (temp)                                       /* br if set, set */
             BRANCHB (brdisp);
         break;
 
     case BBCC: case BBCCI:
-        if (!op_bb_x (opnd, 0, acc))                    /* br if clr, clr*/
+        if (opc == BBCCI)                               /* interlocked (MP) */
+            MP_ILOCK;
+        temp = op_bb_x (opnd, 0, acc);
+        MP_IUNLOCK;
+        if (!temp)                                      /* br if clr, clr*/
             BRANCHB (brdisp);
         break;
 
@@ -2911,19 +2978,27 @@ for ( ;; ) {
         break;
 
     case INSQHI:
+        MP_ILOCK;                                       /* interlocked (MP) */
         cc = op_insqhi (opnd, acc);
+        MP_IUNLOCK;
         break;
 
     case INSQTI:
+        MP_ILOCK;                                       /* interlocked (MP) */
         cc = op_insqti (opnd, acc);
+        MP_IUNLOCK;
         break;
 
     case REMQHI:
+        MP_ILOCK;                                       /* interlocked (MP) */
         cc = op_remqhi (opnd, acc);
+        MP_IUNLOCK;
         break;
 
     case REMQTI:
+        MP_ILOCK;                                       /* interlocked (MP) */
         cc = op_remqti (opnd, acc);
+        MP_IUNLOCK;
         break;
 
 /* String instructions */
@@ -3701,13 +3776,21 @@ for (i = val; i < MEMSIZE; i = i + 4)
     mc = mc | M[i >> 2];
 if ((mc != 0) && !get_yn ("Really truncate memory [N]?", FALSE))
     return SCPE_OK;
+#if defined (VAX_MP)
+nM = mp_mem_alloc (uval);                               /* shared with MP=PROCESSES */
+#else
 nM = (uint32 *) calloc (uval >> 2, sizeof (uint32));
+#endif
 if (nM == NULL)
     return SCPE_MEM;
 clim = (uint32)((uval < MEMSIZE)? uval: MEMSIZE);
 for (i = 0; i < clim; i = i + 4)
     nM[i >> 2] = M[i >> 2];
+#if defined (VAX_MP)
+mp_mem_free (M);
+#else
 free (M);
+#endif
 M = nM;
 MEMSIZE = uval; 
 #if defined (VAX_820)
@@ -4203,6 +4286,9 @@ if (dptr->modifiers) {
     fprintf (st, "\n");
     }
 cpu_model_help (st, dptr, uptr, flag, cptr);
+#if defined (VAX_MP)
+mp_help (st);
+#endif
 fprintf (st, "CPU options include the treatment of the HALT instruction.\n\n");
 fprintf (st, "   sim> SET CPU SIMHALT                 kernel HALT returns to simulator\n");
 fprintf (st, "   sim> SET CPU CONHALT                 kernel HALT returns to boot ROM console\n\n");
