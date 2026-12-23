@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax6000_kdm70/README.txt  v2 (v2: tape.ini, tape90.ini, tqtb.ini: the tape side)
+open-simh-extended/tests/vax6000_kdm70/README.txt  v3 (v3: noxbi.ini, an XMI-only system, known issue 236; v2: tape.ini, tape90.ini, tqtb.ini: the tape side)
 
 KDM70 XMI disk controller on the vax6000 (docs/VAX6000_KDM70_design.md).
 All tests need VMS V5.5's VMB.EXE (SET CPU VMB=file) and a copy of a
@@ -22,9 +22,13 @@ VMS V5.5 system disk; the paths in the files are workspace copies
   vax6000 tqtb.ini        KDMT (MUA0), TQ (MUB0) and the KLESI-B TB (MUC0)
                           in one VMS: INITIALIZE, BACKUP/VERIFY,
                           BACKUP/LIST on each, SHUTDOWN
+  vax6000 noxbi.ini       boot.ini without any VAXBI: KDB and UBA disabled,
+                          SET XBI DISABLED (no DWMBA in the XMI); VMS V5.5
+                          boots, SHOW/ADAPTER without VAXBI adapters,
+                          SHUTDOWN (2026-12-23: passed)
   The tape tests write their tapes to /tmp/kt (create it first).
 
 Expected: "*** SHUTDOWN COMPLETE seen ***" (boot, data, save2, tape,
-tape90, tqtb) and
+tape90, tqtb, noxbi) and
 "*** SAVED ***" (save1); data.ini also shows "Number of difference
 records found: 0" and IDEST 20002 for both KDM70s.

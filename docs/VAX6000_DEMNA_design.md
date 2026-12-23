@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/VAX6000_DEMNA_design.md  v1, 2026-12-23 (v1: facts from VMS V5.5 EXDRIVER (section 5), the simulated DEMNA (device EX, VAX/vax_demna.c, section 6), decisions, first tests with LAT; v0: start: sources, TM facts, plan) -->
-# VAX 6000: the DEMNA (DEC LANcontroller 400) XMI Ethernet adapter (design, v1)
+<!-- open-simh-extended/docs/VAX6000_DEMNA_design.md  v2, 2026-12-23 (v2: up to six DEMNAs, EX and EXB-EXF (section 7); v1: facts from VMS V5.5 EXDRIVER (section 5), the simulated DEMNA (device EX, VAX/vax_demna.c, section 6), decisions, first tests with LAT; v0: start: sources, TM facts, plan) -->
+# VAX 6000: the DEMNA (DEC LANcontroller 400) XMI Ethernet adapter (design, v2)
 
 Ulli asked on 2026-12-23: "Please add the tape side to the KDM70 next,
 and then start the DMNA!"  The KDM70 tape side is done (VAX6000_KDM70_
@@ -194,7 +194,7 @@ XPUD value; the names of commands 1 and 3; flag 80 of USTART taken as
 port's; counters returned as zero; interrupts after every batch of
 released entries (VMS writes XPD2 and gets no more); maintenance
 commands answered with error 1; no MOP/802 TEST handled by the port; no
-error interrupts; one DEMNA.
+error interrupts; one DEMNA (v2: up to six, section 7).
 
 **Tests (2026-12-23):** VMS V5.5 on a 6210 (KDM70 system disk): SYSGEN
 SHOW/ADAPTER "XMI - NI adapter (DEMNA)", EXA0; LAT started: port
@@ -205,3 +205,35 @@ and its announcements, and SET HOST/LAT X6000 from the MicroVAX connects
 through the DEMNA: login as SYSTEM on LTA5003:, DCL commands and a
 DIRECTORY listing over the session (tests/vax6000_demna).  Code: vax6000
 ce61faf, patch 43 v12; known issue 235.
+
+## 7. More than one DEMNA (v2)
+
+Ulli: "Add all allowed DEMNAs, please!".  EK-600EB-IN-002 (VAX 6000
+Series Installation Guide) table 3-3 allows up to 6 DEMNAs, one XMI slot
+each; EK-DEMNA-IN-001 names the slots a DEMNA may use in a VAX 6000:
+1-4 and B-E.  No per-model limit is given (the 6200 manuals predate the
+DEMNA), so every VAX 6000 model gets six.
+
+- **Devices:** EX, EXB, EXC, EXD, EXE, EXF (`VAX/vax_demna.c`, one context
+  per DEMNA; `ex_devs[6]` in `VAX/vax6000_syslist.c`).  Default nodes E,
+  C, B, 4, 3, 2; only EX is enabled at first.
+- **Rules:** SET dev NODE refuses nodes other than 1-4 and B-E; two
+  DEMNAs at one node are refused at RESET/BOOT with both names ("EXB and
+  EXC: both DEMNAs at XMI node C"); a node used by another module (CPU,
+  memory, DWMBA, KDM70) is refused by the XMI node table as before.
+- **Interrupts:** the DEMNA at the lowest XMI node with a request at the
+  level is acknowledged first (as the KDM70s).
+- **VMS naming:** VMS V5.5 names the DEMNAs EXA0, EXB0, ... in XMI node
+  order, not by SIMH name: with EX at E and EXB at C, VMS's EXA0 is SIMH
+  EXB.  LAT$STARTUP's link uses EXA0; more links with LATCP CREATE LINK
+  name/DEVICE=EXn0.
+- **Tests (2026-12-23):** tests/vax6000_demna two.ini (EX at E unlinked,
+  EXB at C linked to the MicroVAX 3900: EXA0 and EXB0 online, LAT over
+  SIMH EXB, login on LTA5004:) and six.ini (all six on a 6210 booted from
+  the KDB50: EXA0-EXF0 online; LATCP links on EXE0 and EXF0 both On, both
+  ports started; the MicroVAX logs in over EXF0 = SIMH EX, DIRECTORY
+  "Total of 33 files", logout; counters without errors).  Console: SET
+  EXB NODE=7 refused, SHOW XMI lists the DEMNA nodes, SAVE/RESTORE keeps
+  nodes and Ethernet addresses.
+- **Code:** vax6000 01fe0d2, integration 2b28fdc (README v24); patch 43
+  v13; known issue 235.
