@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/VAX6000_DEMNA_design.md  v0, 2026-12-23 (v0: start of the DEMNA work: sources, facts from EK-DEMNA-TM-001 chapters 2 and 4 so far, what is missing, the plan; nothing implemented yet) -->
-# VAX 6000: the DEMNA (DEC LANcontroller 400) XMI Ethernet adapter (design, v0)
+<!-- open-simh-extended/docs/VAX6000_DEMNA_design.md  v1, 2026-12-23 (v1: facts from VMS V5.5 EXDRIVER (section 5), the simulated DEMNA (device EX, VAX/vax_demna.c, section 6), decisions, first tests with LAT; v0: start: sources, TM facts, plan) -->
+# VAX 6000: the DEMNA (DEC LANcontroller 400) XMI Ethernet adapter (design, v1)
 
 Ulli asked on 2026-12-23: "Please add the tape side to the KDM70 next,
 and then start the DMNA!"  The KDM70 tape side is done (VAX6000_KDM70_
@@ -118,3 +118,88 @@ system and global page tables in the PDB), 40-bit physical, dual-segment
 
 The VAX 6000 DEBNA (`vax_debna.c`) is the nearest existing pattern for
 the Ethernet side (sim_ether, MAC address, filters).
+
+## 5. Facts from VMS V5.5 EXDRIVER (v1)
+
+EXDRIVER is a LAN-architecture driver (the LAN common code supplies the
+frame handling).  What it does with the DEMNA:
+
+- **Controller init:** reads XDEV (and compares the revision with 0604:
+  older firmware loses a capability bit), checks XBER (STF), waits for
+  XPST state 1 (uninitialized) polling with 1 ms delays, takes the
+  default MAC address from XPD1 (bytes 0-3) and XPD2 <15:0> (bytes 4-5),
+  allocates one page for the PDB and two pages each for the rings.
+- **Node halt/restart:** XBER = NHALT (2000 0000) and at once 0, then it
+  waits for XPST state 1.
+- **Port init:** PDB cleared, then: byte +0 = 1E (decimal 30: 30-bit
+  virtual addresses; 22 = 34 when a system flag is set), +4 command ring
+  (system virtual address), word +A = 20 (command entry size 32 bytes),
+  +C receive ring (system virtual), +14 SLR, +18 SBR (physical), +20 the
+  global page table's system virtual address, +24 host interrupt data:
+  <15:0> = ADP vector base + 40 with level 1 (IPL 15), <31:16> = the
+  primary CPU's mask; +28 (error interrupts) left 0; +2C the address of
+  its UBUA counter, word +32 = 8.  XPD2 = 0, XPD1 = the PDB's physical
+  address, then a write of 0 to XPCI.
+- **Rings:** 32 command entries of 32 bytes and 64 receive entries of 16
+  bytes; byte 3 bit 7 set = owned by the host (all set at init; the
+  driver clears it to give an entry to the port).  Command entry: byte 0
+  user index, byte 1 number of buffer segments, byte 2 error code, byte 3
+  flags (bit 5 port command, bit 4 segment addresses are PTE addresses
+  with a byte offset; bit 6 error), +4 the driver's (its request block),
+  segments from +8: address, word byte offset, word length.  Receive
+  entry: word 0 length, byte 2 user index, byte 3 flags (bit 6 error),
+  +4 buffer address (no length set by VMS), +C the driver's.
+- **Poll:** a write of 0 to XPCP after each command ring entry; after
+  processing both rings (receive ring first, then command ring) the
+  driver writes its ring release count (starting at -1) to XPD2.
+- **Interrupt:** if XPST is not state 2 the port is reset (node halt);
+  else both rings are processed.
+- **Port commands** (first longword of the buffer): 1 (8 bytes; data
+  word C8, bytes 1, FF: taken as SYSID), 2 (40 bytes, +4 the system time,
+  +14 the address to use, +30 flags: PARAM), 3 (D4 bytes, counters as
+  quadwords from +C added to the driver's totals: RCCNTR, read and clear),
+  7 USTART, 8 UCHANGE (42 bytes: +4 protocol type in wire order, or SAP
+  AA with the SNAP protocol ID at +38, or another SAP with group SAPs at
+  +3E; +7 flags: 10 802 user, 04 SNAP or class, 02 padding, 80 multicast
+  list not used, 08; +E the maximum size; +10 number of multicast
+  addresses, +14 up to 6 of them), 9 USTOP (4 bytes; user index in the
+  ring entry).  Error codes VMS knows: 1, 5, 6, 7, 8.
+- **Start-up sequence:** XPCI, interrupt with state 2 (qualifier 5 =
+  EEPROM invalid: "The firmware in your DEC LANcontroller 400 needs to be
+  updated"), PARAM, SYSID, USTART of user 0 (an empty filter: the unknown
+  user), then the users of the LAN clients.
+- **Receive length:** VMS's LAN code takes 4 bytes (the CRC) off the
+  length in the receive entry (found with LAT: messages arrived 4 bytes
+  short until the CRC was included).
+
+## 6. The simulated DEMNA (v1)
+
+Device EX, `VAX/vax_demna.c`, VAX 6000 only; XMI node E by default
+(SET EX NODE=n); XDEV 060A 0C03; the registers of section 2; XPUD FFFF
+0000.  Port reset at power-up, NRST and NHALT: state 1 with the MAC
+address in XPD1/XPD2.  XPCI reads the PDB (30/34: system virtual
+addresses through the SPT; other modes taken as physical), XPCP polls
+the command ring (in a unit service), XPCS shuts down, XPD2 compares the
+ring release count.  Port interrupts (XMI INTR to the CPUs and at the
+level of the PDB's interrupt data, vector from it) on state changes,
+after released ring entries and on a release count mismatch.  Commands
+of section 5; transmit gathers the segments (PTE mode too); receive
+through sim_ether with the CRC, per-user filters in software (type,
+SAP/SNAP, multicast list or all multicasts), user 0 with an empty filter
+as the unknown user; up to 64 frames wait for receive entries.
+
+**Decisions (Claude, for review):** default node E; XDEV revision 060A;
+XPUD value; the names of commands 1 and 3; flag 80 of USTART taken as
+"all multicasts"; a transmit frame with a zero source address gets the
+port's; counters returned as zero; interrupts after every batch of
+released entries (VMS writes XPD2 and gets no more); maintenance
+commands answered with error 1; no MOP/802 TEST handled by the port; no
+error interrupts; one DEMNA.
+
+**Tests (2026-12-23):** VMS V5.5 on a 6210 (KDM70 system disk): SYSGEN
+SHOW/ADAPTER "XMI - NI adapter (DEMNA)", EXA0; LAT started: port
+initialization, PARAM, SYSID, USTART 0 and LAT's user (type 60-04, 3
+multicasts), transmits; a MicroVAX 3900 (XQ) with the same disk (other
+SCSSYSTEMID) on a UDP link (`attach ex udp:...`) sees the X6000 service
+and its announcements, and SET HOST/LAT X6000 from the MicroVAX connects
+through the DEMNA (session established, the X6000 banner shown).
