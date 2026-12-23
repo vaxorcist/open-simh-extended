@@ -40,6 +40,8 @@
 
    Modification history:
 
+   23-Dec-26    Ulli    Byte writes: MP_MERGE (atomic while CPU processes
+                        run, vax_mp.h)
    21-Dec-26    Ulli    bi_mem_wl: write one longword of physical memory
    15-Nov-26    Ulli/Claude  First version (moved from vax_dmb.c)
 */
@@ -248,7 +250,7 @@ for (i = 0; i < n; i++) {
     if (wr) {
         int32 sc = (pa & 3) << 3;
 
-        M[pa >> 2] = (M[pa >> 2] & ~(0xFFu << sc)) | ((uint32)buf[i] << sc);
+        MP_MERGE (&M[pa >> 2], 0xFFu << sc, (uint32)buf[i] << sc);
         }
     else
         buf[i] = (uint8)(M[pa >> 2] >> ((pa & 3) << 3));

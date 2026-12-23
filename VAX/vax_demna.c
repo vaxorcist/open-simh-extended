@@ -26,6 +26,7 @@
    ex           DEMNA (DEC LANcontroller 400), XMI Ethernet adapters
                 (EX, EXB, EXC, EXD, EXE, EXF)
 
+   23-Dec-2026  Ulli    ex_wrb: MP_MERGE (atomic while CPU processes run)
    23-Dec-2026  Ulli    Up to six DEMNAs (EX, EXB, EXC, EXD, EXE, EXF; EK-600EB-IN-002
                         table 3-3), XMI nodes 1-4 or B-E (EK-DEMNA-IN-001)
    23-Dec-2026  Ulli    First version (docs/VAX6000_DEMNA_design.md v1)
@@ -435,7 +436,7 @@ int32 sc = (pa & 3) << 3;
 
 if (!ADDR_IS_MEM (pa))
     return FALSE;
-M[pa >> 2] = (M[pa >> 2] & ~(0xFFu << sc)) | ((uint32) b << sc);
+MP_MERGE (&M[pa >> 2], 0xFFu << sc, (uint32) b << sc);
 return TRUE;
 }
 

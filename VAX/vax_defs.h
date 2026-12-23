@@ -26,6 +26,7 @@
    The author gratefully acknowledges the help of Stephen Shirron, Antonio
    Carlini, and Kevin Peterson in providing specifications for the Qbus VAX's
 
+   23-Dec-26    Ulli    vax_mp.h (CPU processes of the VAX_MP systems)
    22-Dec-26    Ulli    VAX vector instructions: opcodes MFVP..VSMERGE and
                         SCB_VPDIS/ABORT_VPDIS (vector processor disabled
                         fault, SCB 68) for the VAX 6000-400's FV64A
@@ -1084,5 +1085,7 @@ extern int32 int_req[IPL_HLVL];                         /* intr, IPL 14-17 */
 extern uint32 *M;                                       /* Memory */
 extern DEVICE cpu_dev;                                  /* CPU */
 extern UNIT cpu_unit;                                   /* CPU */
+
+#include "vax_mp.h"                                     /* CPU processes (VAX_MP) */
 
 #endif                                                  /* _VAX_DEFS_H */
