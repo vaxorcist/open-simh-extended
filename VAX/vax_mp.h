@@ -23,6 +23,9 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   23-Dec-2026  Ulli    mp_register_state_part, mp_register_abort_state_cpu,
+                        model hooks mp_io_local, mp_publish, mp_call,
+                        MP_CALL (VAX 6000)
    23-Dec-2026  Ulli    Step S3 and the shared part of S6-S8: the I/O
                         mailbox (MP_READIO ... MP_WRITEREGU, mp_ipr_rd,
                         mp_ipr_wr), shared interrupt flags (mp_share),
@@ -86,6 +89,9 @@ t_bool mp_route_check (const char *what, int32 cpu);    /* primary: CPU n is in 
 void mp_register_state (void *base, size_t elem_size);  /* per-CPU state the CPU
                                                            process hands back: element
                                                            n of an array */
+void mp_register_state_part (void *base, size_t stride, size_t size);
+                                                        /* the same for size bytes at
+                                                           base + n * stride */
 void mp_share (void **pptr, void *home, size_t size);   /* *pptr points to home; while
                                                            CPU processes run, to a
                                                            copy all processes share */
@@ -93,6 +99,17 @@ void mp_register_unit (UNIT *uptr, int32 cpu);          /* a timer unit of CPU c
                                                            runs in that CPU's process */
 void mp_register_abort_state (void *ptr, size_t size);  /* model state a failed access
                                                            sets for the machine check */
+void mp_register_abort_state_cpu (void *base, size_t stride, size_t size);
+                                                        /* the same, per CPU (element n
+                                                           of an array) */
+extern int32 (*mp_io_local)(int32 op, uint32 pa);       /* model: an I/O access the CPU
+                                                           process does itself (its own
+                                                           private hardware) */
+extern void (*mp_publish)(void);                        /* model: primary, at its turn
+                                                           ends (interrupt levels for
+                                                           the CPU processes) */
+extern int32 (*mp_call)(int32 a, int32 b);              /* model: an MP_CALL request
+                                                           (e.g. an IDENT), primary */
 
 /* The I/O mailbox: in a CPU process every access to I/O space and to the
    IPRs the model names (MP_IPR_REMOTE) is carried out by the primary,
@@ -109,6 +126,7 @@ void mp_register_abort_state (void *ptr, size_t size);  /* model state a failed 
 #define MP_WREGU        8
 #define MP_RIPR         9
 #define MP_WIPR         10
+#define MP_CALL         11
 
 int32 mp_io (int32 op, int32 a, int32 val, int32 lnt);
 t_bool mp_child_halt_req (int32 *code);                 /* CPU process: the primary asks
