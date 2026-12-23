@@ -23,8 +23,11 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
-   ex           DEMNA (DEC LANcontroller 400), XMI Ethernet adapter
+   ex           DEMNA (DEC LANcontroller 400), XMI Ethernet adapters
+                (EX, EXB, EXC, EXD, EXE, EXF)
 
+   23-Dec-2026  Ulli    Up to six DEMNAs (EX, EXB, EXC, EXD, EXE, EXF; EK-600EB-IN-002
+                        table 3-3), XMI nodes 1-4 or B-E (EK-DEMNA-IN-001)
    23-Dec-2026  Ulli    First version (docs/VAX6000_DEMNA_design.md v1)
 
    The DEMNA is one XMI node (device type 0C03) with a ring-based port:
@@ -101,8 +104,8 @@
                                                            for more than 0604) */
 #define EX_XPUD         0xFFFF0000                      /* self-test complete, all
                                                            tests passed (chosen) */
-#define EX_DEF_NODE     0xE                             /* (decided by Claude: free
-                                                           unless VAXBI 1 is used) */
+#define EX_NUM          6                               /* up to six DEMNAs in a VAX
+                                                           6000 (EK-600EB-IN-002 table 3-3) */
 #define EX_XBER_IMPL    (XBER_NRST | XBER_NHALT | XBER_STF | XBER_ETF | XBER_CMDR_ERRS)
 
 /* Port states (XPST <7:0>) and state qualifiers (<31:8>) */
@@ -205,32 +208,90 @@ typedef struct {
     uint8       msg[ETH_FRAME_SIZE];
     } EX_FRAME;
 
-/* State */
+/* State: one context per DEMNA; the code uses the current one (exc)
+   through the ex_xxx names below */
 
-static XMI_NODE ex_xn;
-static uint32 ex_xpd1, ex_xpd2, ex_xpst, ex_xcomm;
-static uint32 ex_pdb;                                   /* PDB physical address */
-static uint32 ex_mode;                                  /* address mode */
-static uint32 ex_cring, ex_rring;                       /* ring addresses */
-static uint32 ex_cesize, ex_ncmd;                       /* command entry size, count */
-static uint32 ex_sbr, ex_slr, ex_gpt;                   /* page tables */
-static uint32 ex_hint;                                  /* host interrupt data */
-static uint32 ex_ci, ex_ri;                             /* next ring entries */
-static uint32 ex_rrc;                                   /* port's ring release counter */
-static t_bool ex_irq;                                   /* port interrupt pending */
-static t_bool ex_poll_req;                              /* XPCP written */
-static int32 ex_node = EX_DEF_NODE;
-static ETH_MAC ex_mac;                                  /* default (ROM) address */
-static ETH_MAC ex_apa;                                  /* address in use */
-static EX_USER ex_user[EX_MAXUSER];
-static uint8 ex_sysid[8];
-static EX_FRAME ex_rq[EX_RQ_MAX];                       /* receive queue */
-static int32 ex_rq_head, ex_rq_cnt;
-static ETH_DEV *ex_eth;
-static ETH_PACK ex_rbuf, ex_wbuf;
-static uint32 ex_cnt_xmt, ex_cnt_rcv, ex_cnt_drop;
-static int32 ex_poll = 100;                             /* receive polls per second */
-static int32 ex_ctime = 20;                             /* command delay (instr.) */
+typedef struct {
+    XMI_NODE    xn;
+    uint32      xpd1, xpd2, xpst, xcomm;
+    uint32      pdb;                                    /* PDB physical address */
+    uint32      mode;                                   /* address mode */
+    uint32      cring, rring;                           /* ring addresses */
+    uint32      cesize, ncmd;                           /* command entry size, count */
+    uint32      sbr, slr, gpt;                          /* page tables */
+    uint32      hint;                                   /* host interrupt data */
+    uint32      ci, ri;                                 /* next ring entries */
+    uint32      rrc;                                    /* port's ring release counter */
+    t_bool      irq;                                    /* port interrupt pending */
+    t_bool      poll_req;                               /* XPCP written */
+    int32       node;
+    ETH_MAC     mac;                                    /* default (ROM) address */
+    ETH_MAC     apa;                                    /* address in use */
+    EX_USER     user[EX_MAXUSER];
+    uint8       sysid[8];
+    EX_FRAME    rq[EX_RQ_MAX];                          /* receive queue */
+    int32       rq_head, rq_cnt;
+    ETH_DEV     *eth;
+    ETH_PACK    rbuf, wbuf;
+    uint32      cnt_xmt, cnt_rcv, cnt_drop;
+    int32       poll;                                   /* receive polls per second */
+    int32       ctime;                                  /* command delay (instr.) */
+    t_bool      mac_set;
+    DEVICE      *dev;
+    UNIT        *unit;
+    } EX_CTX;
+
+/* Default nodes (decided by Claude): the I/O slots 1-4 and B-E from the
+   top, skipping D (the DWMBA of VAXBI 0) */
+
+static EX_CTX ex_ctx[EX_NUM] = {
+    { .node = 0xE, .poll = 100, .ctime = 20 },
+    { .node = 0xC, .poll = 100, .ctime = 20 },
+    { .node = 0xB, .poll = 100, .ctime = 20 },
+    { .node = 0x4, .poll = 100, .ctime = 20 },
+    { .node = 0x3, .poll = 100, .ctime = 20 },
+    { .node = 0x2, .poll = 100, .ctime = 20 }
+    };
+static EX_CTX *exc = &ex_ctx[0];                        /* the current DEMNA */
+
+#define ex_xn           (exc->xn)
+#define ex_xpd1         (exc->xpd1)
+#define ex_xpd2         (exc->xpd2)
+#define ex_xpst         (exc->xpst)
+#define ex_xcomm        (exc->xcomm)
+#define ex_pdb          (exc->pdb)
+#define ex_mode         (exc->mode)
+#define ex_cring        (exc->cring)
+#define ex_rring        (exc->rring)
+#define ex_cesize       (exc->cesize)
+#define ex_ncmd         (exc->ncmd)
+#define ex_sbr          (exc->sbr)
+#define ex_slr          (exc->slr)
+#define ex_gpt          (exc->gpt)
+#define ex_hint         (exc->hint)
+#define ex_ci           (exc->ci)
+#define ex_ri           (exc->ri)
+#define ex_rrc          (exc->rrc)
+#define ex_irq          (exc->irq)
+#define ex_poll_req     (exc->poll_req)
+#define ex_node         (exc->node)
+#define ex_mac          (exc->mac)
+#define ex_apa          (exc->apa)
+#define ex_user         (exc->user)
+#define ex_sysid        (exc->sysid)
+#define ex_rq           (exc->rq)
+#define ex_rq_head      (exc->rq_head)
+#define ex_rq_cnt       (exc->rq_cnt)
+#define ex_eth          (exc->eth)
+#define ex_rbuf         (exc->rbuf)
+#define ex_wbuf         (exc->wbuf)
+#define ex_cnt_xmt      (exc->cnt_xmt)
+#define ex_cnt_rcv      (exc->cnt_rcv)
+#define ex_cnt_drop     (exc->cnt_drop)
+#define ex_poll         (exc->poll)
+#define ex_ctime        (exc->ctime)
+#define ex_dev          (*exc->dev)
+#define ex_unit         (exc->unit)
 
 t_stat ex_reset (DEVICE *dptr);
 t_stat ex_svc (UNIT *uptr);
@@ -252,48 +313,57 @@ static void ex_set_filter (void);
 
 /* Data structures */
 
-UNIT ex_unit[] = {
-    { UDATA (&ex_rsvc, UNIT_ATTABLE | UNIT_IDLE, 0) },   /* receive poll, Ethernet */
-    { UDATA (&ex_svc, UNIT_DIS, 0) }                    /* port work */
+#define EX_UNITS \
+    { { UDATA (&ex_rsvc, UNIT_ATTABLE | UNIT_IDLE, 0) },   /* receive poll, Ethernet */ \
+      { UDATA (&ex_svc, UNIT_DIS, 0) } }                    /* port work */
+
+UNIT ex_units[EX_NUM][2] = {
+    EX_UNITS, EX_UNITS, EX_UNITS, EX_UNITS, EX_UNITS, EX_UNITS
     };
 
-REG ex_regs[] = {
-    { HRDATAD (XPD1,  ex_xpd1,  32, "port data register 1") },
-    { HRDATAD (XPD2,  ex_xpd2,  32, "port data register 2") },
-    { HRDATAD (XPST,  ex_xpst,  32, "port status register") },
-    { HRDATAD (XCOMM, ex_xcomm, 32, "communications register") },
-    { HRDATAD (XBER,  ex_xn.xber, 32, "XMI bus error register") },
-    { HRDATAD (XFADR, ex_xn.xfadr, 32, "XMI failing address register") },
-    { HRDATAD (PDB,   ex_pdb,   32, "port data block (physical)") },
-    { DRDATAD (MODE,  ex_mode,   8, "address mode (30: 30-bit virtual)") },
-    { HRDATAD (CRING, ex_cring, 32, "command ring") },
-    { HRDATAD (RRING, ex_rring, 32, "receive ring") },
-    { HRDATAD (CESIZE, ex_cesize, 8, "command ring entry size") },
-    { HRDATAD (NCMD,  ex_ncmd,   8, "command ring entries") },
-    { HRDATAD (SBR,   ex_sbr,   32, "system page table (physical)") },
-    { HRDATAD (SLR,   ex_slr,   32, "system page table length") },
-    { HRDATAD (GPT,   ex_gpt,   32, "global page table (virtual)") },
-    { HRDATAD (HINT,  ex_hint,  32, "host interrupt data") },
-    { DRDATAD (CI,    ex_ci,     8, "next command ring entry") },
-    { DRDATAD (RI,    ex_ri,     8, "next receive ring entry") },
-    { HRDATAD (RRC,   ex_rrc,   32, "port's ring release counter") },
-    { FLDATAD (IRQ,   ex_irq, 0, "port interrupt pending") },
-    { FLDATAD (POLL,  ex_poll_req, 0, "command ring poll pending") },
-    { HRDATAD (NODE,  ex_node,   4, "XMI node"), REG_HRO },
-    { BRDATAD (MAC,   ex_mac, 16, 8, 6, "default (ROM) address"), REG_HRO },
-    { BRDATAD (APA,   ex_apa, 16, 8, 6, "address in use") },
-    { BRDATAD (SYSID, ex_sysid, 16, 8, 8, "SYSID command data") },
-    { DRDATAD (XMTCNT, ex_cnt_xmt, 32, "frames sent") },
-    { DRDATAD (RCVCNT, ex_cnt_rcv, 32, "frames received") },
-    { DRDATAD (DROPCNT, ex_cnt_drop, 32, "frames dropped (no buffer or user)") },
-    { DRDATAD (POLLRATE, ex_poll, 16, "receive polls per second"), REG_NZ },
-    { DRDATAD (CTIME, ex_ctime, 24, "port command delay (instructions)"), REG_NZ },
+#define EX_REGS(n) \
+    { HRDATAD (XPD1,  ex_ctx[n].xpd1,  32, "port data register 1") }, \
+    { HRDATAD (XPD2,  ex_ctx[n].xpd2,  32, "port data register 2") }, \
+    { HRDATAD (XPST,  ex_ctx[n].xpst,  32, "port status register") }, \
+    { HRDATAD (XCOMM, ex_ctx[n].xcomm, 32, "communications register") }, \
+    { HRDATAD (XBER,  ex_ctx[n].xn.xber, 32, "XMI bus error register") }, \
+    { HRDATAD (XFADR, ex_ctx[n].xn.xfadr, 32, "XMI failing address register") }, \
+    { HRDATAD (PDB,   ex_ctx[n].pdb,   32, "port data block (physical)") }, \
+    { DRDATAD (MODE,  ex_ctx[n].mode,   8, "address mode (30: 30-bit virtual)") }, \
+    { HRDATAD (CRING, ex_ctx[n].cring, 32, "command ring") }, \
+    { HRDATAD (RRING, ex_ctx[n].rring, 32, "receive ring") }, \
+    { HRDATAD (CESIZE, ex_ctx[n].cesize, 8, "command ring entry size") }, \
+    { HRDATAD (NCMD,  ex_ctx[n].ncmd,   8, "command ring entries") }, \
+    { HRDATAD (SBR,   ex_ctx[n].sbr,   32, "system page table (physical)") }, \
+    { HRDATAD (SLR,   ex_ctx[n].slr,   32, "system page table length") }, \
+    { HRDATAD (GPT,   ex_ctx[n].gpt,   32, "global page table (virtual)") }, \
+    { HRDATAD (HINT,  ex_ctx[n].hint,  32, "host interrupt data") }, \
+    { DRDATAD (CI,    ex_ctx[n].ci,     8, "next command ring entry") }, \
+    { DRDATAD (RI,    ex_ctx[n].ri,     8, "next receive ring entry") }, \
+    { HRDATAD (RRC,   ex_ctx[n].rrc,   32, "port's ring release counter") }, \
+    { FLDATAD (IRQ,   ex_ctx[n].irq, 0, "port interrupt pending") }, \
+    { FLDATAD (POLL,  ex_ctx[n].poll_req, 0, "command ring poll pending") }, \
+    { HRDATAD (NODE,  ex_ctx[n].node,   4, "XMI node"), REG_HRO }, \
+    { BRDATAD (MAC,   ex_ctx[n].mac, 16, 8, 6, "default (ROM) address"), REG_HRO }, \
+    { BRDATAD (APA,   ex_ctx[n].apa, 16, 8, 6, "address in use") }, \
+    { BRDATAD (SYSID, ex_ctx[n].sysid, 16, 8, 8, "SYSID command data") }, \
+    { DRDATAD (XMTCNT, ex_ctx[n].cnt_xmt, 32, "frames sent") }, \
+    { DRDATAD (RCVCNT, ex_ctx[n].cnt_rcv, 32, "frames received") }, \
+    { DRDATAD (DROPCNT, ex_ctx[n].cnt_drop, 32, "frames dropped (no buffer or user)") }, \
+    { DRDATAD (POLLRATE, ex_ctx[n].poll, 16, "receive polls per second"), REG_NZ }, \
+    { DRDATAD (CTIME, ex_ctx[n].ctime, 24, "port command delay (instructions)"), REG_NZ }, \
     { NULL }
-    };
+
+REG ex_reg0[] = { EX_REGS (0) };
+REG ex_reg1[] = { EX_REGS (1) };
+REG ex_reg2[] = { EX_REGS (2) };
+REG ex_reg3[] = { EX_REGS (3) };
+REG ex_reg4[] = { EX_REGS (4) };
+REG ex_reg5[] = { EX_REGS (5) };
 
 MTAB ex_mod[] = {
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "NODE", "NODE=n",
-      &ex_set_node, &ex_show_node, NULL, "XMI node (1-E, default E)" },
+      &ex_set_node, &ex_show_node, NULL, "XMI node (1-4 or B-E)" },
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "MAC", "MAC=xx:xx:xx:xx:xx:xx",
       &ex_set_mac, &ex_show_mac, NULL, "Ethernet hardware address" },
     { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "PORT", NULL,
@@ -316,15 +386,38 @@ DEBTAB ex_debug[] = {
     { NULL }
     };
 
-DEVICE ex_dev = {
-    "EX", ex_unit, ex_regs, ex_mod,
-    2, 16, 32, 1, 16, 8,
-    NULL, NULL, &ex_reset,
-    NULL, &ex_attach, &ex_detach,
-    NULL, DEV_DISABLE | DEV_DIS | DEV_DEBUG | DEV_ETHER,
-    0, ex_debug, NULL, NULL, &ex_help, NULL, NULL,
-    &ex_description
+#define EX_DEV(nm, n) \
+    { nm, ex_units[n], ex_reg##n, ex_mod, \
+      2, 16, 32, 1, 16, 8, \
+      NULL, NULL, &ex_reset, \
+      NULL, &ex_attach, &ex_detach, \
+      NULL, DEV_DISABLE | DEV_DIS | DEV_DEBUG | DEV_ETHER, \
+      0, ex_debug, NULL, NULL, &ex_help, NULL, NULL, \
+      &ex_description }
+
+DEVICE ex_devs[EX_NUM] = {
+    EX_DEV ("EX",  0),
+    EX_DEV ("EXB", 1),
+    EX_DEV ("EXC", 2),
+    EX_DEV ("EXD", 3),
+    EX_DEV ("EXE", 4),
+    EX_DEV ("EXF", 5)
     };
+
+/* The context of a unit (up7, set at the first reset) */
+
+static EX_CTX *ex_uctx (UNIT *uptr)
+{
+int32 k;
+
+if (uptr->up7 == NULL) {                                /* (before any reset) */
+    for (k = 0; k < EX_NUM; k++) {
+        if ((uptr >= &ex_units[k][0]) && (uptr < &ex_units[k][2]))
+            return &ex_ctx[k];
+        }
+    }
+return (EX_CTX *) uptr->up7;
+}
 
 /* Host memory: physical bytes */
 
@@ -458,17 +551,35 @@ if (!ex_irq) {
     }                                                   /* look at it) */
 }
 
-int32 ex_int_levels (int32 cpu)
+static int32 ex_ctx_levels (EX_CTX *c, int32 cpu)
 {
-if (!ex_irq || (ex_dev.flags & DEV_DIS) || !((ex_hint >> (16 + cpu)) & 1))
+if (!c->irq || (c->dev == NULL) || (c->dev->flags & DEV_DIS) ||
+    !((c->hint >> (16 + cpu)) & 1))
     return 0;
-return 1 << (ex_hint & 3);
+return 1 << (c->hint & 3);
 }
 
-int32 ex_vector (int32 cpu, int32 l)
+int32 ex_int_levels (int32 cpu)                         /* all DEMNAs */
 {
-if ((ex_int_levels (cpu) & (1 << l)) == 0)
+int32 k, l = 0;
+
+for (k = 0; k < EX_NUM; k++)
+    l |= ex_ctx_levels (&ex_ctx[k], cpu);
+return l;
+}
+
+int32 ex_vector (int32 cpu, int32 l)                    /* the DEMNA at the lowest */
+{                                                       /* node answers first */
+int32 k, best = -1;
+
+for (k = 0; k < EX_NUM; k++) {
+    if ((ex_ctx_levels (&ex_ctx[k], cpu) & (1 << l)) &&
+        ((best < 0) || (ex_ctx[k].node < ex_ctx[best].node)))
+        best = k;
+    }
+if (best < 0)
     return 0;                                           /* passive release */
+exc = &ex_ctx[best];
 ex_irq = FALSE;
 sim_debug (DBG_INT, &ex_dev, "interrupt acknowledge (CPU %X), vector %03X\n",
            cpu, ex_hint & 0xFFFC);
@@ -830,6 +941,7 @@ if (n)
 
 t_stat ex_svc (UNIT *uptr)
 {
+exc = ex_uctx (uptr);
 if (ex_poll_req) {
     ex_poll_req = FALSE;
     ex_cmd_ring ();
@@ -842,6 +954,7 @@ return SCPE_OK;
 
 t_stat ex_rsvc (UNIT *uptr)
 {
+exc = ex_uctx (uptr);
 if (ex_eth) {
     while (eth_read (ex_eth, &ex_rbuf, NULL) > 0) {
         EX_FRAME *fr;
@@ -877,6 +990,7 @@ return SCPE_OK;
 
 static t_bool ex_xmi_rd (XMI_NODE *xn, uint32 ofs, uint32 *val)
 {
+exc = (EX_CTX *) xn->ctx;
 switch (ofs) {
     case EXR_XCOMM:
         *val = ex_xcomm;
@@ -906,6 +1020,8 @@ return TRUE;
 static t_bool ex_xmi_wr (XMI_NODE *xn, uint32 ofs, uint32 val, int32 lnt)
 {
 uint32 vmask = xmi_wr_vmask;
+
+exc = (EX_CTX *) xn->ctx;
 
 sim_debug (DBG_REG, &ex_dev, "ex_wr (+%03X, mask %08X) = %08X\n", ofs, vmask, val);
 switch (ofs) {
@@ -949,6 +1065,7 @@ return TRUE;
 
 static void ex_xmi_ctl (XMI_NODE *xn, uint32 bit)
 {
+exc = (EX_CTX *) xn->ctx;
 if (bit == XBER_NRST) {
     ex_xn.xber = ex_xn.xber & XBER_NHALT;
     ex_xn.xfadr = 0;
@@ -960,7 +1077,7 @@ else if (bit == XBER_NHALT)                             /* (VMS clears it again 
 
 static void ex_xn_init (void)
 {
-ex_xn.name = "DEMNA";
+ex_xn.name = "DEMNA";                                   /* (node names are DEC's) */
 ex_xn.dev = &ex_dev;
 ex_xn.xdev = ((uint32) EX_XDEV_REV << 16) | EX_XDEV_TYPE;
 ex_xn.xber_impl = EX_XBER_IMPL;
@@ -969,7 +1086,7 @@ ex_xn.rd = &ex_xmi_rd;
 ex_xn.wr = &ex_xmi_wr;
 ex_xn.ctl = &ex_xmi_ctl;
 ex_xn.nses = NULL;
-ex_xn.ctx = NULL;
+ex_xn.ctx = exc;
 }
 
 /* Into the XMI node table (the system's build_dib_tab) */
@@ -977,13 +1094,27 @@ ex_xn.ctx = NULL;
 t_stat ex_build_tab (void)
 {
 t_stat r;
+int32 k, j;
 
-if (ex_dev.flags & DEV_DIS)
-    return SCPE_OK;
-if (ex_xn.rd == NULL)
-    ex_xn_init ();
-if ((r = xmi_add_node (&ex_xn, ex_node)) != SCPE_OK)
-    return sim_messagef (r, "EX: the DEMNA needs XMI node %X (SET EX NODE=n)\n", ex_node);
+for (k = 0; k < EX_NUM; k++) {                          /* two DEMNAs at one node */
+    for (j = k + 1; j < EX_NUM; j++) {
+        if ((ex_ctx[k].dev != NULL) && (ex_ctx[j].dev != NULL) &&
+            !(ex_ctx[k].dev->flags & DEV_DIS) && !(ex_ctx[j].dev->flags & DEV_DIS) &&
+            (ex_ctx[k].node == ex_ctx[j].node))
+            return sim_messagef (SCPE_STOP, "%s and %s: both DEMNAs at XMI node %X\n",
+                                 ex_ctx[k].dev->name, ex_ctx[j].dev->name, ex_ctx[k].node);
+        }
+    }
+for (k = 0; k < EX_NUM; k++) {
+    exc = &ex_ctx[k];
+    if ((exc->dev == NULL) || (ex_dev.flags & DEV_DIS))
+        continue;
+    if (ex_xn.rd == NULL)
+        ex_xn_init ();
+    if ((r = xmi_add_node (&ex_xn, ex_node)) != SCPE_OK)
+        return sim_messagef (r, "%s: the DEMNA needs XMI node %X (SET %s NODE=n)\n",
+                             sim_dname (&ex_dev), ex_node, sim_dname (&ex_dev));
+    }
 return SCPE_OK;
 }
 
@@ -991,11 +1122,18 @@ return SCPE_OK;
 
 t_stat ex_reset (DEVICE *dptr)
 {
-static t_bool mac_set = FALSE;
+int32 k = (int32) (dptr - ex_devs);
 
-if (!mac_set) {                                         /* a DEC address */
+exc = &ex_ctx[k];
+if (exc->dev == NULL) {                                 /* first: tie the units */
+    exc->dev = dptr;
+    exc->unit = ex_units[k];
+    exc->unit[0].up7 = exc;
+    exc->unit[1].up7 = exc;
+    }
+if (!exc->mac_set) {                                    /* a DEC address */
     eth_mac_scan_ex (ex_mac, "08:00:2B:00:00:00/24", &ex_unit[0]);
-    mac_set = TRUE;
+    exc->mac_set = TRUE;
     }
 ex_xn_init ();
 ex_xn.xber = 0;
@@ -1014,6 +1152,8 @@ t_stat ex_attach (UNIT *uptr, CONST char *cptr)
 {
 t_stat r;
 char *tptr;
+
+exc = ex_uctx (uptr);
 
 if (uptr != &ex_unit[0])
     return SCPE_NOATT;
@@ -1046,6 +1186,7 @@ return SCPE_OK;
 
 t_stat ex_detach (UNIT *uptr)
 {
+exc = ex_uctx (uptr);
 if (!(uptr->flags & UNIT_ATT))
     return SCPE_OK;
 sim_cancel (uptr);
@@ -1065,17 +1206,21 @@ static t_stat ex_set_node (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 t_stat r;
 int32 n;
 
+exc = ex_uctx (uptr);
+
 if ((cptr == NULL) || (*cptr == 0))
-    return sim_messagef (SCPE_ARG, "EX: NODE=n expected (XMI node 1-E)\n");
+    return sim_messagef (SCPE_ARG, "%s: NODE=n expected (XMI node 1-4 or B-E)\n", sim_dname (&ex_dev));
 n = (int32) get_uint (cptr, 16, XMI_NODE_MAX, &r);
-if ((r != SCPE_OK) || (n < XMI_NODE_MIN))
-    return sim_messagef (SCPE_ARG, "EX: the XMI node is 1 to E\n");
+if ((r != SCPE_OK) || (n < XMI_NODE_MIN) || ((n > 4) && (n < 0xB)))  /* EK-DEMNA-IN-001: */
+    return sim_messagef (SCPE_ARG, "%s: a DEMNA goes in XMI slot 1-4 or B-E\n",  /* slots 1-4, B-E */
+                         sim_dname (&ex_dev));
 ex_node = n;
 return SCPE_OK;
 }
 
 static t_stat ex_show_node (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
+exc = ex_uctx (uptr);
 fprintf (st, "node=%X", ex_node);
 return SCPE_OK;
 }
@@ -1084,10 +1229,12 @@ static t_stat ex_set_mac (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
 t_stat r;
 
+exc = ex_uctx (uptr);
+
 if (cptr == NULL)
     return SCPE_ARG;
 if (ex_unit[0].flags & UNIT_ATT)
-    return sim_messagef (SCPE_ALATT, "EX: detach first\n");
+    return sim_messagef (SCPE_ALATT, "%s: detach first\n", sim_dname (&ex_dev));
 r = eth_mac_scan_ex (ex_mac, cptr, uptr);
 if (r == SCPE_OK) {
     memcpy (ex_apa, ex_mac, sizeof (ETH_MAC));
@@ -1101,6 +1248,8 @@ static t_stat ex_show_mac (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
 char buf[32];
 
+exc = ex_uctx (uptr);
+
 eth_mac_fmt (ex_mac, buf);
 fprintf (st, "MAC=%s", buf);
 return SCPE_OK;
@@ -1109,8 +1258,11 @@ return SCPE_OK;
 static t_stat ex_show_port (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
 static const char *sn[] = { "resetting", "uninitialized", "initialized" };
-uint32 s = ex_xpst & 0xFF;
+uint32 s;
 int32 i;
+
+exc = ex_uctx (uptr);
+s = ex_xpst & 0xFF;
 
 fprintf (st, "port %s (XPST %08X)", (s < 3) ? sn[s] : "?", ex_xpst);
 if (s == PST_INIT) {
@@ -1132,18 +1284,24 @@ return SCPE_OK;
 
 static t_stat ex_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 {
-fprintf (st, "DEMNA (DEC LANcontroller 400) XMI Ethernet Adapter (EX)\n\n");
-fprintf (st, "The DEMNA is an XMI node (device type 0C03) with a ring-based port.  It is\n");
-fprintf (st, "disabled by default; its default XMI node is E:\n\n");
+fprintf (st, "DEMNA (DEC LANcontroller 400) XMI Ethernet Adapters (EX, EXB-EXF)\n\n");
+fprintf (st, "The DEMNA is an XMI node (device type 0C03) with a ring-based port.  A VAX\n");
+fprintf (st, "6000 takes up to six (EX, EXB, EXC, EXD, EXE, EXF), each in an XMI I/O\n");
+fprintf (st, "slot 1-4 or B-E.  They are disabled by default; their default nodes are E,\n");
+fprintf (st, "C, B, 4, 3 and 2 (slots that CPUs, memory, KDM70s or DWMBAs may also\n");
+fprintf (st, "need: SET dev NODE=n where two would meet):\n\n");
 fprintf (st, "   sim> SET EX ENABLED\n");
-fprintf (st, "   sim> SET EX NODE=E        (XMI node 1-E)\n");
-fprintf (st, "   sim> ATTACH EX eth0       (or udp:port:host:port, nat:, ...)\n\n");
-fprintf (st, "VMS V5.5 names it EXA0.  The port commands VMS uses are simulated\n");
-fprintf (st, "(SYSID, PARAM, read and clear counters, USTART, UCHANGE, USTOP), with\n");
-fprintf (st, "transmit and receive; the users are told apart by protocol type, SAP or\n");
-fprintf (st, "SNAP protocol ID and their multicast addresses.  Not simulated: the\n");
+fprintf (st, "   sim> ATTACH EX eth0       (or udp:port:host:port, nat:, ...)\n");
+fprintf (st, "   sim> SET EXB ENABLED\n");
+fprintf (st, "   sim> SET EXB NODE=C\n");
+fprintf (st, "   sim> ATTACH EXB udp:47003:localhost:47004\n\n");
+fprintf (st, "Each has its own MAC address (SET dev MAC=...).  VMS V5.5 names them EXA0,\n");
+fprintf (st, "EXB0, ... in the order of their XMI nodes.  The port commands VMS uses are\n");
+fprintf (st, "simulated (SYSID, PARAM, read and clear counters, USTART, UCHANGE, USTOP),\n");
+fprintf (st, "with transmit and receive; the users are told apart by protocol type, SAP\n");
+fprintf (st, "or SNAP protocol ID and their multicast addresses.  Not simulated: the\n");
 fprintf (st, "maintenance commands, MOP and 802 TEST/XID answered by the port itself,\n");
-fprintf (st, "the console monitor, error interrupts, BOOT.  SHOW EX PORT shows the\n");
+fprintf (st, "the console monitor, error interrupts, BOOT.  SHOW dev PORT shows the\n");
 fprintf (st, "port state, rings and users.\n\n");
 fprint_set_help (st, dptr);
 fprint_show_help (st, dptr);
