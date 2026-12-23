@@ -26,6 +26,20 @@
    mp           CPU processes of the multiprocessor VAXen (VAX 8300, VAX
                 8800 family, VAX 6000)
 
+   23-Dec-2026  Ulli    Per-CPU parts of structures in the hand-over and
+                        the abort state (mp_register_state_part,
+                        mp_register_abort_state_cpu); model hooks
+                        mp_io_local, mp_publish, mp_call (MP_CALL); the
+                        translation buffers are invalidated at the end of
+                        a run instead of handed over (they did not fit:
+                        64 KB per CPU), an oversized registration is
+                        refused; the halt note carries the PSL; console
+                        deposits and a start that a halted CPU process
+                        did not take before the run ended go into its
+                        state at the end of the run (VAX 6400: D/G and
+                        START came in different runs, the secondaries
+                        started with SP 0); debug output of a CPU process
+                        to a file of its own (<debug file>-cpuN)
    23-Dec-2026  Ulli    Step S3 and the shared part of S6-S8: the I/O
                         mailbox, shared interrupt flags (mp_share), timer
                         units of the secondaries (mp_register_unit), the
@@ -109,6 +123,8 @@
 
 #define MP_MAGIC        0x564D5031                      /* "VMP1" */
 #define MP_STATE_SIZE   (64 * 1024)                     /* per-CPU state hand-over */
+                                                        /* (registrations beyond it
+                                                           are refused) */
 #define MP_NSTATE       32                              /* registered state arrays */
 #define MP_POOL_SIZE    (16 * 1024)                     /* shared flags (mp_share) */
 #define MP_NSHARE       32
@@ -151,6 +167,7 @@ typedef struct {
     volatile int32  halt_req[KA_NUM];                   /* primary: halt (code + 1) */
     volatile int32  note_halt[KA_NUM];                  /* CPU n halted (code + 1) */
     int32           note_pc[KA_NUM];
+    int32           note_psl[KA_NUM];
     int32           unit_t[KA_NUM][MP_NUNIT];           /* timer units: time left */
     uint8           pool[MP_POOL_SIZE];                 /* shared flags */
     uint8           st[KA_NUM][MP_STATE_SIZE];          /* the state */
@@ -173,13 +190,28 @@ static uint32 *mp_mem_old = NULL;                       /* its contents are copi
 static int32 mp_told = 0;                               /* mp_route_check message */
 static int32 mp_mem_seq = 0;                            /* segment names */
 static int32 mp_nruns = 0;                              /* runs with CPU processes */
+static char mp_deb_last[CBUFSIZE] = "";                 /* debug file of the last run */
+static t_bool mp_deb_fresh = FALSE;                     /* a new one: CPU files anew */
+
+/* The debug file of CPU process n: the primary's name with -cpuN added
+   (simh-cpuN.dbg when the primary's debug output goes to the console) */
+
+static void mp_deb_name (char *nm, int32 n)
+{
+if ((mp_deb_last[0] == 0) || !strcmp (mp_deb_last, "STDOUT") ||
+    !strcmp (mp_deb_last, "STDERR") || !strcmp (mp_deb_last, "LOG"))
+    sprintf (nm, "simh-cpu%d.dbg", n);
+else sprintf (nm, "%s-cpu%d", mp_deb_last, n);
+}
 static t_bool mp_cleanup_set = FALSE;
 
 static struct {                                         /* per-CPU state arrays */
     uint8 *base;
-    size_t size;
+    size_t stride;                                      /* element n at base + n * */
+    size_t size;                                        /* stride, size bytes */
     } mp_st[MP_NSTATE];
 static int32 mp_nst = 0;
+static size_t mp_st_total = 0;
 
 static struct {                                         /* shared flags */
     void **pptr;
@@ -198,10 +230,17 @@ static struct {                                         /* timer units */
 static int32 mp_nun = 0;
 
 static struct {                                         /* abort state */
-    void *ptr;
-    size_t size;
+    uint8 *ptr;
+    size_t stride;                                      /* 0: one global; else */
+    size_t size;                                        /* element n of an array */
     } mp_ab[MP_NABST];
 static int32 mp_nab = 0;
+
+int32 (*mp_io_local)(int32 op, uint32 pa) = NULL;       /* model: done in the CPU
+                                                           process itself */
+void (*mp_publish)(void) = NULL;                        /* model: primary, turn end */
+int32 (*mp_call)(int32 a, int32 b) = NULL;              /* model: MP_CALL in the
+                                                           primary */
 
 extern CPU_CTX cpu_ctx[];
 extern t_bool cpu_mp_run[];
@@ -223,18 +262,29 @@ extern void WriteIPR (int32 rg, int32 val);
    to CPU n.  The CPU process of CPU n hands it back at the end of a run.
    The CPU core registers its own arrays at the first use. */
 
-void mp_register_state (void *base, size_t elem_size)
+void mp_register_state_part (void *base, size_t stride, size_t size)
 {
 int32 i;
 
 for (i = 0; i < mp_nst; i++)
     if (mp_st[i].base == (uint8 *) base)                /* already there */
         return;
-if (mp_nst >= MP_NSTATE)
+if ((mp_nst >= MP_NSTATE) || ((mp_st_total + size) > MP_STATE_SIZE)) {
+    sim_printf ("%%SIM-ERROR: MP: per-CPU state of %u bytes does not fit; MP=PROCESSES refused\n",
+                (uint32) (mp_st_total + size));
+    mp_st_total = MP_STATE_SIZE + 1;                    /* (refuse the runs) */
     return;
+    }
 mp_st[mp_nst].base = (uint8 *) base;
-mp_st[mp_nst].size = elem_size;
+mp_st[mp_nst].stride = stride;
+mp_st[mp_nst].size = size;
+mp_st_total = mp_st_total + size;
 mp_nst++;
+}
+
+void mp_register_state (void *base, size_t elem_size)
+{
+mp_register_state_part (base, elem_size, elem_size);
 }
 
 /* Shared flags: *pptr points to home at sim>; during a run to a copy in
@@ -284,22 +334,32 @@ mp_nun++;
 
 /* Model state that a failed access sets for the machine check frame */
 
-void mp_register_abort_state (void *ptr, size_t size)
+void mp_register_abort_state_cpu (void *base, size_t stride, size_t size)
 {
 int32 i;
 size_t tot = 0;
 
 for (i = 0; i < mp_nab; i++) {
-    if (mp_ab[i].ptr == ptr)
+    if (mp_ab[i].ptr == (uint8 *) base)
         return;
     tot = tot + mp_ab[i].size;
     }
-if ((mp_nab >= MP_NABST) || ((tot + size) > MP_ABST_SIZE))
+if ((mp_nab >= MP_NABST) || ((tot + size) > MP_ABST_SIZE)) {
+    sim_printf ("%%SIM-ERROR: MP: no room for abort state of %u bytes\n", (uint32) size);
     return;
-mp_ab[mp_nab].ptr = ptr;
+    }
+mp_ab[mp_nab].ptr = (uint8 *) base;
+mp_ab[mp_nab].stride = stride;
 mp_ab[mp_nab].size = size;
 mp_nab++;
 }
+
+void mp_register_abort_state (void *ptr, size_t size)
+{
+mp_register_abort_state_cpu (ptr, 0, size);
+}
+
+#define MP_AB_PTR(i,n)  (mp_ab[i].ptr + ((n) * mp_ab[i].stride))
 
 static void mp_serve (void);
 static void mp_take_note (int32 n);
@@ -307,10 +367,9 @@ static void mp_take_note (int32 n);
 static void mp_register_core (void)
 {
 mp_register_state (cpu_ctx, sizeof (CPU_CTX));
-mp_register_state (cpu_mp_run, sizeof (t_bool));
-mp_register_state (cpu_stlb, sizeof (cpu_stlb[0]));
-mp_register_state (cpu_ptlb, sizeof (cpu_ptlb[0]));
-}
+mp_register_state (cpu_mp_run, sizeof (t_bool));       /* (the translation buffers */
+}                                                       /* are invalidated at the end */
+                                                        /* of a run instead) */
 
 #if defined (MP_HAVE_PROCESSES)
 
@@ -541,8 +600,10 @@ fprintf (st, "secondary's device register accesses and console are carried out b
 fprintf (st, "this process.  The CPU processes exist while the simulator runs; at\n");
 fprintf (st, "sim> this process holds every CPU again, so EXAMINE, DEPOSIT, SAVE and\n");
 fprintf (st, "RESTORE work as with MP=TURNS.  While CPU processes run this process\n");
-fprintf (st, "does not idle.  Done for the VAX 8800 family (VMS V5.5 SMP); on the VAX\n");
-fprintf (st, "8300 and VAX 6000 a guest that starts a secondary stops the simulator\n");
+fprintf (st, "does not idle.  With SET DEBUG the debug output of CPU process n goes\n");
+fprintf (st, "to a file of its own: the debug file's name with -cpun added.  Done for\n");
+fprintf (st, "the VAX 8800 family and the VAX 6200-6500 (VMS V5.5 SMP); on the VAX\n");
+fprintf (st, "8300 and VAX 6600 a guest that starts a secondary stops the simulator\n");
 fprintf (st, "with a message.  Not yet: the time window (MPWINDOW is kept, not used).\n");
 fprintf (st, "More CPU processes than host cores work, but CPUs waiting for one\n");
 fprintf (st, "another then lose time (docs/SIMH_MP_processes_design.md).\n\n");
@@ -624,7 +685,14 @@ if (1) {
         if ((mp_un[i].cpu == n) && ((t = mp_ctl->unit_t[n][mp_un[i].k]) > 0))
             sim_activate (mp_un[i].uptr, (t > 1)? t - 1: 0);
     }
-sim_deb = NULL;                                         /* no output from here */
+if (sim_deb != NULL) {                                  /* debug output: to a file */
+    char nm[CBUFSIZE + 16];                             /* of its own */
+
+    mp_deb_name (nm, n);
+    sim_deb = fopen (nm, mp_deb_fresh? "w": "a");       /* (new with each SET DEBUG) */
+    if (sim_deb != NULL)
+        setvbuf (sim_deb, NULL, _IOFBF, 65536);
+    }
 sim_log = NULL;
 mp_ctl->state[n] = cpu_mp_run[n]? MP_ST_RUN: MP_ST_HALT;
 }
@@ -646,6 +714,8 @@ if ((mp_mode != MP_PROCESSES) || (mp_self != 0))
 if (mp_ctl_open () != SCPE_OK)
     return SCPE_IERR;
 mp_register_core ();
+if (mp_st_total > MP_STATE_SIZE)
+    return sim_messagef (SCPE_IERR, "MP: the per-CPU state does not fit the hand-over area\n");
 mp_ctl->stop_req = 0;
 mp_ctl->any_stop = 0;
 mp_ctl->ilock = 0;
@@ -672,8 +742,21 @@ fflush (stdout);
 fflush (stderr);
 if (sim_log)
     fflush (sim_log);
-if (sim_deb)
+mp_deb_fresh = FALSE;
+if (sim_deb) {                                          /* debug output: each CPU */
+    const char *dn = sim_logfile_name (sim_deb, sim_deb_ref); /* process to a */
+                                                        /* file of its own */
     fflush (sim_deb);
+    if ((dn != NULL) && strcmp (dn, mp_deb_last)) {     /* (said once per file) */
+        char nm[CBUFSIZE + 16];
+
+        strlcpy (mp_deb_last, dn, sizeof (mp_deb_last));
+        mp_deb_fresh = TRUE;
+        mp_deb_name (nm, 1);
+        sim_messagef (SCPE_OK, "MP: debug output of CPU n (1-%d) to %s (n for 1)\n",
+                      KA_NUM - 1, nm);
+        }
+    }
 for (n = 1; n < KA_NUM; n++) {
     mp_ctl->state[n] = MP_ST_NONE;
     mp_ctl->reason[n] = 0;
@@ -713,6 +796,8 @@ if (mp_self != 0)
 mp_serve ();                                            /* I/O of the CPU processes */
 for (n = 1; n < KA_NUM; n++)                            /* halts */
     mp_take_note (n);
+if (mp_publish != NULL)                                 /* the model's view for the */
+    mp_publish ();                                      /* CPU processes */
 if (mp_ctl->any_stop) {
     for (n = 1; n < KA_NUM; n++)
         if ((mp_ctl->state[n] == MP_ST_DONE) && (mp_ctl->reason[n] != SCPE_STOP)) {
@@ -758,14 +843,14 @@ for (i = 0; i < mp_nun; i++)                            /* its timer units: time
     if (mp_un[i].cpu == n)
         mp_ctl->unit_t[n][mp_un[i].k] = sim_is_active (mp_un[i].uptr)? sim_activate_time (mp_un[i].uptr): 0;
 cpu_mp_save ();                                         /* globals -> cpu_ctx[n] */
-for (i = 0; i < mp_nst; i++) {
-    if ((len + mp_st[i].size) > MP_STATE_SIZE)          /* (checked at registration */
-        break;                                          /* in practice: small) */
-    memcpy (&mp_ctl->st[n][len], mp_st[i].base + (n * mp_st[i].size), mp_st[i].size);
-    len = len + (uint32) mp_st[i].size;
+for (i = 0; i < mp_nst; i++) {                          /* (sizes checked at their */
+    memcpy (&mp_ctl->st[n][len], mp_st[i].base + (n * mp_st[i].stride), mp_st[i].size);
+    len = len + (uint32) mp_st[i].size;                 /* registration) */
     }
 mp_ctl->st_len[n] = len;
 mp_ctl->reason[n] = (int32) reason;
+if (sim_deb != NULL)                                    /* its debug file: complete */
+    fclose (sim_deb);                                   /* before the hand-over */
 __sync_synchronize ();
 mp_ctl->state[n] = MP_ST_DONE;
 if (reason != SCPE_STOP)                                /* stopped by itself: */
@@ -834,9 +919,11 @@ for (n = 1; n < KA_NUM; n++) {
         continue;
     if (mp_ctl->state[n] == MP_ST_DONE) {               /* take its state */
         for (i = 0, len = 0; (i < mp_nst) && (len < mp_ctl->st_len[n]); i++) {
-            memcpy (mp_st[i].base + (n * mp_st[i].size), &mp_ctl->st[n][len], mp_st[i].size);
+            memcpy (mp_st[i].base + (n * mp_st[i].stride), &mp_ctl->st[n][len], mp_st[i].size);
             len = len + (uint32) mp_st[i].size;
             }
+        memset (cpu_stlb[n], 0xFF, sizeof (cpu_stlb[n]));   /* its translation buffer: */
+        memset (cpu_ptlb[n], 0xFF, sizeof (cpu_ptlb[n]));   /* invalid (a cache) */
         }
     else {
         if (mp_ctl->pid[n] > 0)
@@ -850,6 +937,20 @@ for (n = 1; n < KA_NUM; n++) {
         waitpid ((pid_t) mp_ctl->pid[n], &status, 0);   /* reap it */
     else if (mp_ctl->pid[n] < 0)
         mp_ctl->pid[n] = -mp_ctl->pid[n];               /* (reaped by mp_poll) */
+    }
+for (n = 1; n < KA_NUM; n++) {                          /* console deposits and a */
+    uint32 mask = mp_ctl->start_mask[n];                /* start that the halted */
+                                                        /* process did not take */
+    for (i = 0; i < 16; i++)                            /* before the run ended: */
+        if (mask & (1u << i))                           /* into its state here (a */
+            cpu_ctx[n].R[i] = mp_ctl->start_reg[n][i];  /* VAX 6400 console gives */
+    if (mp_ctl->start_req[n]) {                         /* D/G and START in */
+        cpu_ctx[n].PSL = PSL_IS | PSL_IPL1F;            /* different runs) */
+        cpu_ctx[n].mapen = 0;
+        cpu_mp_run[n] = TRUE;
+        }
+    mp_ctl->start_mask[n] = 0;
+    mp_ctl->start_req[n] = 0;
     }
 for (n = 1; n < KA_NUM; n++)                            /* halts not yet noted */
     mp_take_note (n);
@@ -882,6 +983,19 @@ MP_MBOX *mb = &mp_ctl->mbox[mp_self];
 int32 seq = mb->req + 1;
 int32 spins = 0;
 
+if ((mp_io_local != NULL) && (op <= MP_WREGU) &&        /* the CPU's own hardware */
+    mp_io_local (op, (uint32) a)) {                     /* (model): here */
+    switch (op) {
+    case MP_RIO:    return ReadIO ((uint32) a, lnt);
+    case MP_RIOU:   return ReadIOU ((uint32) a, lnt);
+    case MP_RREG:   return ReadReg ((uint32) a, lnt);
+    case MP_RREGU:  return ReadRegU ((uint32) a, lnt);
+    case MP_WIO:    WriteIO ((uint32) a, val, lnt); return 0;
+    case MP_WIOU:   WriteIOU ((uint32) a, val, lnt); return 0;
+    case MP_WREG:   WriteReg ((uint32) a, val, lnt); return 0;
+    case MP_WREGU:  WriteRegU ((uint32) a, val, lnt); return 0;
+        }
+    }
 mb->op = op;
 mb->a = a;
 mb->val = val;
@@ -902,7 +1016,7 @@ if (mb->abortval) {                                     /* failed: abort here */
     size_t off = 0;
 
     for (i = 0; i < mp_nab; i++) {                      /* the model's state */
-        memcpy (mp_ab[i].ptr, &mb->abst[off], mp_ab[i].size);
+        memcpy (MP_AB_PTR (i, mp_self), &mb->abst[off], mp_ab[i].size);
         off = off + mp_ab[i].size;
         }
     p1 = mb->p1;
@@ -946,6 +1060,7 @@ if (ab == 0) {
     case MP_WREGU:  WriteRegU ((uint32) a, val, lnt); break;
     case MP_RIPR:   res = ReadIPR (a); break;
     case MP_WIPR:   WriteIPR (a, val); break;
+    case MP_CALL:   res = (mp_call != NULL)? mp_call (a, val): 0; break;
     default:        break;
         }
     mb->abortval = 0;
@@ -960,7 +1075,7 @@ else {                                                  /* an abort: hand it ove
     mb->mva = mchk_va;
     mb->mref = mchk_ref;
     for (i = 0; i < mp_nab; i++) {
-        memcpy (&mb->abst[off], mp_ab[i].ptr, mp_ab[i].size);
+        memcpy (&mb->abst[off], MP_AB_PTR (i, n), mp_ab[i].size);
         off = off + mp_ab[i].size;
         }
     }
@@ -1078,6 +1193,7 @@ t_bool mp_halt_note (int32 cpu, int32 code, int32 pc)   /* CPU process: it halte
 if (mp_self == 0)
     return FALSE;
 mp_ctl->note_pc[cpu] = pc;
+mp_ctl->note_psl[cpu] = PSL;                            /* (PSL<cc> may be split) */
 __sync_synchronize ();
 mp_ctl->note_halt[cpu] = code + 1;
 return TRUE;
@@ -1098,6 +1214,8 @@ mp_ctl->note_halt[n] = 0;
 if (mp_ctl->start_req[n])                               /* started again already */
     return;
 cpu_mp_run[n] = FALSE;                                  /* the primary's view */
+cpu_ctx[n].PSL = mp_ctl->note_psl[n];                   /* (for the console's SAVPSL) */
+cpu_ctx[n].R[nPC] = mp_ctl->note_pc[n];
 rxcd_halt (n, h - 1, mp_ctl->note_pc[n]);               /* the model's console */
 #endif
 }

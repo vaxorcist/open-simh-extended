@@ -25,6 +25,8 @@
 
    vec          vector processors (one per scalar processor at most)
 
+   23-Dec-2026  Ulli    MP=PROCESSES (vax_mp.c): each vector processor's
+                        state goes with its scalar CPU's process
    22-Dec-2026  Ulli    Registers VR and IND over their elements: SAVE
                         crashed (known issue 228)
    22-Dec-2026  Ulli    First version (docs/VAX6000_vector_design.md)
@@ -779,6 +781,16 @@ vec_ind[c][IND_ALU_EXC - IND_CTL] = 0xFFFFFFFF;         /* unused bits read 1 */
 t_stat vec_reset (DEVICE *dptr)
 {
 int32 c;
+
+mp_register_state (vec_vr, sizeof (vec_vr[0]));        /* MP=PROCESSES: each vector */
+mp_register_state (vec_vmr, sizeof (vec_vmr[0]));      /* processor runs in its */
+mp_register_state (vec_vlr, sizeof (vec_vlr[0]));      /* scalar CPU's process */
+mp_register_state (vec_vcr, sizeof (vec_vcr[0]));
+mp_register_state (vec_vpsr, sizeof (vec_vpsr[0]));
+mp_register_state (vec_vaer, sizeof (vec_vaer[0]));
+mp_register_state (vec_viadr, sizeof (vec_viadr[0]));
+mp_register_state (vec_vidhi, sizeof (vec_vidhi[0]));
+mp_register_state (vec_ind, sizeof (vec_ind[0]));
 
 if (sim_switches & SWMASK ('P')) {                      /* power-up */
     for (c = 0; c < VEC_NUM; c++)

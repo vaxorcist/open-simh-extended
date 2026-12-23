@@ -25,6 +25,8 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   23-Dec-2026  Ulli    cpu_int_rp: the CPUs' own interrupt requests through
+                        a pointer (shared by the CPU processes, MP=PROCESSES)
    23-Dec-2026  Ulli    ex_int_levels, ex_vector, ex_build_tab (DEMNA)
    22-Dec-2026  Ulli    BOOT_KDM70, kdm_int_levels, kdm_vector, kdm_build_tab
    22-Dec-2026  Ulli    VAX 6500/6600: sys_ka65a, sys_ka66a, SYS_XMI2, MS65A
@@ -457,15 +459,18 @@ typedef struct {
 #define SCB_IPINT       0x80                            /* interprocessor IVINTR */
 
 extern int32 cpu_int_req[KA_NUM][IPL_HLVL];             /* each CPU's own requests */
-#define STD_INT_REQ     cpu_int_req[0]                  /* vax_stddev.c: CPU 0's */
+extern int32 (*cpu_int_rp)[IPL_HLVL];                   /* (used through this pointer: */
+                                                        /* shared, MP=PROCESSES) */
+#define STD_INT_REQ     cpu_int_req[0]                  /* vax_stddev.c: CPU 0's (the */
+                                                        /* registers: the home array) */
 #define STD_HALT_CHAR   0x10                            /* CTRL/P halts (3.3.8) */
 #define SSC_MAX_IPUS    25                              /* vax_ssc.c: TIR reads imply at */
                                                         /* most 25 instructions per usec */
                                                         /* (VMS spin wait counts) */
 #define STD_NO_DIB_VEC                                  /* the KA62A returns the console */
                                                         /* and clock vectors itself */
-#define STD_SET_INT(dv) cpu_int_req[0][IPL_##dv] = cpu_int_req[0][IPL_##dv] | (INT_##dv)
-#define STD_CLR_INT(dv) cpu_int_req[0][IPL_##dv] = cpu_int_req[0][IPL_##dv] & ~(INT_##dv)
+#define STD_SET_INT(dv) cpu_int_rp[0][IPL_##dv] = cpu_int_rp[0][IPL_##dv] | (INT_##dv)
+#define STD_CLR_INT(dv) cpu_int_rp[0][IPL_##dv] = cpu_int_rp[0][IPL_##dv] & ~(INT_##dv)
 #define STD_CLK_TICK()  ka_clk_tick ()                  /* the other CPUs' interval */
 void ka_clk_tick (void);                                /* timers, the consoles' poll */
 
