@@ -25,6 +25,9 @@
 
    This file covers the VAXBI registers that are contained in the BIIC chip
    on each VAXBI node.
+
+   23-Dec-2026  Ulli    BI_HOST: bi_there (which VAXBIs are there; NULL:
+                        VAXBI 0 always, the others with a device on them)
 */
 
 #ifndef _VAXBI_DEFS_H_
@@ -198,6 +201,11 @@ typedef struct {
     void        (*bi_text)(int32 bi, char *buf, size_t lnt); /* SHOW BI NODES heading */
                                                         /* of VAXBI bi (NULL: VAX
                                                            8800 NBI text) */
+    t_bool      (*bi_there)(int32 bi);                  /* VAXBI bi there? (NULL: */
+                                                        /* VAXBI 0 always, the
+                                                           others with a device on
+                                                           them; the VAX 8200 and
+                                                           8800 leave it out) */
     } BI_HOST;
 
 /* Several VAXBIs (VAX 8800 family: up to 2 NBIs with 2 VAXBIs each): a BI

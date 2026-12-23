@@ -24,6 +24,9 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   23-Dec-2026  Ulli    bi_host.bi_there: the model may say which VAXBIs are
+                        there (VAX 6000: VAXBI 0's adapter only with a
+                        VAXBI device on it, none after SET XBI DISABLED)
    22-Dec-2026  Ulli    Device type 210F (DWMBB/B) in SHOW BI NODES
    22-Dec-2026  Ulli    VAX 6000: bi_host.bi_text for the SHOW BI NODES
                         heading of each VAXBI (the DWMBA's XMI node); the
@@ -200,7 +203,8 @@ return NULL;
 
 /* bi_present: a VAXBI is there if it is VAXBI 0 or an enabled device sits
    on it (VAX 8800 family: VAXBI 1-3 come with the devices put on them,
-   SET dev BI=b) */
+   SET dev BI=b); a model with bi_host.bi_there decides that itself (VAX
+   6000: no VAXBI 0 either without a device on it) */
 
 static int32 bi_count (void)                            /* VAXBIs of the model now */
 {
@@ -213,10 +217,12 @@ int32 i;
 DEVICE *dptr;
 DIB *dibp;
 
-if (bi == 0)
-    return TRUE;
 if (bi >= bi_count ())                                  /* not on this model */
     return FALSE;
+if (bi_host.bi_there != NULL)                           /* the model's rule */
+    return bi_host.bi_there (bi);
+if (bi == 0)
+    return TRUE;
 for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {
     dibp = (DIB *) dptr->ctxt;
     if ((dptr == bi_host.mem_dev) || !(dptr->flags & DEV_NEXUS) ||
