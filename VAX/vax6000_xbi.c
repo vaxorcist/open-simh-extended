@@ -25,6 +25,11 @@
 
    xbi          DWMBA XMI-to-VAXBI adapters (one per VAXBI)
 
+   23-Dec-2026  Ulli    No DWMBA without VAXBI devices: VAXBI 0's adapter
+                        (XMI node D) is there only while a VAXBI device is
+                        enabled on it, as VAXBI 1-3's (bi_host.bi_there);
+                        SET XBI DISABLED removes all DWMBAs, refused while
+                        VAXBI devices are enabled (it names them)
    23-Dec-2026  Ulli    A plain SHOW XBI lists the adapters (as SHOW XBI
                         ADAPTERS; it showed nothing); HELP XBI names the 6600
    22-Dec-2026  Ulli    DWMBB on the XMI-2 models (VAX 6500, 6600): AUTLR,
@@ -194,6 +199,8 @@ static void xbi_node_text (int32 node, int32 dtype, char *buf, size_t lnt);
 static DEVICE *xbi_host_node (int32 nexus);
 static int32 xbi_bi_count (void);
 static void xbi_bi_text (int32 bi, char *buf, size_t lnt);
+static t_bool xbi_bi_there (int32 bi);
+static int32 xbi_bi_devs (int32 bi, char *buf, size_t lnt);
 static void xbi_ctx_init (int32 b);
 static void xbi_init (int32 b);
 
@@ -201,8 +208,9 @@ static void xbi_init (int32 b);
 
 const BI_HOST bi_host = {
     NULL, 0, NULL, NULL,                                /* no BI memory */
-    &xbi_node_text, &xbi_host_node, &xbi_bi_count, &xbi_bi_text
-    };
+    &xbi_node_text, &xbi_host_node, &xbi_bi_count, &xbi_bi_text,
+    &xbi_bi_there                                       /* a DWMBA only with */
+    };                                                  /* VAXBI devices */
 
 /* XBI data structures
 
@@ -275,7 +283,7 @@ DEVICE xbi_dev = {
     1, 16, 30, 1, 16, 8,
     NULL, NULL, &xbi_reset,
     NULL, NULL, NULL,
-    &xbi_dib, DEV_NEXUS | DEV_DEBUG, 0, xbi_deb, NULL, NULL, &xbi_help, NULL, NULL,
+    &xbi_dib, DEV_NEXUS | DEV_DEBUG | DEV_DISABLE, 0, xbi_deb, NULL, NULL, &xbi_help, NULL, NULL,
     &xbi_description
     };
 
@@ -324,6 +332,46 @@ static int32 xbi_bi_count (void)
 return 4;
 }
 
+/* The enabled VAXBI devices on VAXBI bi (-1: on any VAXBI), not counting
+   the DWMBA/B itself (the XBI device's DIB, node 1 of VAXBI 0); their
+   names into buf (if not NULL), separated by commas */
+
+static int32 xbi_bi_devs (int32 bi, char *buf, size_t lnt)
+{
+int32 i, n = 0;
+DEVICE *dptr;
+DIB *dibp;
+
+if (buf != NULL)
+    buf[0] = 0;
+for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {
+    dibp = (DIB *) dptr->ctxt;
+    if ((dptr == &xbi_dev) || !(dptr->flags & DEV_NEXUS) ||
+        (dptr->flags & DEV_DIS) || (dibp == NULL))
+        continue;
+    if ((bi >= 0) && (BI_NEXUS_BI ((int32) (dibp->ba & BI_NEXUS_MASK)) != bi))
+        continue;
+    n++;
+    if ((buf != NULL) && ((strlen (buf) + strlen (dptr->name) + 3) < lnt)) {
+        if (buf[0])
+            strcat (buf, ", ");
+        strcat (buf, dptr->name);
+        }
+    }
+return n;
+}
+
+/* VAXBI bi there (vax_bi.c's bi_present): its DWMBA is there while a VAXBI
+   device is enabled on it, VAXBI 0's too (an XMI node without a module
+   otherwise); none after SET XBI DISABLED */
+
+static t_bool xbi_bi_there (int32 bi)
+{
+if (xbi_dev.flags & DEV_DIS)
+    return FALSE;
+return xbi_bi_devs (bi, NULL, 0) > 0;
+}
+
 static void xbi_bi_text (int32 bi, char *buf, size_t lnt)
 {
 snprintf (buf, lnt, "%s at XMI node %X", XBI_DWMBB? "DWMBB": "DWMBA", XBI_XMI_NODE (bi));
@@ -351,6 +399,7 @@ t_stat xbi_build_tab (void)
 {
 int32 b;
 t_stat r;
+char names[128];
 
 if (xbi[0].xn.rd == NULL) {                             /* before the first reset */
     for (b = 0; b < BI_NUM; b++) {                      /* (the CPU's reset builds */
@@ -359,6 +408,10 @@ if (xbi[0].xn.rd == NULL) {                             /* before the first rese
         }
     }
 
+if ((xbi_dev.flags & DEV_DIS) &&                        /* no DWMBAs, but */
+    (xbi_bi_devs (-1, names, sizeof (names)) > 0))      /* VAXBI devices? */
+    return sim_messagef (SCPE_NOFNC, "XBI is disabled (no DWMBA), but VAXBI "
+                         "devices are enabled: %s\n", names);
 for (b = 0; b < xbi_bi_count (); b++) {
     if (!bi_present (b))
         continue;
@@ -875,6 +928,14 @@ xn->xber = xn->xber & ~XBER_NRST;
 t_stat xbi_reset (DEVICE *dptr)
 {
 int32 b, l, w;
+char names[128];
+
+if ((dptr->flags & DEV_DIS) &&                          /* SET XBI DISABLED with */
+    (xbi_bi_devs (-1, names, sizeof (names)) > 0)) {    /* VAXBI devices: refused */
+    dptr->flags = dptr->flags & ~DEV_DIS;
+    return sim_messagef (SCPE_NOFNC, "XBI: these VAXBI devices need a DWMBA, "
+                         "disable them first: %s\n", names);
+    }
 
 for (b = 0; b < BI_NUM; b++) {
     xbi_ctx_init (b);
@@ -926,10 +987,14 @@ return SCPE_OK;
 t_stat xbi_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 {
 fprintf (st, "DWMBA XMI-to-VAXBI adapters (XBI)\n\n");
-fprintf (st, "The DWMBA connects a VAXBI to the XMI.  VAXBI 0 is always there, VAXBI\n");
-fprintf (st, "1-3 when a device is put on them (SET dev BI=b); the DWMBA of VAXBI\n");
-fprintf (st, "0-3 is XMI node D, E, C, B (DEC's order of the adapters).  The DWMBA/B\n");
-fprintf (st, "is node 1 of its VAXBI (device type 2107).\n\n");
+fprintf (st, "The DWMBA connects a VAXBI to the XMI.  A VAXBI and its DWMBA are\n");
+fprintf (st, "there while a VAXBI device is enabled on it: VAXBI 0 holds the KDB50\n");
+fprintf (st, "and the other VAXBI options at first, VAXBI 1-3 the devices put on them\n");
+fprintf (st, "(SET dev BI=b).  With all VAXBI devices disabled, no DWMBA is in the\n");
+fprintf (st, "XMI.  SET XBI DISABLED removes all DWMBAs (until SET XBI ENABLED); it\n");
+fprintf (st, "is refused while VAXBI devices are enabled (the message names them).\n");
+fprintf (st, "The DWMBA of VAXBI 0-3 is XMI node D, E, C, B (DEC's order of the\n");
+fprintf (st, "adapters).  The DWMBA/B is node 1 of its VAXBI (device type 2107).\n\n");
 fprintf (st, "On the VAX 6500 and 6600 (XMI-2) the adapters are DWMBBs: DWMBB/A XDEV\n");
 fprintf (st, "0001 2002, DWMBB/B device type 210F, and the DWMBB/A's further registers\n");
 fprintf (st, "AUTLR, ACSR, ARVR, XFAER, ABEAR and its 64K page map registers (node\n");

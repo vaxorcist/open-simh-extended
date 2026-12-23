@@ -29,6 +29,8 @@
    nvr          KA62A SSC battery RAM
    eeprom       KA62A EEPROM
 
+   23-Dec-2026  Ulli    build_dib_tab: VAXBI 0's DWMBA/B node only while
+                        VAXBI 0 is there (a VAXBI device on it, XBI)
    23-Dec-2026  Ulli    DEMNA: its XMI INTR in eval_int and get_vector, its
                         XMI node in build_dib_tab (vax_demna.c)
    23-Dec-2026  Ulli    A plain SHOW KA shows the model and which CPU's SSC
@@ -243,6 +245,7 @@ typedef struct {
 
 KA_CTX ka62a[KA_NUM];
 extern int32 cur_cpu;                                   /* vax_cpu.c (VAX_MP) */
+extern DEVICE xbi_dev;                                  /* DWMBAs (vax6000_xbi.c) */
 extern t_bool cpu_mp_run[KA_NUM];
 extern t_bool cpu_mp_stop (int32 cpu, int32 code);
 extern void cpu_start (int32 cpu, uint32 addr);
@@ -1628,6 +1631,8 @@ for (i = 0; (dptr = sim_devices[i]) != NULL; i++) {     /* loop thru dev */
     dibp = (DIB *) dptr->ctxt;                          /* get DIB */
     if ((dptr->flags & (DEV_NEXUS | DEV_UBUS)) &&       /* a VAXBI or Unibus */
         dibp && !(dptr->flags & DEV_DIS)) {             /* device, enabled? */
+        if ((dptr == &xbi_dev) && !bi_present (0))      /* VAXBI 0's DWMBA/B: */
+            continue;                                   /* not without VAXBI 0 */
         if (dptr->flags & DEV_NEXUS)                    /* VAXBI node */
             r = build_nexus_tab (dptr, dibp);
         else r = build_ubus_tab (dptr, dibp);           /* Unibus device */
