@@ -26,6 +26,17 @@
 
    rq           MSCP disk controller
 
+   23-Dec-26    Ulli    VAX 6000: the KDM70's tape side: TMSCP packets go to
+                        the tape server in pdp11_tq.c (devices KDMT-KDMDT)
+                        and its responses come back through this port with
+                        its own credits; mapped tape transfers; the port's
+                        resets reset it; realism mode port rule with tapes
+                        (known issue 232)
+   23-Dec-26    Ulli    KDB50, KDM70: their own SET/SHOW lists (rq_nat_mod):
+                        no controller types (SET KDM RQDX3 ... were listed
+                        but refused), SDI drive types only, the NODE help of
+                        the device, no BI on the KDM70; HELP KDB and HELP
+                        KDM without the RQ text (Ulli)
    22-Dec-26    Ulli    VAX 6000: up to four KDM70s (devices KDM-KDMD), XMI
                         nodes with IP/SA at +40/+44 and interrupt destination
                         +48, after VMS V5.5's PUDRIVER, SYSLOA1202 and VMB
@@ -1501,6 +1512,8 @@ t_stat rq_show_wlk (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat rq_show_ctrl (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat rq_show_unitq (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat rq_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+static void rq_nat_mod_build (void);
+static void rq_help_nat (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *rq_description (DEVICE *dptr);
 t_stat rq_set_online (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 t_stat rq_show_spindle (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
@@ -1533,6 +1546,15 @@ void rq_ip_read (int32 cidx);
 void rq_sa_write (int32 cidx, int32 data);
 t_bool rq_mscp (MSC *cp, uint16 pkt, t_bool q);
 t_bool rq_tmscp_none (MSC *cp, uint16 pkt);
+#if defined (RQ_KDM)
+static t_bool kdm_tmscp (MSC *cp, uint16 pkt);
+extern DEVICE kdmt_dev[];                               /* pdp11_tq.c */
+#define kdm_tape_dev(k) (&kdmt_dev[k])
+extern t_bool tq_kdm_enabled (int32 k);                 /* pdp11_tq.c */
+extern void tq_kdm_port_reset (int32 k);
+extern t_bool tq_kdm_cmd (int32 k, const uint16 *d);
+extern int32 tq_kdm_ports (int32 k, const char **why);
+#endif
 t_bool rq_abo (MSC *cp, uint16 pkt, t_bool q);
 t_bool rq_avl (MSC *cp, uint16 pkt, t_bool q);
 t_bool rq_fmt (MSC *cp, uint16 pkt, t_bool q);
@@ -1868,6 +1890,19 @@ MTAB rq_mod[] = {
       NULL, &rq_show_ctype, NULL, "Display controller type" },
     { 0 }
     };
+
+/* The SET/SHOW lists of the native controllers (KDB50, KDM70): rq_mod
+   without the controller types (their type is fixed) and without the
+   drive types that are not SDI drives, with the help texts of the device
+   (built by rq_nat_mod_build at the first reset) */
+
+#define RQ_NMOD         (sizeof (rq_mod) / sizeof (rq_mod[0]))
+#if defined (RQ_KDB)
+static MTAB rq_kdb_mod[RQ_NMOD];
+#endif
+#if defined (RQ_KDM)
+static MTAB rq_kdm_mod[RQ_NMOD];
+#endif
 
 DEVICE rq_dev = {
     "RQ", rq_unit, rq_reg, rq_mod,
@@ -2389,10 +2424,12 @@ if ((pkt == 0) && cp->pip) {                            /* polling? */
             if (!rq_putpkt (cp, pkt, TRUE))             /* ill cmd */
                 return SCPE_OK;
             }
+#if defined (RQ_KDM)
         else if ((cnid == UQ_CID_TMSCP) && RQ_IS_KDM (cp)) { /* KDM70: TMSCP */
-            if (!rq_tmscp_none (cp, pkt))               /* (no tape units) */
+            if (!kdm_tmscp (cp, pkt))                   /* (the tape server) */
                 return SCPE_OK;
             }
+#endif
         else return rq_fatal (cp, PE_ICI);              /* no, term thread */
         }                                               /* end if pkt */
     else cp->pip = 0;                                   /* discontinue poll */
@@ -2436,13 +2473,14 @@ return SCPE_OK;
 
 /* MSCP packet handling */
 
-/* KDM70: the TMSCP server of a controller without tape units.  The real
-   KDM70 serves tapes (STI) on the TMSCP connection; VMS V5.5's PUDRIVER
-   connects to it for a KDM70 (MSCP model 27).  Here it answers SET
-   CONTROLLER CHARACTERISTICS and ABORT with success and every unit
-   command with "unit offline, unknown" (decided by Claude: no tape
-   support yet).  The end packet returns the command's credit only, so
-   that the MSCP connection's credits are not touched. */
+/* KDM70: the TMSCP server of a KDM70 whose tape device (KDMT ...) is
+   disabled: no tape units.  VMS V5.5's PUDRIVER connects to the TMSCP
+   server for a KDM70 (MSCP model 27).  Here it answers SET CONTROLLER
+   CHARACTERISTICS and ABORT with success and every unit command with
+   "unit offline, unknown" (decided by Claude).  The end packet returns
+   the command's credit only, so that the MSCP connection's credits are
+   not touched.  With the tape device enabled, kdm_tmscp passes the
+   packets to the tape server in pdp11_tq.c. */
 
 t_bool rq_tmscp_none (MSC *cp, uint16 pkt)
 {
@@ -3485,11 +3523,15 @@ addr = RQ_DESC_ADDR (cp, desc);                         /* Q22 or BI addr */
 lnt = cp->pak[pkt].d[UQ_HLNT] - UQ_HDR_OFF;             /* size, with hdr */
 if ((GETP (pkt, UQ_HCTC, TYP) == UQ_TYP_SEQ) &&         /* seq packet? */
     (GETP (pkt, CMD_OPC, OPC) & OP_END)) {              /* end packet? */
-    cr = (cp->credits >= 14)? 14: cp->credits;          /* max 14 credits */
-    if (GETP (pkt, UQ_HCTC, CID) == UQ_CID_TMSCP)       /* KDM70 TMSCP: only the */
-        cr = 0;                                         /* command's own credit */
-    cp->credits = cp->credits - cr;                     /* decr credits */
-    cp->pak[pkt].d[UQ_HCTC] |= ((cr + 1) << UQ_HCTC_V_CR);
+    if (GETP (pkt, UQ_HCTC, CID) == UQ_CID_TMSCP) {     /* KDM70 TMSCP: the tape */
+        if (GETP (pkt, UQ_HCTC, CR) == 0)               /* server's credits, set */
+            cp->pak[pkt].d[UQ_HCTC] |= (1 << UQ_HCTC_V_CR); /* by it (else only the */
+        }                                               /* command's own credit) */
+    else {
+        cr = (cp->credits >= 14)? 14: cp->credits;      /* max 14 credits */
+        cp->credits = cp->credits - cr;                 /* decr credits */
+        cp->pak[pkt].d[UQ_HCTC] |= ((cr + 1) << UQ_HCTC_V_CR);
+        }
     }
 if (RQ_WW (cp, addr + UQ_HDR_OFF, lnt, cp->pak[pkt].d))
     return rq_fatal (cp, PE_PWE);                       /* write pkt */
@@ -3992,6 +4034,7 @@ static t_bool plugs_inited = FALSE;
 DIB *dibp = (DIB *) dptr->ctxt;
 
 sim_debug (DBG_TRC, dptr, "rq_reset\n");
+rq_nat_mod_build ();                                    /* KDB50, KDM70 SET lists */
 if (!rq_flp_regs_inited) {                              /* RX50 register defaults, once */
     rq_flp_regs_inited = TRUE;
     sim_floppy_set_defaults (&rq_flp_regs, &sim_flp_rx50);
@@ -4092,6 +4135,10 @@ for (i = 0; i < dptr->numunits; i++) {                  /* init units */
 for (i=cp->max_plug = 0; i < (dptr->numunits - 2); i++)
     if ((0 == (dptr->units[i].flags & UNIT_DIS)) && (dptr->units[i].unit_plug > cp->max_plug))
         cp->max_plug = (uint16)dptr->units[i].unit_plug;
+#if defined (RQ_KDM)
+if (RQ_IS_KDM (cp))                                     /* KDM70: its tape server */
+    tq_kdm_port_reset (cidx - RQ_KDM_CIDX);             /* is reset with the port */
+#endif
 return auto_config (0, 0);                              /* run autoconfig */
 }
 
@@ -5442,6 +5489,51 @@ if (r != SCPE_OK) {
 return rq_snap_check (dptr, s);
 }
 
+/* Build the native controllers' SET/SHOW lists (once) */
+
+static void rq_nat_mod_build (void)
+{
+#if defined (RQ_KDB) || defined (RQ_KDM)
+static t_bool built = FALSE;
+uint32 i, nb = 0, nm = 0;
+const MTAB *e;
+
+if (built)
+    return;
+built = TRUE;
+for (i = 0; i < RQ_NMOD; i++) {
+    MTAB m = rq_mod[i];
+
+    e = &rq_mod[i];
+    if (e->valid == &rq_set_ctype)                      /* fixed controller type */
+        continue;
+    if ((e->valid == &rq_set_type) && !rq_is_sdi_type (e->match))
+        continue;                                       /* SDI drives only */
+    if (e->valid == &rq_set_online)                     /* (no RC25) */
+        m.help = (e->match ? "RA RUN/STOP button: spin the drive up" :
+                             "RA RUN/STOP button: spin the drive down");
+    if (e->disp == &rq_show_spindle)
+        m.help = "Display the RA spindle state";
+#if defined (RQ_KDB)
+    if (e->valid == &kdb_set_node)
+        m.help = "VAXBI node number (0-15, default 4)";
+    if ((e->disp == &rq_show_addr) && e->pstring)
+        m.help = "Bus address (the VAXBI node)";
+    rq_kdb_mod[nb++] = m;
+#endif
+#if defined (RQ_KDM)
+    if ((e->mstring != NULL) && (strcmp (e->mstring, "BI=b") == 0))
+        continue;                                       /* (an XMI node) */
+    if (e->valid == &kdb_set_node)
+        m.help = "XMI node of the processor module (1-D, default B for KDM; the SI module takes the next slot)";
+    if ((e->disp == &rq_show_addr) && e->pstring)
+        m.help = "Bus address (the XMI node)";
+    rq_kdm_mod[nm++] = m;
+#endif
+    }
+#endif
+}
+
 t_stat rq_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 {
 #if defined (RQ_KDB)
@@ -5458,13 +5550,16 @@ if (dptr == &kdb_dev) {
     fprintf (st, "KDB50's node in R1.  VMS names the disks DUAn, or DUBn when the UDA50's\n");
     fprintf (st, "port is configured first.  After its node reset VMS (PUDRIVER) waits about\n");
     fprintf (st, "20 seconds for the KDB50's self-test before it uses the controller.\n\n");
+    rq_help_nat (st, dptr, uptr, flag, cptr);
+    return SCPE_OK;
     }
-else
 #endif
 #if defined (RQ_KDM)
-if (RQ_IS_KDM (rq_ctxmap[dptr->units->cnum]))
+if (RQ_IS_KDM (rq_ctxmap[dptr->units->cnum])) {
     kdm_help_intro (st);
-else
+    rq_help_nat (st, dptr, uptr, flag, cptr);
+    return SCPE_OK;
+    }
 #endif
     {
     fprintf (st, "%s (%s)\n\n", rq_description (dptr), dptr->name);
@@ -5596,6 +5691,48 @@ fprintf (st, "\nDisk drives on the %s device can be attacbed to simulated storag
 fprintf (st, "following ways:\n\n");
 sim_disk_attach_help (st, dptr, uptr, flag, cptr);
 return SCPE_OK;
+}
+
+/* HELP of the native controllers (KDB50, KDM70) after their introduction:
+   SDI drives only, the type is fixed */
+
+static void rq_help_nat (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+{
+const char *n = dptr->name;
+int32 ports = rq_sdi_ports (rq_ctxmap[dptr->units->cnum]->ctype);
+
+fprintf (st, "The units are SDI drives: RA60, RA70-RA73, RA80-RA82, RA90, RA92, the\n");
+fprintf (st, "solid state disks ESE20, ESE52, ESE56, ESE58, or RAUSER (an RA82 of a size\n");
+fprintf (st, "of your choice).  Units can be write enabled or write locked; the type can\n");
+fprintf (st, "be set only while a unit is not attached:\n\n");
+fprint_set_help (st, dptr);
+fprintf (st, "\nset %sn RAUSER{=n}       Set disk type to RA82 with n MB's\n", n);
+fprintf (st, "                          (1MB is 1000000 bytes)\n");
+fprintf (st, "set -L %sn RAUSER{=n}    Set disk type to RA82 with n LBN's\n", n);
+fprintf (st, "set -B %sn RAUSER{=n}    Set disk type to RA82 with n MB's\n", n);
+fprintf (st, "                          (1MB is 2048 512 byte sectors)\n\n");
+fprintf (st, "The minimum size is 5MB; the maximum size is 2GB without extended file\n");
+fprintf (st, "support, 1TB with extended file support.\n\n");
+fprintf (st, "SET %sn ONLINE and SET %sn OFFLINE are the RUN/STOP button of the RA drives:\n", n, n);
+fprintf (st, "OFFLINE spins the drive down (the pack or disk stays attached, the unit\n");
+fprintf (st, "reports offline, no volume), ONLINE spins it up; the controller then\n");
+fprintf (st, "reports the unit available.  SHOW %sn SPINDLE shows the spindle state.\n\n", n);
+fprintf (st, "With SET REALISM ENABLED (the realism mode, see HELP SET SOUND) ATTACH of an\n");
+fprintf (st, "RA drive only loads the pack or disk (SET %sn ONLINE spins it up), RA\n", n);
+fprintf (st, "transfers take realistic times with seek sounds (as on RQ, HELP RQ), and the\n");
+fprintf (st, "%s connects at most %d drives.  Without the realism mode an RA drive spins\n",
+         ctlr_tab[rq_ctxmap[dptr->units->cnum]->ctype].name, ports);
+fprintf (st, "up at ATTACH and any number of units is accepted.\n\n");
+fprint_show_help (st, dptr);
+fprint_reg_help (st, dptr);
+fprintf (st, "\nError handling is as follows:\n\n");
+fprintf (st, "    error         processed as\n");
+fprintf (st, "    not attached  disk not ready\n");
+fprintf (st, "    end of file   assume rest of disk is zero\n");
+fprintf (st, "    OS I/O error  report error and stop\n");
+fprintf (st, "\nDisk drives on the %s device can be attached to simulated storage in the\n", n);
+fprintf (st, "following ways:\n\n");
+sim_disk_attach_help (st, dptr, uptr, flag, cptr);
 }
 
 const char *rq_description (DEVICE *dptr)
@@ -5760,7 +5897,7 @@ REG kdb_reg[] = {
     };
 
 DEVICE kdb_dev = {
-    "KDB", kdb_unit, kdb_reg, rq_mod,
+    "KDB", kdb_unit, kdb_reg, rq_kdb_mod,
     RQ_MAXDR + 2, DEV_RDX, T_ADDR_W, 2, DEV_RDX, 16,
     NULL, NULL, &kdb_reset,
     &rq_boot, &rq_attach, &rq_detach,
@@ -6175,7 +6312,7 @@ REG kdm_reg2[] = { KDM_REGS (2) };
 REG kdm_reg3[] = { KDM_REGS (3) };
 
 #define KDM_DEV(nm,n,r) \
-    { nm, kdm_unit[n], r, rq_mod, \
+    { nm, kdm_unit[n], r, rq_kdm_mod, \
       RQ_MAXDR + 2, DEV_RDX, T_ADDR_W, 2, DEV_RDX, 16, \
       NULL, NULL, &kdm_reset, \
       &rq_boot, &rq_attach, &rq_detach, \
@@ -6426,6 +6563,28 @@ for (k = 0; k < RQ_KDM_NUM; k++) {                      /* the SI modules' slots
                                  kdm_dev[k].name, kdm_dev[j].name, kdm_node (k));
         }
     }
+for (k = 0; k < RQ_KDM_NUM; k++) {                      /* the tape sides */
+    const char *why;
+    int32 tp, dp, u;
+
+    if (!tq_kdm_enabled (k))
+        continue;
+    if (kdm_dev[k].flags & DEV_DIS)
+        return sim_messagef (SCPE_STOP, "%s: the KDM70's tape side needs %s enabled (SET %s ENABLED)\n",
+                             sim_dname (kdm_tape_dev (k)), kdm_dev[k].name, kdm_dev[k].name);
+    if (!sim_sound_enabled ())                          /* port rules: realism mode */
+        continue;
+    tp = tq_kdm_ports (k, &why);
+    if (tp < 0)
+        return sim_messagef (SCPE_STOP, "%s: %s (realism mode)\n", sim_dname (kdm_tape_dev (k)), why);
+    for (u = 0, dp = 0; u < (int32) (kdm_dev[k].numunits - 2); u++) {
+        if (!(kdm_dev[k].units[u].flags & UNIT_DIS))
+            dp = dp + 1;
+        }
+    if ((dp + tp) > KDM70_MAX_UNITS)
+        return sim_messagef (SCPE_STOP, "%s and %s: the disks (%d) and tape formatters (%d) need %d SDI/STI ports, a KDM70 has %d (realism mode)\n",
+                             kdm_dev[k].name, sim_dname (kdm_tape_dev (k)), dp, tp, dp + tp, KDM70_MAX_UNITS);
+    }
 return SCPE_OK;
 }
 
@@ -6450,14 +6609,90 @@ kdm_dib[k].ba = n;
 return SCPE_OK;
 }
 
+/* The tape side (known issue 232): TMSCP packets go to the tape server
+   in pdp11_tq.c (a hosted context per KDM70, devices KDMT-KDMDT), which
+   sends its responses back through this port (kdm_tape_put, with its
+   own credits), transfers data through kdm_tape_xfer and stops the port
+   with kdm_tape_fatal.  With the tape device disabled, rq_tmscp_none
+   answers (no units). */
+
+static t_bool kdm_tmscp (MSC *cp, uint16 pkt)
+{
+int32 k = cp->cnum - RQ_KDM_CIDX;
+uint16 d[RQ_PKT_SIZE_W];
+
+if (!tq_kdm_enabled (k))                                /* no tape device */
+    return rq_tmscp_none (cp, pkt);
+memcpy (d, cp->pak[pkt].d, sizeof (d));                 /* the command, then */
+rq_enqh (cp, &cp->freq, pkt);                           /* this port's packet */
+cp->pbsy = cp->pbsy - 1;                                /* is free again */
+return tq_kdm_cmd (k, d);
+}
+
+t_bool kdm_tape_put (int32 k, uint16 *d)                /* a response of the */
+{                                                       /* tape server */
+MSC *cp = &kdm_ctx[k];
+uint16 pkt;
+
+if (cp->csta != CST_UP) {                               /* port not up: dropped */
+    sim_debug (DBG_REQ, &kdm_dev[k], "TMSCP response %04X dropped: port not up\n", d[RSP_OPF]);
+    return OK;
+    }
+if (!rq_deqf (cp, &pkt))                                /* (none free: fatal) */
+    return ERR;
+memcpy (cp->pak[pkt].d, d, RQ_PKT_SIZE);
+return rq_putpkt (cp, pkt, TRUE);
+}
+
+void kdm_tape_fatal (int32 k, uint32 err)
+{
+rq_fatal (&kdm_ctx[k], (uint16) err);
+}
+
+/* Tape data transfer: physical, or mapped (bit 31: the map field has the
+   physical address of the buffer's PTEs), split at pages as rq_readb */
+
+int32 kdm_tape_xfer (int32 k, uint32 ba, uint32 ma, int32 bc, uint8 *buf, t_bool wr)
+{
+MSC *cp = &kdm_ctx[k];
+int32 lbc, t, tbc = 0;
+uint32 pba;
+
+if (ba & RQ_MAPXFER) {                                  /* mapped xfer? */
+    while (tbc < bc) {
+        if (!rq_map_ba (cp, ba, ma, &pba))              /* get physical ba */
+            return (bc - tbc);
+        lbc = 0x200 - (ba & VA_M_OFF);                  /* bc for this tx */
+        if (lbc > (bc - tbc))
+            lbc = (bc - tbc);
+        t = kdb_xfer (&kdm_dev[k], pba, lbc, buf, wr);
+        tbc += (lbc - t);                               /* bytes xfer'd so far */
+        if (t)                                          /* incomplete xfer? */
+            return (bc - tbc);
+        ba += lbc;
+        buf += lbc;
+        }
+    return 0;
+    }
+return kdb_xfer (&kdm_dev[k], ba, bc, buf, wr);         /* unmapped xfer */
+}
+
+void kdm_tape_show (FILE *st, int32 k)                  /* SHOW KDMT KDM70 */
+{
+if (kdm_dev[k].flags & DEV_DIS)
+    fprintf (st, "on %s (disabled)", kdm_dev[k].name);
+else fprintf (st, "on %s (XMI node %X)", kdm_dev[k].name, kdm_node (k));
+}
+
 void kdm_help_intro (FILE *st)
 {
 fprintf (st, "KDM70 XMI MSCP Disk Controller (KDM, KDMB, KDMC, KDMD)\n\n");
 fprintf (st, "The KDM70 is the disk and tape controller of the XMI: one XMI node (device\n");
 fprintf (st, "type 0C22) whose processor module is in the node's slot and whose SI module\n");
-fprintf (st, "takes the next slot.  It has eight SDI/STI ports; here only disks are\n");
-fprintf (st, "simulated (RA81 by default; the tape side is not).  The four KDM70s are\n");
-fprintf (st, "disabled by default; their default XMI nodes are B, 3, 5 and 7:\n\n");
+fprintf (st, "takes the next slot.  It has eight SDI/STI ports for disks (these devices,\n");
+fprintf (st, "RA81 by default) and tapes (the devices KDMT, KDMBT, KDMCT, KDMDT, see\n");
+fprintf (st, "HELP KDMT).  The four KDM70s are disabled by default; their default XMI\n");
+fprintf (st, "nodes are B, 3, 5 and 7:\n\n");
 fprintf (st, "   sim> SET CPU VMB=vmb.exe     (VMS V5.5's [SYSEXE]VMB.EXE)\n");
 fprintf (st, "   sim> SET KDM ENABLED\n");
 fprintf (st, "   sim> SET KDM NODE=B          (XMI node 1-D; slot C must be free)\n");
