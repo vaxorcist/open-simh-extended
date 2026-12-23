@@ -28,6 +28,14 @@
 
    nmi          NMI bus (the CPU's view of the system: IPRs, NMI errors)
 
+   23-Dec-2026  Ulli    MP=PROCESSES (vax_mp.c): INOP requests through
+                        inop_rp (shared between the CPU processes); a CPU
+                        process routes its console IPRs and the NMI fault
+                        registers to the primary and takes no NBI, DWBUA,
+                        memory or NMI fault interrupts (only the primary
+                        does, NICTRL); MCSTS, NICTRL and COR of a secondary
+                        stay with its process; the NMI timeout state goes
+                        with a machine check to it
    19-Dec-2026  Ulli    SET CPU PRIMARY: another CPU than CPU 0 (8810-8840)
                         or the right CPU (8800) as the primary; CPU
                         numbers vs simulator contexts (cpu_phys)
@@ -95,6 +103,8 @@ int32 cpu_mcsts[KA_NUM] = { 0 };                        /* per CPU: MCSTS */
 int32 cpu_nictrl[KA_NUM] = { 0 };                       /* NICTRL */
 int32 cpu_cor[KA_NUM] = { 0 };                          /* COR */
 int32 inop_req[KA_NUM] = { 0 };                         /* INOP interrupt request */
+int32 *inop_rp = inop_req;                              /* (shared by the CPU processes, */
+                                                        /* MP=PROCESSES: mp_share) */
 int32 cpu_halt_code[KA_NUM] = { 0 };                    /* last halt (secondary) */
 #define mcsts           cpu_mcsts[cur_cpu]              /* the running CPU's */
 #define nicr_ctl        cpu_nictrl[cur_cpu]
@@ -118,7 +128,8 @@ DEBTAB nmi_deb[] = {
     };
 
 extern int32 tmr_int, tti_int, tto_int;                 /* CPU 0's */
-extern int32 tmr1_int[KA_NUM], tto1_int[KA_NUM], tti1_int[KA_NUM]; /* the secondaries' */
+extern int32 tmr1_int[KA_NUM];                          /* the secondaries' timers, */
+extern int32 *tto1_ip, *tti1_ip;                        /* console interrupts */
 extern int32 rxcs1_rd (void);
 extern int32 rxdb1_rd (void);
 extern void rxcs1_wr (int32 dat);
@@ -212,7 +223,7 @@ int32 eval_int (void)
 int32 ipl = PSL_GETIPL (PSL);
 int32 i, t;
 int32 tmrint = cur_cpu ? tmr1_int[cur_cpu]: tmr_int;    /* this CPU's timer, */
-int32 conint = cur_cpu ? (tti1_int[cur_cpu] | tto1_int[cur_cpu]): (tti_int | tto_int); /* console */
+int32 conint = cur_cpu ? (tti1_ip[cur_cpu] | tto1_ip[cur_cpu]): (tti_int | tto_int); /* console */
 
 static const int32 sw_int_mask[IPL_SMAX] = {
     0xFFFE, 0xFFFC, 0xFFF8, 0xFFF0,                     /* 0 - 3 */
@@ -223,17 +234,21 @@ static const int32 sw_int_mask[IPL_SMAX] = {
 
 if (hlt_pin)                                            /* hlt pin int */
     return IPL_HLTPIN;
-if ((ipl < IPL_NMIFLT) && nmi_fault_int && (nicr_ctl & NICTRL_MEM))
-    return IPL_NMIFLT;                                  /* NMI fault */
-uba_eval_int ();                                        /* DWBUA requests */
-t = nbi_int_levels ();                                  /* NBI BR4-BR7 */
+if (mp_self != 0)                                       /* a CPU process (MP=PROCESSES): */
+    t = 0;                                              /* no system interrupts, */
+else {                                                  /* only the primary takes */
+    if ((ipl < IPL_NMIFLT) && nmi_fault_int && (nicr_ctl & NICTRL_MEM))
+        return IPL_NMIFLT;                              /* NMI fault */
+    uba_eval_int ();                                    /* DWBUA requests */
+    t = nbi_int_levels ();                              /* NBI BR4-BR7 */
+    }
 if ((ipl < 0x17) && (t & 8))
     return 0x17;
 if ((ipl < IPL_CLKINT) && (tmrint || (t & 4)))          /* clock, NBI BR6 */
     return IPL_CLKINT;
-if ((ipl < IPL_MCTLINT) && ((mctl_int && (nicr_ctl & NICTRL_MEM)) || (t & 2)))
+if ((ipl < IPL_MCTLINT) && ((mctl_int && (nicr_ctl & NICTRL_MEM) && (mp_self == 0)) || (t & 2)))
     return IPL_MCTLINT;                                 /* memory, NBI BR5 */
-if ((ipl < IPL_TTINT) && (conint || inop_req[cur_cpu] || (t & 1)))
+if ((ipl < IPL_TTINT) && (conint || inop_rp[cur_cpu] || (t & 1)))
     return IPL_TTINT;                                   /* console, other CPU, */
                                                         /* NBI BR4 */
 if (ipl >= IPL_SMAX)                                    /* ipl >= sw max? */
@@ -265,18 +280,18 @@ if ((lvl == IPL_MCTLINT) && mctl_int && (nicr_ctl & NICTRL_MEM))
 if ((lvl >= IPL_HMIN) && (lvl <= IPL_HMAX) &&           /* NBI request? */
     (nbi_int_levels () & (1 << (lvl - IPL_HMIN))) &&
     !((lvl == IPL_TTINT) &&                             /* (console and other */
-      (inop_req[cur_cpu] || (cur_cpu? (tti1_int[cur_cpu] || tto1_int[cur_cpu]): (tti_int || tto_int))))) /* CPU first) */
+      (inop_rp[cur_cpu] || (cur_cpu? (tti1_ip[cur_cpu] || tto1_ip[cur_cpu]): (tti_int || tto_int))))) /* CPU first) */
     return nbi_vector (lvl - IPL_HMIN);
-if ((lvl == IPL_TTINT) && inop_req[cur_cpu]) {          /* other CPU? the CPU */
-    inop_req[cur_cpu] = 0;                              /* clears it (CIOP) */
+if ((lvl == IPL_TTINT) && inop_rp[cur_cpu]) {           /* other CPU? the CPU */
+    inop_rp[cur_cpu] = 0;                               /* clears it (CIOP) */
     return SCB_INOP;
     }
-if ((lvl == IPL_TTINT) && cur_cpu && tti1_int[cur_cpu]) { /* a secondary's console */
-    tti1_int[cur_cpu] = 0;
+if ((lvl == IPL_TTINT) && cur_cpu && tti1_ip[cur_cpu]) { /* a secondary's console */
+    tti1_ip[cur_cpu] = 0;
     return SCB_TTI;
     }
-if ((lvl == IPL_TTINT) && cur_cpu && tto1_int[cur_cpu]) {
-    tto1_int[cur_cpu] = 0;
+if ((lvl == IPL_TTINT) && cur_cpu && tto1_ip[cur_cpu]) {
+    tto1_ip[cur_cpu] = 0;
     return SCB_TTO;
     }
 if (lvl == IPL_TTINT) {                                 /* console? */
@@ -335,9 +350,19 @@ return (p < pri)? p + 1: p;
 
 /* Read 8800-specific IPR's */
 
+/* MP=PROCESSES: the IPRs a CPU process leaves to the primary (the
+   secondaries' consoles, the NMI fault registers) */
+
+#define IPR_REMOTE(rg)  (((rg) == MT_RXCS) || ((rg) == MT_RXDB) || ((rg) == MT_TXCS) || \
+                         ((rg) == MT_TXDB) || ((rg) == MT_NMIFSR) || ((rg) == MT_NMISILO) || \
+                         ((rg) == MT_NMIEAR) || ((rg) == MT_NMICLR))
+
 int32 ReadIPR (int32 rg)
 {
 int32 val;
+
+if (mp_self && IPR_REMOTE (rg))                         /* a CPU process */
+    return mp_io (MP_RIPR, rg, 0, L_LONG);
 
 switch (rg) {
 
@@ -406,6 +431,10 @@ return val;
 
 void WriteIPR (int32 rg, int32 val)
 {
+if (mp_self && IPR_REMOTE (rg)) {                       /* a CPU process */
+    mp_io (MP_WIPR, rg, val, L_LONG);
+    return;
+    }
 sim_debug (NMIDEB_IPR, &nmi_dev, "MTPR %02X <- %08X\n", rg, val);
 switch (rg) {
 
@@ -449,7 +478,7 @@ switch (rg) {
 
     case MT_INOP:                                       /* INOP: interrupt the */
         if ((val & 1) && (sys_model == MOD_8800))       /* other CPU (IPL 14, */
-            inop_req[cur_cpu ^ 1] = 1;                  /* SCB 80); the 8820- */
+            inop_rp[cur_cpu ^ 1] = 1;                   /* SCB 80); the 8820- */
         break;                                          /* 8840 use the NBW's */
                                                         /* register (nbw_wr) */
 
@@ -567,7 +596,7 @@ if (pa == NBW_IPI) {                                    /* interrupt CPUs */
     nbw_ipi = (uint32) val;
     for (n = 0; n < cpu_count (); n++) {                /* byte n: CPU number n */
         if ((val >> (8 * n + 7)) & 1)
-            inop_req[cpu_ctx_of (n)] = 1;
+            inop_rp[cpu_ctx_of (n)] = 1;
         }
     sim_debug (NMIDEB_IPR, &nmi_dev, "CPU %d: interprocessor interrupt %08X\n", cpu_phys (cur_cpu), val);
     return TRUE;
@@ -834,12 +863,20 @@ int32 i;
 
 for (i = 0; i < KA_NUM; i++) {
     cpu_mcsts[i] = cpu_nictrl[i] = cpu_cor[i] = 0;
-    inop_req[i] = 0;
+    inop_rp[i] = 0;
     cpu_halt_code[i] = 0;
     }
 nmi_fault_int = 0;
 mchk_upc = 0;
 sim_vm_cmd = vax8800_cmd;
+mp_model_ok = 1;                                        /* MP=PROCESSES: ready */
+mp_share ((void **) &inop_rp, inop_req, sizeof (inop_req));
+mp_register_state (cpu_mcsts, sizeof (cpu_mcsts[0]));
+mp_register_state (cpu_nictrl, sizeof (cpu_nictrl[0]));
+mp_register_state (cpu_cor, sizeof (cpu_cor[0]));
+mp_register_abort_state (&mchk_upc, sizeof (mchk_upc));
+mp_register_abort_state (&nmifsr, sizeof (nmifsr));
+mp_register_abort_state (&nmiear, sizeof (nmiear));
 return SCPE_OK;
 }
 
@@ -1181,7 +1218,8 @@ fprintf (st, "reports to VMS.  The primary is CPU 0 (Polarstar) or the left CPU 
 fprintf (st, "unless SET CPU PRIMARY names another; BOOT starts VMS on the primary,\n");
 fprintf (st, "the console starts the others when VMS asks for it (START/CPU,\n");
 fprintf (st, "multiprocessing); the CPUs take turns of QUANTUM instructions on the\n");
-fprintf (st, "host.  Polarstar needs VMS V5 (VMS V5.5: SYSLOA8PS); its CPUs interrupt\n");
+fprintf (st, "host, or run in host processes of their own (SET CPU MP=PROCESSES, see\n");
+fprintf (st, "below).  Polarstar needs VMS V5 (VMS V5.5: SYSLOA8PS); its CPUs interrupt\n");
 fprintf (st, "each other through the NMI Bus Window (NBW), and it has up to three NBIs\n");
 fprintf (st, "with six VAXBIs.  The VAXBI: HELP NBI.\n\n");
 fprintf (st, "   sim> SET CPU PRIMARY=n               8810-8840: CPU n (0 to the number\n");

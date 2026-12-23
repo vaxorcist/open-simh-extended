@@ -30,7 +30,11 @@
                         secondaries run in host processes of their own:
                         sim_instr starts and ends them, the interlocked
                         instructions hold the interlock, guest memory comes
-                        from mp_mem_alloc; cpu_mp_save
+                        from mp_mem_alloc; cpu_mp_save; with MP=PROCESSES
+                        cpu_setreg, cpu_start and cpu_mp_stop of a
+                        secondary reach its process (vax_mp.c), a
+                        secondary's halt is noted by the primary, the
+                        primary does not idle
    22-Dec-26    Ulli    VAX vector instructions: reserved instruction fault
                         unless the system has a vector processor (VAX_VEC,
                         VEC_PRESENT), else executed by vec_op; vector
@@ -417,7 +421,9 @@ void cpu_setreg (int32 cpu, int32 rg, int32 val)
 {
 if ((cpu <= 0) || (cpu >= KA_NUM) || cpu_mp_run[cpu])   /* only a halted secondary */
     return;
-if (mp_route_check ("a console deposit", cpu))          /* in its own process */
+if (!mp_model_ok && mp_route_check ("a console deposit", cpu)) /* (model not */
+    return;                                             /* ready for MP=PROCESSES) */
+if (mp_start_reg (cpu, rg, val))                        /* in its own process */
     return;
 cpu_ctx[cpu].R[rg & 0xF] = val;
 }
@@ -426,7 +432,9 @@ void cpu_start (int32 cpu, uint32 addr)
 {
 if ((cpu <= 0) || (cpu >= KA_NUM) || cpu_mp_run[cpu])
     return;
-if (mp_route_check ("the start", cpu))                  /* in its own process */
+if (!mp_model_ok && mp_route_check ("the start", cpu))
+    return;
+if (mp_start_cpu (cpu, addr))                           /* in its own process */
     return;
 cpu_ctx[cpu].R[nPC] = (int32) addr;
 cpu_ctx[cpu].PSL = PSL_IS | PSL_IPL1F;                  /* kernel, IS, IPL 31 */
@@ -446,8 +454,10 @@ int32 pc;
 
 if ((cpu <= 0) || (cpu >= KA_NUM) || !cpu_mp_run[cpu])
     return FALSE;
-if ((cpu != cur_cpu) && mp_route_check ("the halt", cpu))  /* in its own process */
+if ((cpu != cur_cpu) && !mp_model_ok && mp_route_check ("the halt", cpu))
     return FALSE;
+if ((cpu != cur_cpu) && mp_halt_cpu (cpu, code))        /* in its own process: */
+    return TRUE;                                        /* it halts there */
 cpu_mp_run[cpu] = FALSE;
 if (cpu == cur_cpu) {                                   /* the running one */
     pc = PC;
@@ -458,7 +468,8 @@ else {
     pc = cpu_ctx[cpu].R[nPC];
     cpu_ctx[cpu].R[nAP] = (code >> 8) & 0xFF;
     }
-rxcd_halt (cpu, code, pc);
+if (!mp_halt_note (cpu, code, pc))                      /* (CPU process: the primary */
+    rxcd_halt (cpu, code, pc);                          /* runs the console code) */
 return TRUE;
 }
 
@@ -866,12 +877,23 @@ for ( ;; ) {
 #if defined (VAX_MP)
     if ((--cpu_mp_qleft <= 0) && mp_atomic) {           /* MP=PROCESSES turn end */
         cpu_mp_qleft = cpu_mp_quantum;
-        if ((temp = mp_poll ()) != SCPE_OK)             /* a stop request */
-            ABORT (temp);
-        if ((mp_self != 0) && !cpu_mp_run[mp_self]) {   /* this CPU halted */
-            PSL = PSL | cc;
-            mp_child_halted ();                         /* (ends the process) */
+        if ((temp = mp_poll ()) != SCPE_OK)             /* a stop request, the */
+            ABORT (temp);                               /* mailboxes (primary) */
+        if (mp_self != 0) {                             /* CPU process: */
+            if (mp_child_halt_req (&temp))              /* the primary halts it */
+                cpu_mp_stop (mp_self, temp);
+            if (!cpu_mp_run[mp_self]) {                 /* halted: wait for the */
+                PSL = PSL | cc;                         /* console's start (or */
+                mp_child_halted ();                     /* the end of the run) */
+                cc = PSL & CC_MASK;                     /* started: its new state */
+                PSL = PSL & ~CC_MASK;
+                set_map_reg ();
+                GET_CUR;
+                FLUSH_ISTR;
+                fault_PC = PC;
+                }
             }
+        SET_IRQL;                                       /* flags set by the others */
         }
     if (cpu_mp_qleft <= 0) {                            /* end of this turn? */
         int32 nxt = cpu_mp_next ();
@@ -3599,6 +3621,10 @@ return 0;                                               /* set new cc's */
 
 void cpu_idle (void)
 {
+#if defined (VAX_MP)
+if (mp_atomic)                                          /* CPU processes run: the */
+    return;                                             /* primary serves them */
+#endif
 #if defined (VAX_MP)
 int32 n;
 

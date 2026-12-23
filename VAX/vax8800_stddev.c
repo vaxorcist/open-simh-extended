@@ -32,6 +32,10 @@
    todr         time of year clock (kept by the console)
    tmr          interval timer
 
+   23-Dec-2026  Ulli    MP=PROCESSES (vax_mp.c): the secondaries' console
+                        interrupt flags through tti1_ip/tto1_ip (shared
+                        between the CPU processes), their interval timers
+                        (TMR1 units, registers) run in their processes
    19-Dec-2026  Ulli    HELP CS and SHOW CS: on the 8810-8840 VMS uses only
                         CSA3 (CS2), SYSGEN CONNECT CONSOLE connects only it
    19-Dec-2026  Ulli    START/CPU n (comm function 14+n) starts the CPU with
@@ -237,6 +241,9 @@ int32 rx1_q[KA_NUM][16];                                /* secondaries' RXDB wor
 int32 rx1_cnt[KA_NUM] = { 0 };                          /* (index: CPU number) */
 int32 rx1_csr[KA_NUM] = { 0 };                          /* RXCS (IE) */
 int32 tti1_int[KA_NUM] = { 0 };                         /* receive interrupt */
+int32 *tti1_ip = tti1_int;                              /* tti1_int and tto1_int, */
+int32 *tto1_ip = tto1_int;                              /* shared by the CPU processes */
+                                                        /* (MP=PROCESSES, mp_share) */
 
 extern int32 con_halt (int32 code, int32 cc);
 extern int32 con_config_word (void);
@@ -566,9 +573,9 @@ int32 i;
 for (i = 0; i < KA_NUM; i++) {                          /* the secondaries' */
     rx1_cnt[i] = 0;                                     /* console registers */
     rx1_csr[i] = 0;
-    tti1_int[i] = 0;
+    tti1_ip[i] = 0;
     tto1_csr[i] = CSR_DONE;
-    tto1_int[i] = 0;
+    tto1_ip[i] = 0;
     }
 tto_buf = 0;
 tto_csr = CSR_DONE;
@@ -1158,6 +1165,15 @@ t_stat tmr1_reset (DEVICE *dptr)
 {
 int32 c;
 
+for (c = 1; c < KA_NUM; c++)                            /* MP=PROCESSES: each runs */
+    mp_register_unit (&tmr1_unit[c - 1], c);            /* in its CPU's process, */
+mp_register_state (tmr1_iccs, sizeof (tmr1_iccs[0]));   /* which hands the timer */
+mp_register_state (tmr1_icr, sizeof (tmr1_icr[0]));     /* back at the end of a */
+mp_register_state (tmr1_nicr, sizeof (tmr1_nicr[0]));   /* run */
+mp_register_state (tmr1_int, sizeof (tmr1_int[0]));
+mp_share ((void **) &tti1_ip, tti1_int, sizeof (tti1_int));
+mp_share ((void **) &tto1_ip, tto1_int, sizeof (tto1_int));
+
 for (c = 0; c < KA_NUM; c++) {
     tmr1_iccs[c] = 0;
     tmr1_icr[c] = tmr1_nicr[c] = 0;
@@ -1192,7 +1208,7 @@ sim_debug (CONDEB_RXDB, &tti_dev, "CPU %d RXDB <- %03X\n", c, word & 0xFFF);
 if (rx1_cnt[c] < 16)
     rx1_q[c][rx1_cnt[c]++] = word;
 if (rx1_csr[c] & CSR_IE)
-    tti1_int[c] = 1;
+    tti1_ip[c] = 1;
 }
 
 int32 rxcs1_rd (void)
@@ -1205,7 +1221,7 @@ void rxcs1_wr (int32 data)
 int32 c = cur_cpu;
 
 rx1_csr[c] = data & CSR_IE;
-tti1_int[c] = (rx1_csr[c] && rx1_cnt[c])? 1: 0;
+tti1_ip[c] = (rx1_csr[c] && rx1_cnt[c])? 1: 0;
 }
 
 int32 rxdb1_rd (void)
@@ -1218,7 +1234,7 @@ t = rx1_q[c][0];
 for (i = 1; i < rx1_cnt[c]; i++)
     rx1_q[c][i - 1] = rx1_q[c][i];
 rx1_cnt[c] = rx1_cnt[c] - 1;
-tti1_int[c] = ((rx1_csr[c] & CSR_IE) && rx1_cnt[c])? 1: 0;
+tti1_ip[c] = ((rx1_csr[c] & CSR_IE) && rx1_cnt[c])? 1: 0;
 return t;
 }
 
@@ -1235,7 +1251,7 @@ void txcs1_wr (int32 data)
 int32 c = cur_cpu;
 
 tto1_csr[c] = (tto1_csr[c] & ~TXCS_WR) | (data & TXCS_WR) | CSR_DONE;
-tto1_int[c] = (tto1_csr[c] & CSR_IE)? 1: 0;
+tto1_ip[c] = (tto1_csr[c] & CSR_IE)? 1: 0;
 }
 
 void txdb1_wr (int32 data)
@@ -1255,7 +1271,7 @@ else {
     con_wr_txdb (data & WMASK);
     con_req_cpu = 0;
     }
-tto1_int[c] = (tto1_csr[c] & CSR_IE)? 1: 0;
+tto1_ip[c] = (tto1_csr[c] & CSR_IE)? 1: 0;
 }
 
 /* Interval timer unit service */

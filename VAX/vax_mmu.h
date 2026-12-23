@@ -24,7 +24,9 @@
    in this Software without prior written authorization from Robert M Supnik.
 
    23-Dec-26    Ulli    WriteB, WriteW, WriteU: MP_MERGE (atomic while CPU
-                        processes run, vax_mp.h)
+                        processes run, vax_mp.h); I/O space accesses through
+                        MP_READIO ... MP_WRITEREGU (a CPU process asks the
+                        primary, vax_mp.c)
    02-Dec-26    Ulli    VAX 8200: hooks for the KA820 cache and the MS820
                         ECC diagnostic mode (VAX_820 only)
    29-Nov-13    RMS     Reworked unaligned flows
@@ -302,9 +304,9 @@ if (ADDR_IS_MEM (pa))
 else {
     mchk_ref = REF_V;
     if (ADDR_IS_IO (pa))
-        dat = ReadIO (pa, L_BYTE);
+        dat = MP_READIO (pa, L_BYTE);
     else
-        dat = ReadReg (pa, L_BYTE);
+        dat = MP_READREG (pa, L_BYTE);
     }
 return ((dat >> ((pa & 3) << 3)) & BMASK);
 }
@@ -318,9 +320,9 @@ if (ADDR_IS_MEM (pa))
 else {
     mchk_ref = REF_V;
     if (ADDR_IS_IO (pa))
-        dat = ReadIO (pa, L_WORD);
+        dat = MP_READIO (pa, L_WORD);
     else 
-        dat = ReadReg (pa, L_WORD);
+        dat = MP_READREG (pa, L_WORD);
     }
 return ((dat >> ((pa & 2)? 16: 0)) & WMASK);
 }
@@ -331,8 +333,8 @@ if (ADDR_IS_MEM (pa))
     return M[pa >> 2];
 mchk_ref = REF_V;
 if (ADDR_IS_IO (pa))
-    return ReadIO (pa, L_LONG);
-return ReadReg (pa, L_LONG);
+    return MP_READIO (pa, L_LONG);
+return MP_READREG (pa, L_LONG);
 }
 
 static SIM_INLINE int32 ReadLP (uint32 pa)
@@ -342,8 +344,8 @@ if (ADDR_IS_MEM (pa))
 mchk_va = pa;
 mchk_ref = REF_P;
 if (ADDR_IS_IO (pa))
-    return ReadIO (pa, L_LONG);
-return ReadReg (pa, L_LONG);
+    return MP_READIO (pa, L_LONG);
+return MP_READREG (pa, L_LONG);
 }
 
 /* Read unaligned physical (in virtual context)
@@ -364,9 +366,9 @@ if (ADDR_IS_MEM (pa))
 else {
     mchk_ref = REF_V;
     if (ADDR_IS_IO (pa))
-        dat = ReadIOU (pa, lnt);
+        dat = MP_READIOU (pa, lnt);
     else
-        dat = ReadRegU (pa, lnt);
+        dat = MP_READREGU (pa, lnt);
     }
 return ((dat >> sc) & insert[lnt]);
 }
@@ -391,9 +393,9 @@ if (ADDR_IS_MEM (pa)) {
 else {
     mchk_ref = REF_V;
     if (ADDR_IS_IO (pa))
-        WriteIO (pa, val, L_BYTE);
+        MP_WRITEIO (pa, val, L_BYTE);
     else
-        WriteReg (pa, val, L_BYTE);
+        MP_WRITEREG (pa, val, L_BYTE);
     }
 return;
 }
@@ -410,9 +412,9 @@ if (ADDR_IS_MEM (pa)) {
 else {
     mchk_ref = REF_V;
     if (ADDR_IS_IO (pa))
-        WriteIO (pa, val, L_WORD);
+        MP_WRITEIO (pa, val, L_WORD);
     else
-        WriteReg (pa, val, L_WORD);
+        MP_WRITEREG (pa, val, L_WORD);
     }
 return;
 }
@@ -424,9 +426,9 @@ if (ADDR_IS_MEM (pa))
 else {
     mchk_ref = REF_V;
     if (ADDR_IS_IO (pa))
-        WriteIO (pa, val, L_LONG);
+        MP_WRITEIO (pa, val, L_LONG);
     else
-        WriteReg (pa, val, L_LONG);
+        MP_WRITEREG (pa, val, L_LONG);
     }
 return;
 }
@@ -439,9 +441,9 @@ else {
     mchk_va = pa;
     mchk_ref = REF_P;
     if (ADDR_IS_IO (pa))
-        WriteIO (pa, val, L_LONG);
+        MP_WRITEIO (pa, val, L_LONG);
     else
-        WriteReg (pa, val, L_LONG);
+        MP_WRITEREG (pa, val, L_LONG);
     }
 return;
 }
@@ -466,9 +468,9 @@ if (ADDR_IS_MEM (pa)) {
 else {
     mchk_ref = REF_V;
     if ADDR_IS_IO (pa)
-        WriteIOU (pa, val, lnt);
+        MP_WRITEIOU (pa, val, lnt);
     else
-        WriteRegU (pa, val, lnt);
+        MP_WRITEREGU (pa, val, lnt);
     }
 return;
 }
