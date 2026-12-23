@@ -25,6 +25,8 @@
 
    xbi          DWMBA XMI-to-VAXBI adapters (one per VAXBI)
 
+   23-Dec-2026  Ulli    A plain SHOW XBI lists the adapters (as SHOW XBI
+                        ADAPTERS; it showed nothing); HELP XBI names the 6600
    22-Dec-2026  Ulli    DWMBB on the XMI-2 models (VAX 6500, 6600): AUTLR,
                         ACSR, ARVR, XFAER, ABEAR, page map registers;
                         NEXREQ register over the right elements (228)
@@ -254,6 +256,8 @@ REG xbi_reg[] = {
 MTAB xbi_mod[] = {
     { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "ADAPTERS", NULL, NULL, &xbi_show, NULL,
       "Display the DWMBAs: XMI node, VAXBI, interrupt setup" },
+    { MTAB_XTD|MTAB_VDV, 1, "", NULL, NULL, &xbi_show, NULL, /* the same in a */
+      NULL },                                           /* plain SHOW XBI */
     { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "NODES", NULL, NULL, &bi_show_nodes, NULL,
       "Display the VAXBI nodes of every VAXBI" },
     { 0 }
@@ -883,26 +887,39 @@ for (l = 0; l < NEXUS_HLVL; l++) {                      /* (the devices' resets 
 return SCPE_OK;
 }
 
-/* SHOW XBI ADAPTERS */
+/* SHOW XBI ADAPTERS (val 0), and a plain SHOW XBI (val 1): there the
+   list follows the device name after a heading, and SCP ends the last
+   line */
 
 t_stat xbi_show (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
 int32 b, n = 0;
 
+if (val) {
+    for (b = 0; b < xbi_bi_count (); b++)
+        n = n + (bi_present (b) != 0);
+    if (n == 0) {
+        fprintf (st, "no %s", XBI_DWMBB? "DWMBB": "DWMBA");
+        return SCPE_OK;
+        }
+    fprintf (st, "%d %s%s:", n, XBI_DWMBB? "DWMBB": "DWMBA", (n == 1)? "": "s");
+    }
+n = 0;
 for (b = 0; b < xbi_bi_count (); b++) {
     XBI_CTX *x = &xbi[b];
 
     if (!bi_present (b))
         continue;
     n++;
-    fprintf (st, "VAXBI %d: %s at XMI node %X, %s/B at VAXBI node %d; "
-                 "XBI interrupts %s, destinations %04X, vector offset %04X\n",
-             b, XBI_DWMBB? "DWMBB": "DWMBA", XBI_XMI_NODE (b),
+    fprintf (st, "%sVAXBI %d: %s at XMI node %X, %s/B at VAXBI node %d; "
+                 "XBI interrupts %s, destinations %04X, vector offset %04X%s",
+             val? "\n": "",                             /* plain SHOW: line end */
+             b, XBI_DWMBB? "DWMBB": "DWMBA", XBI_XMI_NODE (b),   /* before */
              XBI_DWMBB? "DWMBB": "DWMBA", XBI_BI_NODE, (x->bcsr & BCSR_EIE) ? "enabled" : "disabled",
-             x->bidr & 0xFFFF, x->bvor & BVOR_RW);
+             x->bidr & 0xFFFF, x->bvor & BVOR_RW, val? "": "\n");
     }
 if (n == 0)
-    fprintf (st, "no DWMBA\n");
+    fprintf (st, "no %s\n", XBI_DWMBB? "DWMBB": "DWMBA");
 return SCPE_OK;
 }
 
@@ -913,10 +930,10 @@ fprintf (st, "The DWMBA connects a VAXBI to the XMI.  VAXBI 0 is always there, V
 fprintf (st, "1-3 when a device is put on them (SET dev BI=b); the DWMBA of VAXBI\n");
 fprintf (st, "0-3 is XMI node D, E, C, B (DEC's order of the adapters).  The DWMBA/B\n");
 fprintf (st, "is node 1 of its VAXBI (device type 2107).\n\n");
-fprintf (st, "On the VAX 6500 (XMI-2) the adapters are DWMBBs: DWMBB/A XDEV 0001 2002,\n");
-fprintf (st, "DWMBB/B device type 210F, and the DWMBB/A's further registers AUTLR,\n");
-fprintf (st, "ACSR, ARVR, XFAER, ABEAR and its 64K page map registers (node space\n");
-fprintf (st, "+ 200 to + 401FC).  The DWMBB stays in DWMBA compatibility mode (its\n");
+fprintf (st, "On the VAX 6500 and 6600 (XMI-2) the adapters are DWMBBs: DWMBB/A XDEV\n");
+fprintf (st, "0001 2002, DWMBB/B device type 210F, and the DWMBB/A's further registers\n");
+fprintf (st, "AUTLR, ACSR, ARVR, XFAER, ABEAR and its 64K page map registers (node\n");
+fprintf (st, "space + 200 to + 401FC).  The DWMBB stays in DWMBA compatibility mode (its\n");
 fprintf (st, "state after a reset, the mode VMS V5.5 uses): the page map registers\n");
 fprintf (st, "keep what is written, VAXBI addresses are not translated.\n\n");
 fprintf (st, "The CPU reaches VAXBI node n of VAXBI b at 2000 0000 + XMI node * 0200 0000\n");
@@ -924,7 +941,7 @@ fprintf (st, "+ n * 2000; a read nobody answers ends in a machine check, a write
 fprintf (st, "nobody answers sets AESR <6> and, with AIMR <31>, sends a write error\n");
 fprintf (st, "IVINTR to the AIVINTR destinations.  VAXBI interrupts reach the CPUs\n");
 fprintf (st, "named in BIDR when BCSR <31> is set.\n\n");
-fprintf (st, "  SHOW XBI ADAPTERS     the DWMBAs and their interrupt setup\n");
+fprintf (st, "  SHOW XBI ADAPTERS     the DWMBAs and their interrupt setup (also SHOW XBI)\n");
 fprintf (st, "  SHOW XBI NODES        the nodes of every VAXBI\n");
 fprintf (st, "  EXAMINE XMI <address> a DWMBA's XMI registers (XMI node space)\n\n");
 fprint_reg_help (st, dptr);

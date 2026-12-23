@@ -25,6 +25,8 @@
 
    xmi          XMI bus: node table, node space, commander errors
 
+   23-Dec-2026  Ulli    A plain SHOW XMI lists the nodes too (as SHOW XMI
+                        CONFIG; it showed nothing)
    22-Dec-2026  Ulli    xmi_wr_vmask (the bytes of a node register write),
                         xmi_cmdr_err (a commander's error other than CNAK,
                         such as a read error response from an adapter)
@@ -66,6 +68,9 @@ REG xmi_reg[] = {
 MTAB xmi_mod[] = {
     { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "CONFIG", NULL,
       NULL, &xmi_show_config, NULL, "Display the XMI nodes (node ID, module, device type, node space)" },
+    { MTAB_XTD|MTAB_VDV, 1, "", NULL,                   /* the same in a plain */
+      NULL, &xmi_show_config, NULL, NULL },             /* SHOW XMI (no name: */
+                                                        /* not in HELP) */
     { 0 }
     };
 
@@ -297,7 +302,8 @@ t_stat xmi_reset (DEVICE *dptr)
 return SCPE_OK;
 }
 
-/* SHOW XMI CONFIG */
+/* SHOW XMI CONFIG (val 0), and a plain SHOW XMI (val 1): there the list
+   follows the device name after a heading, and SCP ends the last line */
 
 t_stat xmi_show_config (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
@@ -305,13 +311,25 @@ int32 i, n = 0;
 
 build_dib_tab ();                                       /* the table as configured */
                                                         /* now (SET dev BI=b) */
+if (val) {
+    for (i = XMI_NODE_MIN; i <= XMI_NODE_MAX; i++)
+        n = n + (xmi_tab[i] != NULL);
+    if (n == 0) {
+        fprintf (st, "no XMI nodes");
+        return SCPE_OK;
+        }
+    fprintf (st, "%d node%s:", n, (n == 1)? "": "s");
+    }
+n = 0;
 for (i = XMI_NODE_MIN; i <= XMI_NODE_MAX; i++) {
     XMI_NODE *xn = xmi_tab[i];
 
     if (xn == NULL)
         continue;
-    fprintf (st, "node %X  %-8s XDEV %08X  node space %08X\n",
-             i, xn->name, xn->xdev, XMI_NODEADDR (i));
+    if (val)                                            /* plain SHOW: line end */
+        fprintf (st, "\n");                             /* before each line */
+    fprintf (st, "node %X  %-8s XDEV %08X  node space %08X%s",
+             i, xn->name, xn->xdev, XMI_NODEADDR (i), val? "": "\n");
     n++;
     }
 if (n == 0)
@@ -328,9 +346,10 @@ fprintf (st, "with its XMI registers XDEV (+0), XBER (+4) and, on commanders, XF
 fprintf (st, "An access to a node ID without a module, or to a register the node does\n");
 fprintf (st, "not have, ends in a command NO ACK: the CPU logs CNAK in its XBER and the\n");
 fprintf (st, "failing address in its XFADR.\n\n");
-fprintf (st, "SHOW XMI CONFIG lists the nodes.  EXAMINE XMI and DEPOSIT XMI reach node\n");
-fprintf (st, "space by physical address (the CPU's EXAMINE only reaches memory):\n\n");
-fprintf (st, "   sim> SHOW XMI CONFIG\n");
+fprintf (st, "SHOW XMI (or SHOW XMI CONFIG) lists the nodes.  EXAMINE XMI and DEPOSIT\n");
+fprintf (st, "XMI reach node space by physical address (the CPU's EXAMINE only reaches\n");
+fprintf (st, "memory):\n\n");
+fprintf (st, "   sim> SHOW XMI\n");
 fprintf (st, "   sim> EXAMINE XMI 21880000-21880010\n\n");
 fprintf (st, "SET XMI DEBUG=REG traces the XDEV, XBER and XFADR accesses, DEBUG=ERR the\n");
 fprintf (st, "command NO ACKs.\n");
