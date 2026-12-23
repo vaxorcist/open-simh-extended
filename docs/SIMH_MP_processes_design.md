@@ -1,7 +1,11 @@
-<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v1, 2026-12-18 (v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
-# One host process per simulated CPU: design (v1)
+<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v2, 2026-12-23 (v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
+# One host process per simulated CPU: design (v2)
 
-**Status:** design for review (Ulli, Kyle). Nothing is implemented. Facts
+**Status (v2, 2026-12-23):** approved by Ulli and Kyle ("Please start
+implementing this for all MP VAX models").  Sections 1-11 are v1 as
+reviewed; sections 12-14 are new in v2.  Nothing is implemented yet.
+
+**Status (v1):** design for review (Ulli, Kyle). Nothing is implemented. Facts
 about SIMH's code are from the `vax8800` branch of
 `vaxorcist/open-simh-extended` (2026-12-18); everything else is a proposal.
 
@@ -291,3 +295,95 @@ window and SCP integration: the larger part of the risk. Tests T1-T10. A
 first working version for the 8800 family is a project of several sessions,
 done in steps that each keep single-process mode unchanged (T1 after every
 step).
+
+## 12. All multiprocessor VAX models (v2)
+
+v1 covered the VAX 8800 family and the 8300.  Since then the `vax6000`
+simulator has come (VAX 6000, up to six CPUs).  The three simulators that
+build with `VAX_MP` (`VAX/vax_defs.h`), checked in `integration` 5f42878:
+
+| | VAX 8300 (`vax8200`) | VAX 8800 family (`vax8800`) | VAX 6000 (`vax6000`) |
+|---|---|---|---|
+| CPUs (`KA_NUM`) | 2 KA820 | 4 (8820-8840; 8800: 2) | 6 (6200: 4 KA62A; 6300/6400/6500/6600: 6) |
+| Bus of the CPUs | VAXBI | NMI | XMI |
+| Device interrupts | to the KA820 named by the device's IDEST | only the primary (NICTRL) | to the CPUs in each adapter's destination mask (DWMBA BIDR, KDM70 +48, DEMNA PDB mask); IDENT: first CPU wins |
+| Interprocessor interrupt | KA820 IPINTR | INOP / Polarstar NBW | IP IVINTR window (2101 0000) |
+| Secondary's console | RXCD (`vax820_ka.c`) | console registers per CPU (`vax8800_stddev.c`) | CCA buffers, polled by the primary at each clock tick (`vax6000_con.c`) |
+| Per-CPU timers | KA820 interval timer | interval timer per CPU | SSC timers 0/1 per CPU (`ka_unit[2 * KA_NUM]`, SIMH units in the event queue), interval timer |
+| Other per-CPU hardware | KA820 node registers, EEPROM | MCSTS/NICTRL/COR | KA62A/KA64A/KA65A/KA66A node registers (XBER NHALT/NRST written by other CPUs), CSR1/CSR2, the FV64A vector processor of a CPU (`vax_vector.c`) |
+| Guests that use more than one CPU | VMS V4.7 ASMP | VMS V4.7 ASMP (8800), V5.5 SMP | VMS V5.5 SMP |
+
+Consequences for the design:
+- The VAX 6000 is the general case of section 5: device interrupts may go
+  to any CPU.  The primary keeps the devices and computes, per CPU, the
+  levels the destination masks give it (`irq_lvl[n]`); a CPU process asks
+  for the vector through its mailbox, the IDENT runs in the primary, so
+  "first CPU wins" stays a decision taken in one place.
+- Registers of one CPU that another CPU writes (XBER NHALT/NRST, the IP
+  IVINTR window) are system state: they stay in the primary, which turns
+  them into commands (STOP, RESET) or `ipi[n]` for the CPU process.
+- The SSC timers are SIMH units today.  In a CPU process they are driven
+  by that process's instruction count (section 6), not by the primary's
+  event queue; in single-process mode nothing changes.
+- The FV64A belongs to its CPU and runs inside that CPU's process (it is
+  synchronous today, known issue 227).
+
+## 13. Implementation steps (v2)
+
+Each step keeps single-process mode (`MP=TURNS`) unchanged and ends with
+T1 for all three simulators; each is a commit of its own.
+
+| Step | Work | Tests |
+|---|---|---|
+| S1 | Shared core (`VAX/vax_mp.c`, `vax_mp.h`, new): control block, segments, mailbox, process start and exit, `SET CPU MP=`, `SHOW CPU MP`; the CPU-process main loop entered before SCP's command loop | T1; a CPU process that only answers RUN/STOP |
+| S2 | Memory: `M` in shared memory, atomic byte/word writes, atomic interlocked instructions, the global interlock | T1, T2 |
+| S3 | I/O through the mailbox (ReadReg/WriteReg and IPR paths that reach system state), machine checks returned | T1, T2 |
+| S4 | Time window, idle, per-process timers, THROTTLE | T1, T6 (parts) |
+| S5 | SCP: stop, registers, EXAMINE/DEPOSIT, breakpoints, SAVE/RESTORE, debug files | T1, T7, T8 |
+| S6 | VAX 8800 family: CPU start/stop, INOP/NBW, secondaries' console | T3, T4, T6, T9 on 8820-8840 |
+| S7 | VAX 6000: CPU start/stop through the CCA and XBER, IP IVINTR, interrupts by destination mask, SSC timers, FV64A | T3, T4, T6 on 6220-6460, 6560, 6660 |
+| S8 | VAX 8300: KA820 start/stop, IPINTR, BI interrupts by IDEST, RXCD | T3, T9 on the 8300 |
+| S9 | HELP, known issues, README; T5 and T10 on Ulli's and Kyle's hosts | T5, T10 |
+
+## 14. Questions to settle before the work starts (v2)
+
+Asked on 2026-12-23; the proposals are Claude's.
+
+- **M-1 Hosts.** On which hosts will parallel mode run (operating system,
+  x86-64 or ARM64, number of cores)?  Proposal: POSIX first (Linux and
+  macOS, x86-64 and ARM64), Windows later.  Claude's workspace is Linux
+  x86-64 with 2 cores: correctness can be tested there with up to six CPU
+  processes, but not the speed-up (T10) and not ARM (T5).
+- **M-2 T5 and T10.** Will Ulli and/or Kyle run T5 (an ARM64 host) and T10
+  (4 or more cores)?  Without T5 parallel mode would be limited to x86-64.
+- **M-3 Order.** S1-S5 shared, then the 8800 family (S6), the VAX 6000 (S7),
+  the 8300 (S8).  Proposal: yes.
+- **M-4 Commands.** `SET CPU MP=PROCESSES|TURNS` (default TURNS),
+  `SET CPU MPWINDOW=n` (instructions; default 100000, T6 decides the
+  final value), `SHOW CPU MP` (mode, window, per CPU: process id, state,
+  instruction count).  Proposal: yes.
+- **M-5 Default mode.** TURNS stays the default until T3-T9 pass on all
+  three simulators and Ulli and Kyle agree to change it.  Proposal: yes.
+- **M-6 Branch and integration.** A new topic branch `mp-processes` from
+  `integration`, patch 44; `integration` moved up after each step whose T1
+  passes (parallel mode marked experimental in HELP until M-5).  Proposal:
+  yes.
+- **M-7 More CPU processes than host cores** (e.g. a 6460 on a 4-core
+  host): allowed with a warning at BOOT (correct but slower).  Proposal:
+  yes.
+- **M-8 THROTTLE in parallel mode.** It throttles the primary; the window
+  keeps the secondaries with it.  Proposal: yes.
+- **M-9 Debug output** (`SET CPU DEBUG` in parallel mode): one file per CPU
+  process (`<debug file>.cpu<n>`, lines stamped with the instruction
+  count) rather than relaying lines to the primary (that would slow every
+  CPU).  Proposal: files.
+- **M-10 If T5 fails on ARM64** (memory ordering, 4.3): a store barrier
+  after every guest memory write on weakly ordered hosts (automatic, slower)
+  rather than x86-64 only.  Proposal: barrier.
+- **M-11 Guests.** VMS V5.5 (6000, 8800) and V4.7 (8800, 8300) are the
+  test guests.  Any other multiprocessor guest to cover (VMS V5.5-2,
+  ULTRIX SMP)?
+- **M-12 Kyle's part.** Review on GitHub (a pull request into
+  `integration` per step), or does Kyle take on parts himself (e.g.
+  Windows, the ARM runs)?
+
