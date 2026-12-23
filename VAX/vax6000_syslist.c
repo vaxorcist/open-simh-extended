@@ -25,7 +25,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
-   23-Dec-2026  Ulli    EX: the DEMNA (XMI node, vax_demna.c)
+   23-Dec-2026  Ulli    EX, EXB-EXF: up to six DEMNAs (XMI nodes, vax_demna.c)
    23-Dec-2026  Ulli    KDMT, KDMBT, KDMCT, KDMDT: the KDM70s' tape sides
                         (pdp11_tq.c)
    22-Dec-2026  Ulli    KDM, KDMB, KDMC, KDMD: the KDM70s (XMI nodes, pdp11_rq.c)
@@ -62,7 +62,7 @@ extern DEVICE xbi_dev;
 extern DEVICE kdb_dev;
 extern DEVICE kdm_dev[];
 extern DEVICE kdmt_dev[];
-extern DEVICE ex_dev;
+extern DEVICE ex_devs[];
 extern DEVICE tb_dev;
 extern DEVICE uba_dev;
 extern DEVICE rq_dev, rqb_dev, rqc_dev, rqd_dev;
@@ -96,7 +96,12 @@ DEVICE *sim_devices[] = {
     &kdmt_dev[1],
     &kdmt_dev[2],
     &kdmt_dev[3],
-    &ex_dev,                                    /* DEMNA (XMI node) */
+    &ex_devs[0],                                /* DEMNAs (XMI nodes) */
+    &ex_devs[1],
+    &ex_devs[2],
+    &ex_devs[3],
+    &ex_devs[4],
+    &ex_devs[5],
     &dmb_dev,                                   /* DMB32 (VAXBI node) */
     &et_dev,                                    /* DEBNA (VAXBI node) */
     &tb_dev,                                    /* KLESI-B (VAXBI node) */
