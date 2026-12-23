@@ -1780,7 +1780,7 @@ VAX6000 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
 	${VAXD}/vax_stddev.c ${VAXD}/vax_ssc.c ${VAXD}/vax_xmi.c \
 	${VAXD}/vax6000_ka.c ${VAXD}/vax6000_mem.c ${VAXD}/vax6000_syslist.c \
 	${VAXD}/vax6000_xbi.c ${VAXD}/vax6000_con.c ${VAXD}/vax6000_ka66.c ${VAXD}/vax_watch.c ${VAXD}/vax_bi.c ${VAXD}/vax_bi_dma.c \
-	${VAXD}/vax_vector.c \
+	${VAXD}/vax_vector.c ${VAXD}/vax_demna.c \
 	${VAXD}/vax820_uba.c ${VAXD}/vax820_klesib.c \
 	${VAXD}/vax_debna.c ${VAXD}/vax_dmb.c \
 	${VAXD}/vax_combo_lib.c ${VAXD}/vax_dmf.c ${VAXD}/vax_uw.c \

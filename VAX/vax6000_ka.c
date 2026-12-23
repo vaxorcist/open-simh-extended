@@ -29,6 +29,8 @@
    nvr          KA62A SSC battery RAM
    eeprom       KA62A EEPROM
 
+   23-Dec-2026  Ulli    DEMNA: its XMI INTR in eval_int and get_vector, its
+                        XMI node in build_dib_tab (vax_demna.c)
    23-Dec-2026  Ulli    A plain SHOW KA shows the model and which CPU's SSC
                         timer each unit is (it showed empty unit lines)
    22-Dec-2026  Ulli    KDM70s: their XMI INTRs in eval_int and get_vector
@@ -508,7 +510,8 @@ if ((ipl < IPL_MEMERR) && ka->memerr)                   /* hard error */
     return IPL_MEMERR;
 uba_eval_int ();                                        /* DWBUA requests */
 xl = xbi_int_levels (ka->node) |                        /* XMI INTRs of the DWMBAs */
-     kdm_int_levels (ka->node);                         /* and the KDM70s */
+     kdm_int_levels (ka->node) |                        /* the KDM70s */
+     ex_int_levels (ka->node);                          /* and the DEMNA */
 for (i = IPL_HMAX; i >= IPL_HMIN; i--) {                /* chk hwre int */
     if (i <= ipl)                                       /* at ipl? no int */
         return 0;
@@ -569,6 +572,8 @@ if (xbi_int_levels (ka->node) & (1 << l))               /* a DWMBA's XMI INTR */
     return xbi_vector (ka->node, l);
 if (kdm_int_levels (ka->node) & (1 << l))               /* a KDM70's XMI INTR */
     return kdm_vector (ka->node, l);
+if (ex_int_levels (ka->node) & (1 << l))                /* the DEMNA's XMI INTR */
+    return ex_vector (ka->node, l);
 return 0;                                               /* passive release */
 }
 
@@ -1643,6 +1648,8 @@ if ((r = mem_build_tab ()) != SCPE_OK)
 if ((r = xbi_build_tab ()) != SCPE_OK)                  /* DWMBAs */
     return r;
 if ((r = kdm_build_tab ()) != SCPE_OK)                  /* KDM70s */
+    return r;
+if ((r = ex_build_tab ()) != SCPE_OK)                   /* DEMNA */
     return r;
 return bi_count_rules ("");
 }

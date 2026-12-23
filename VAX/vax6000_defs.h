@@ -25,6 +25,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   23-Dec-2026  Ulli    ex_int_levels, ex_vector, ex_build_tab (DEMNA)
    22-Dec-2026  Ulli    BOOT_KDM70, kdm_int_levels, kdm_vector, kdm_build_tab
    22-Dec-2026  Ulli    VAX 6500/6600: sys_ka65a, sys_ka66a, SYS_XMI2, MS65A
                         memory up to 512 MB, MT_MAX for the NVAX, their ROM
@@ -640,6 +641,9 @@ int32 xbi_vector (int32 xmi_node, int32 l);             /* IDENT at IPL 14 + l *
 int32 kdm_int_levels (int32 cpu);                       /* KDM70s: XMI INTR levels */
 int32 kdm_vector (int32 cpu, int32 l);                  /*   and IDENT (pdp11_rq.c) */
 t_stat kdm_build_tab (void);                            /*   their XMI nodes */
+int32 ex_int_levels (int32 cpu);                        /* DEMNA: XMI INTR levels */
+int32 ex_vector (int32 cpu, int32 l);                   /*   and IDENT (vax_demna.c) */
+t_stat ex_build_tab (void);                             /*   its XMI node */
 
 /* KA62A (vax6000_ka.c) for the adapters */
 
