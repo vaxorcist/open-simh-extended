@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v2, 2026-12-23 (v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
-# One host process per simulated CPU: design (v2)
+<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v3, 2026-12-23 (v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
+# One host process per simulated CPU: design (v3)
 
 **Status (v2, 2026-12-23):** approved by Ulli and Kyle ("Please start
 implementing this for all MP VAX models").  Sections 1-11 are v1 as
@@ -349,6 +349,14 @@ T1 for all three simulators; each is a commit of its own.
 
 Asked on 2026-12-23; the proposals are Claude's.
 
+**Ulli's answers (2026-12-23):** M-1: his host is Debian 12 (Linux 6.1),
+x86-64, Intel Core i5-8250U, 4 cores, 8 threads; speed gain and ARM are
+not important.  M-2: nobody known for T5 (ARM64); parallel mode limited
+to x86-64 is fine for now; Ulli runs T10.  M-3 to M-9: as proposed.
+M-10: decided later (not needed while parallel mode is x86-64 only).
+M-11: VMS V5.5 on the 6000 and 8800, VMS V4.7 on the 8800 and 8300;
+others probably later.  M-12: Kyle watches, but takes no part himself.
+
 - **M-1 Hosts.** On which hosts will parallel mode run (operating system,
   x86-64 or ARM64, number of cores)?  Proposal: POSIX first (Linux and
   macOS, x86-64 and ARM64), Windows later.  Claude's workspace is Linux
@@ -386,4 +394,62 @@ Asked on 2026-12-23; the proposals are Claude's.
 - **M-12 Kyle's part.** Review on GitHub (a pull request into
   `integration` per step), or does Kyle take on parts himself (e.g.
   Windows, the ARM runs)?
+
+## 15. Implementation decisions (v3, steps S1 and S2)
+
+Decided by Claude while implementing (`VAX/vax_mp.c`, `vax_mp.h`), for
+review:
+
+1. **Fork instead of a hidden command-line switch (3).**  The primary
+   forks the CPU processes at the start of every run (sim_instr entry).
+   A fork copies the whole simulator, so a CPU process has exactly the
+   primary's configuration, registers and per-CPU state without any of it
+   being passed; at the end of the run each CPU process hands its per-CPU
+   state back through the control block and exits.  So between runs the
+   primary holds every CPU, and EXAMINE, DEPOSIT, SAVE, RESTORE and every
+   SET command (also SET CPU MODEL, memory size, breakpoints) work exactly
+   as with MP=TURNS: the next run's processes start from the result.
+   Cost: one fork per CPU per run start (cheap; the shared guest memory
+   is not copied).  POSIX only (M-1: Linux first); Windows would need the
+   design's switch plus a way to pass the configuration.
+2. **Process creation per run**, not once at BOOT (3, "decided at
+   implementation"): it follows from 1.
+3. **The CPU process's copy of the simulator** is cut down at once: its
+   event queue is emptied by unlinking (no sim_cancel, which could act on
+   the devices' threads that a fork does not copy), the asynchronous I/O
+   lock is set up afresh, SIGINT is ignored (Ctrl-E belongs to the
+   primary), Linux's PR_SET_PDEATHSIG ends it with the primary, it writes
+   no output (debug and log off: M-9's per-process debug files come with
+   S5), and it ends with _exit (no atexit handlers, no stdio flush of the
+   copied buffers).
+4. **Per-CPU state hand-over:** `mp_register_state (base, elem_size)`
+   registers an array whose element n is CPU n's; the core registers
+   cpu_ctx, cpu_mp_run and the two translation buffers.  The models
+   register theirs in S6-S8.
+5. **Guest memory:** `SET CPU MP=PROCESSES` moves M into a shared memory
+   segment (`simh-vaxmp-<pid>-memN`), `MP=TURNS` back to calloc; SET CPU
+   nM allocates a new segment.  Segments are removed at exit.
+6. **Atomic stores:** MP_MERGE (a compare-and-swap loop) in WriteB,
+   WriteW, WriteU (vax_mmu.h) and in the byte DMA writes of vax_bi_dma.c
+   and vax_demna.c, only while CPU processes run (`mp_atomic`); MP=TURNS
+   keeps the plain read-modify-write.
+7. **Interlocked instructions:** all seven hold one interlock (a spin lock
+   in the control block, with sched_yield after 1000 spins) for the whole
+   instruction, also BBSSI, BBCCI and ADAWI (4.3 proposed a CAS for
+   those): their byte or word store is an atomic merge anyway, and one
+   lock keeps every interlocked instruction atomic against every other.
+   An abort (fault, stop) releases it.
+8. **Not yet routed (S3, S6-S8):** a model that starts, halts or deposits
+   into a secondary while CPU processes run (`cpu_start`, `cpu_setreg`,
+   `cpu_mp_stop`) stops the run with a message (`mp_route_check`).
+   `SET CPU MPSTART=n:address` starts a halted secondary at sim> (a test
+   aid in both modes).
+
+**S1/S2 results (2026-12-23):** T2 on vax6000 (6460, six CPUs), vax8800
+(8840, four) and vax8200 (two): word stores into shared longwords, ADAWI
+on one word, a BBSSI/BBCCI spin lock around a plain ADDL2, and INSQTI/
+REMQHI on one 16-entry queue, all CPUs at once: every count exact, the
+same as MP=TURNS.  A scratch build without the atomic merge and without
+the interlock loses thousands of updates (and hangs in the queue test),
+so the test does detect races on this 2-core host.
 
