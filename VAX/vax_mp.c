@@ -26,6 +26,13 @@
    mp           CPU processes of the multiprocessor VAXen (VAX 8300, VAX
                 8800 family, VAX 6000)
 
+   23-Dec-2026  Ulli    Step S3 and the shared part of S6-S8: the I/O
+                        mailbox, shared interrupt flags (mp_share), timer
+                        units of the secondaries (mp_register_unit), the
+                        machine check state of a failed access, the start
+                        and halt of a secondary by the guest across the
+                        processes; the primary does not idle while CPU
+                        processes run
    23-Dec-2026  Ulli    First version (docs/SIMH_MP_processes_design.md,
                         steps S1 and S2: control block, CPU processes,
                         shared guest memory, atomic stores, interlock)
@@ -56,12 +63,31 @@
      interlocked instructions hold one interlock (a spin lock in the
      control block, MP_ILOCK).
 
-   Not yet (later steps of the design): device register accesses of a
-   secondary (mailbox, S3), the time window (S4), the models' start, halt
-   and interprocessor interrupts of a secondary (S6-S8).  Until then a
-   secondary that the guest starts, halts or interrupts through the
-   models' hardware makes the primary stop with a message (mp_route_check);
-   SET CPU MPSTART starts one for tests.
+   - The I/O mailbox (step S3): a CPU process does not have the devices,
+     so every access it makes to I/O space (MP_READIO ... MP_WRITEREGU in
+     vax_mmu.h) and to the IPRs the model routes (the consoles of the
+     secondaries, system registers) is put into its mailbox and carried
+     out by the primary, which polls the mailboxes at its turn ends, with
+     cur_cpu set to the asking CPU.  An abort there (machine check,
+     reserved operand) is caught and raised again in the CPU process,
+     with the model state the machine check frame needs
+     (mp_register_abort_state).
+   - Interrupt flags one CPU sets for another (interprocessor interrupts,
+     the console's interrupts of a secondary) live, while the CPU
+     processes run, in a pool in the control block (mp_share: the model
+     reaches them through a pointer that points to its own array at sim>
+     and into the pool during a run).
+   - Start and halt of a secondary by the guest: the console's deposits
+     and start (cpu_setreg, cpu_start) reach the CPU process through the
+     control block; a secondary that halts tells the primary, which runs
+     the model's console code for it (rxcd_halt); a halt the primary's
+     hardware requests (cpu_mp_stop) is done by the CPU process.
+   - Timer units of a secondary (mp_register_unit) run in its process:
+     the primary takes them out of its event queue for the run and puts
+     them back, with the time left, at its end.
+
+   Not yet: the time window (S4); the primary does not idle while CPU
+   processes run (they would wait for its mailbox service).
 */
 
 #include "vax_defs.h"
@@ -83,7 +109,12 @@
 
 #define MP_MAGIC        0x564D5031                      /* "VMP1" */
 #define MP_STATE_SIZE   (64 * 1024)                     /* per-CPU state hand-over */
-#define MP_NSTATE       16                              /* registered state arrays */
+#define MP_NSTATE       32                              /* registered state arrays */
+#define MP_POOL_SIZE    (16 * 1024)                     /* shared flags (mp_share) */
+#define MP_NSHARE       32
+#define MP_NUNIT        8                               /* timer units per CPU */
+#define MP_ABST_SIZE    256                             /* abort state of an access */
+#define MP_NABST        8
 #define MP_STOP_WAIT    10000                           /* ms for the CPU processes
                                                            to hand over and end */
 
@@ -91,6 +122,16 @@
 #define MP_ST_RUN       1                               /* running its CPU */
 #define MP_ST_HALT      2                               /* its CPU halted, waiting */
 #define MP_ST_DONE      3                               /* state handed over, ending */
+
+typedef struct {                                        /* one per CPU process */
+    volatile int32  req;                                /* request number (CPU) */
+    volatile int32  done;                               /* answered (primary) */
+    int32           op, a, val, lnt;                    /* MP_RIO ... MP_WIPR */
+    int32           res;                                /* read result */
+    int32           abortval;                           /* abort in the access */
+    int32           p1, p2, mva, mref;                  /* its parameters */
+    uint8           abst[MP_ABST_SIZE];                 /* model abort state */
+    } MP_MBOX;
 
 typedef struct {
     uint32          magic;
@@ -103,6 +144,15 @@ typedef struct {
     volatile int32  pid[KA_NUM];                        /* its host process id */
     volatile int32  stop_pc[KA_NUM];                    /* its PC when it stopped */
     uint32          st_len[KA_NUM];                     /* bytes of state handed over */
+    MP_MBOX         mbox[KA_NUM];                       /* I/O mailboxes */
+    volatile int32  start_req[KA_NUM];                  /* primary: start CPU n */
+    uint32          start_mask[KA_NUM];                 /* registers deposited */
+    int32           start_reg[KA_NUM][16];
+    volatile int32  halt_req[KA_NUM];                   /* primary: halt (code + 1) */
+    volatile int32  note_halt[KA_NUM];                  /* CPU n halted (code + 1) */
+    int32           note_pc[KA_NUM];
+    int32           unit_t[KA_NUM][MP_NUNIT];           /* timer units: time left */
+    uint8           pool[MP_POOL_SIZE];                 /* shared flags */
     uint8           st[KA_NUM][MP_STATE_SIZE];          /* the state */
     } MP_CTL;
 
@@ -111,6 +161,8 @@ int32 mp_self = 0;
 int32 mp_atomic = 0;
 int32 mp_window = 100000;
 int32 mp_ilock_held = 0;
+int32 mp_model_ok = 0;                                  /* set by the models that are
+                                                           ready (VAX 8800 family) */
 
 static MP_CTL *mp_ctl = NULL;                           /* control block */
 static SHMEM *mp_ctl_shm = NULL;
@@ -129,12 +181,43 @@ static struct {                                         /* per-CPU state arrays 
     } mp_st[MP_NSTATE];
 static int32 mp_nst = 0;
 
+static struct {                                         /* shared flags */
+    void **pptr;
+    void *home;
+    size_t size;
+    size_t off;                                         /* in the pool */
+    } mp_sh[MP_NSHARE];
+static int32 mp_nsh = 0;
+static size_t mp_pool_used = 0;
+
+static struct {                                         /* timer units */
+    UNIT *uptr;
+    int32 cpu;
+    int32 k;                                            /* its slot in unit_t */
+    } mp_un[KA_NUM * MP_NUNIT];
+static int32 mp_nun = 0;
+
+static struct {                                         /* abort state */
+    void *ptr;
+    size_t size;
+    } mp_ab[MP_NABST];
+static int32 mp_nab = 0;
+
 extern CPU_CTX cpu_ctx[];
 extern t_bool cpu_mp_run[];
 extern int32 cur_cpu;
 extern TLBENT cpu_stlb[KA_NUM][VA_TBSIZE], cpu_ptlb[KA_NUM][VA_TBSIZE];
 extern void cpu_start (int32 cpu, uint32 addr);
 extern void cpu_mp_save (void);
+extern int32 cpu_mp_qleft;
+extern jmp_buf save_env;
+extern int32 p1, p2;
+extern int32 mchk_va, mchk_ref;
+extern void rxcd_halt (int32 cpu, int32 code, int32 pc);
+extern t_bool cpu_mp_stop (int32 cpu, int32 code);
+extern void set_map_reg (void);
+extern int32 ReadIPR (int32 rg);
+extern void WriteIPR (int32 rg, int32 val);
 
 /* Per-CPU state: element n (elem_size bytes) of the array at base belongs
    to CPU n.  The CPU process of CPU n hands it back at the end of a run.
@@ -153,6 +236,73 @@ mp_st[mp_nst].base = (uint8 *) base;
 mp_st[mp_nst].size = elem_size;
 mp_nst++;
 }
+
+/* Shared flags: *pptr points to home at sim>; during a run to a copy in
+   the control block's pool that every process sees */
+
+void mp_share (void **pptr, void *home, size_t size)
+{
+int32 i;
+
+for (i = 0; i < mp_nsh; i++)
+    if (mp_sh[i].pptr == pptr)                          /* already there */
+        return;
+size = (size + 7) & ~((size_t) 7);
+if ((mp_nsh >= MP_NSHARE) || ((mp_pool_used + size) > MP_POOL_SIZE)) {
+    sim_printf ("%%SIM-ERROR: MP: no room for shared state of %u bytes\n", (uint32) size);
+    return;
+    }
+mp_sh[mp_nsh].pptr = pptr;
+mp_sh[mp_nsh].home = home;
+mp_sh[mp_nsh].size = size;
+mp_sh[mp_nsh].off = mp_pool_used;
+mp_pool_used = mp_pool_used + size;
+mp_nsh++;
+}
+
+/* A timer unit of CPU cpu (> 0): it runs in that CPU's process */
+
+void mp_register_unit (UNIT *uptr, int32 cpu)
+{
+int32 i, k = 0;
+
+if ((cpu <= 0) || (cpu >= KA_NUM))
+    return;
+for (i = 0; i < mp_nun; i++) {
+    if (mp_un[i].uptr == uptr)
+        return;
+    if (mp_un[i].cpu == cpu)
+        k++;
+    }
+if ((k >= MP_NUNIT) || (mp_nun >= (KA_NUM * MP_NUNIT)))
+    return;
+mp_un[mp_nun].uptr = uptr;
+mp_un[mp_nun].cpu = cpu;
+mp_un[mp_nun].k = k;
+mp_nun++;
+}
+
+/* Model state that a failed access sets for the machine check frame */
+
+void mp_register_abort_state (void *ptr, size_t size)
+{
+int32 i;
+size_t tot = 0;
+
+for (i = 0; i < mp_nab; i++) {
+    if (mp_ab[i].ptr == ptr)
+        return;
+    tot = tot + mp_ab[i].size;
+    }
+if ((mp_nab >= MP_NABST) || ((tot + size) > MP_ABST_SIZE))
+    return;
+mp_ab[mp_nab].ptr = ptr;
+mp_ab[mp_nab].size = size;
+mp_nab++;
+}
+
+static void mp_serve (void);
+static void mp_take_note (int32 n);
 
 static void mp_register_core (void)
 {
@@ -386,13 +536,16 @@ fprintf (st, "                                        (kernel, IPL 31, memory ma
 fprintf (st, "                                        off; for tests)\n");
 fprintf (st, "   sim> SHOW CPU MP                     mode, window and the CPU processes\n\n");
 fprintf (st, "With MP=PROCESSES guest memory is shared between the processes; byte\n");
-fprintf (st, "and word stores and the interlocked instructions are atomic.  The CPU\n");
-fprintf (st, "processes exist while the simulator runs; at sim> this process holds\n");
-fprintf (st, "every CPU again, so EXAMINE, DEPOSIT, SAVE and RESTORE work as with\n");
-fprintf (st, "MP=TURNS.  Not yet done: device register accesses of a secondary, the\n");
-fprintf (st, "time window, and the start, halt and interprocessor interrupts of a\n");
-fprintf (st, "secondary by the guest: a guest that uses them stops the simulator\n");
-fprintf (st, "with a message (docs/SIMH_MP_processes_design.md).\n\n");
+fprintf (st, "and word stores and the interlocked instructions are atomic.  A\n");
+fprintf (st, "secondary's device register accesses and console are carried out by\n");
+fprintf (st, "this process.  The CPU processes exist while the simulator runs; at\n");
+fprintf (st, "sim> this process holds every CPU again, so EXAMINE, DEPOSIT, SAVE and\n");
+fprintf (st, "RESTORE work as with MP=TURNS.  While CPU processes run this process\n");
+fprintf (st, "does not idle.  Done for the VAX 8800 family (VMS V5.5 SMP); on the VAX\n");
+fprintf (st, "8300 and VAX 6000 a guest that starts a secondary stops the simulator\n");
+fprintf (st, "with a message.  Not yet: the time window (MPWINDOW is kept, not used).\n");
+fprintf (st, "More CPU processes than host cores work, but CPUs waiting for one\n");
+fprintf (st, "another then lose time (docs/SIMH_MP_processes_design.md).\n\n");
 }
 
 /* Atomic merge of (val & mask) into the longword at p */
@@ -464,6 +617,13 @@ while (sim_clock_queue != QUEUE_LIST_END) {             /* no devices, no events
     }
 AIO_INIT;                                               /* its own asynch queue lock */
 sim_interval = 1000000;
+if (1) {
+    int32 i, t;
+
+    for (i = 0; i < mp_nun; i++)                        /* its timer units */
+        if ((mp_un[i].cpu == n) && ((t = mp_ctl->unit_t[n][mp_un[i].k]) > 0))
+            sim_activate (mp_un[i].uptr, (t > 1)? t - 1: 0);
+    }
 sim_deb = NULL;                                         /* no output from here */
 sim_log = NULL;
 mp_ctl->state[n] = cpu_mp_run[n]? MP_ST_RUN: MP_ST_HALT;
@@ -490,6 +650,23 @@ mp_ctl->stop_req = 0;
 mp_ctl->any_stop = 0;
 mp_ctl->ilock = 0;
 mp_told = 0;
+for (n = 0; n < mp_nsh; n++) {                          /* shared flags: into the pool */
+    memcpy (&mp_ctl->pool[mp_sh[n].off], mp_sh[n].home, mp_sh[n].size);
+    *mp_sh[n].pptr = &mp_ctl->pool[mp_sh[n].off];
+    }
+for (n = 0; n < mp_nun; n++) {                          /* secondaries' timer units: */
+    UNIT *uptr = mp_un[n].uptr;                         /* out of this event queue */
+
+    mp_ctl->unit_t[mp_un[n].cpu][mp_un[n].k] = sim_is_active (uptr)? sim_activate_time (uptr): 0;
+    sim_cancel (uptr);
+    }
+for (n = 1; n < KA_NUM; n++) {
+    memset (&mp_ctl->mbox[n], 0, sizeof (MP_MBOX));
+    mp_ctl->start_req[n] = 0;
+    mp_ctl->start_mask[n] = 0;
+    mp_ctl->halt_req[n] = 0;
+    mp_ctl->note_halt[n] = 0;
+    }
 mp_atomic = 1;                                          /* the processes inherit it */
 fflush (stdout);
 fflush (stderr);
@@ -533,6 +710,9 @@ if (!mp_atomic)
     return SCPE_OK;
 if (mp_self != 0)
     return mp_ctl->stop_req? SCPE_STOP: SCPE_OK;
+mp_serve ();                                            /* I/O of the CPU processes */
+for (n = 1; n < KA_NUM; n++)                            /* halts */
+    mp_take_note (n);
 if (mp_ctl->any_stop) {
     for (n = 1; n < KA_NUM; n++)
         if ((mp_ctl->state[n] == MP_ST_DONE) && (mp_ctl->reason[n] != SCPE_STOP)) {
@@ -574,6 +754,9 @@ uint32 len = 0;
 
 MP_IUNLOCK;
 mp_ctl->stop_pc[n] = PC;
+for (i = 0; i < mp_nun; i++)                            /* its timer units: time left */
+    if (mp_un[i].cpu == n)
+        mp_ctl->unit_t[n][mp_un[i].k] = sim_is_active (mp_un[i].uptr)? sim_activate_time (mp_un[i].uptr): 0;
 cpu_mp_save ();                                         /* globals -> cpu_ctx[n] */
 for (i = 0; i < mp_nst; i++) {
     if ((len + mp_st[i].size) > MP_STATE_SIZE)          /* (checked at registration */
@@ -591,16 +774,29 @@ _exit (0);                                              /* no atexit handlers, n
 #endif                                                  /* stdio flush of the copy */
 }
 
-/* CPU process: its CPU is halted.  Wait for the end of the run (the start
-   of a halted secondary by the guest comes with steps S6-S8). */
+/* CPU process: its CPU is halted.  Wait for the console's start (returns
+   with the CPU running; the caller re-derives the CPU state) or for the
+   end of the run. */
 
 void mp_child_halted (void)
 {
 #if defined (MP_HAVE_PROCESSES)
-mp_ctl->state[mp_self] = MP_ST_HALT;
+int32 n = mp_self, spins = 0;
+
+mp_ctl->state[n] = MP_ST_HALT;
+mp_ctl->halt_req[n] = 0;                                /* (already halted) */
 for ( ;; ) {
     if (mp_ctl->stop_req)
         mp_child_exit (SCPE_STOP);
+    if (mp_ctl->start_req[n]) {                         /* the console starts it */
+        mp_child_start_check ();
+        return;
+        }
+    if (++spins < 1000) {                               /* VMS waits for a started */
+        sched_yield ();                                 /* CPU: answer at once, then */
+        continue;                                       /* sleep */
+        }
+    spins = 1000;
     if (getppid () != (pid_t) mp_ctl->ppid)             /* primary gone */
         _exit (0);
     sim_os_ms_sleep (1);
@@ -629,6 +825,7 @@ for (waited = 0; ; waited++) {                          /* all handed over? */
             all = FALSE;
     if (all || (waited >= MP_STOP_WAIT))
         break;
+    mp_serve ();                                        /* (one may wait for I/O) */
     sim_os_ms_sleep (1);
     }
 __sync_synchronize ();
@@ -654,6 +851,19 @@ for (n = 1; n < KA_NUM; n++) {
     else if (mp_ctl->pid[n] < 0)
         mp_ctl->pid[n] = -mp_ctl->pid[n];               /* (reaped by mp_poll) */
     }
+for (n = 1; n < KA_NUM; n++)                            /* halts not yet noted */
+    mp_take_note (n);
+for (i = 0; i < mp_nsh; i++) {                          /* shared flags: back home */
+    memcpy (mp_sh[i].home, &mp_ctl->pool[mp_sh[i].off], mp_sh[i].size);
+    *mp_sh[i].pptr = mp_sh[i].home;
+    }
+for (i = 0; i < mp_nun; i++) {                          /* timer units: back into */
+    int32 t = mp_ctl->unit_t[mp_un[i].cpu][mp_un[i].k]; /* this event queue */
+
+    sim_cancel (mp_un[i].uptr);
+    if (t > 0)
+        sim_activate (mp_un[i].uptr, (t > 1)? t - 1: 0);
+    }
 mp_ctl->stop_req = 0;
 mp_ctl->any_stop = 0;
 mp_ctl->ilock = 0;
@@ -661,6 +871,235 @@ mp_ilock_held = 0;
 mp_atomic = 0;
 #endif
 return reason;
+}
+
+/* The I/O mailbox: CPU process side */
+
+int32 mp_io (int32 op, int32 a, int32 val, int32 lnt)
+{
+#if defined (MP_HAVE_PROCESSES)
+MP_MBOX *mb = &mp_ctl->mbox[mp_self];
+int32 seq = mb->req + 1;
+int32 spins = 0;
+
+mb->op = op;
+mb->a = a;
+mb->val = val;
+mb->lnt = lnt;
+__sync_synchronize ();
+mb->req = seq;
+while (mb->done != seq) {                               /* the primary serves it */
+    if ((++spins & 0xFF) == 0)
+        sched_yield ();
+    if ((spins & 0xFFFFF) == 0) {
+        if (getppid () != (pid_t) mp_ctl->ppid)
+            _exit (0);
+        }
+    }
+__sync_synchronize ();
+if (mb->abortval) {                                     /* failed: abort here */
+    int32 i;
+    size_t off = 0;
+
+    for (i = 0; i < mp_nab; i++) {                      /* the model's state */
+        memcpy (mp_ab[i].ptr, &mb->abst[off], mp_ab[i].size);
+        off = off + mp_ab[i].size;
+        }
+    p1 = mb->p1;
+    p2 = mb->p2;
+    mchk_va = mb->mva;
+    mchk_ref = mb->mref;
+    ABORT (mb->abortval);
+    }
+return mb->res;
+#else
+return 0;
+#endif
+}
+
+/* The I/O mailbox: primary side; at its turn ends and while it waits for
+   the end of a run */
+
+static void mp_serve_one (int32 n)
+{
+#if defined (MP_HAVE_PROCESSES)
+MP_MBOX *mb = &mp_ctl->mbox[n];
+jmp_buf save;
+volatile int32 ab;
+volatile int32 res = 0;
+int32 sv_p1 = p1, sv_p2 = p2, sv_mva = mchk_va, sv_mref = mchk_ref;
+int32 op = mb->op, a = mb->a, val = mb->val, lnt = mb->lnt;
+
+__sync_synchronize ();
+memcpy (&save, &save_env, sizeof (jmp_buf));
+cur_cpu = n;                                            /* the asking CPU's view */
+ab = setjmp (save_env);
+if (ab == 0) {
+    switch (op) {
+    case MP_RIO:    res = ReadIO ((uint32) a, lnt); break;
+    case MP_RIOU:   res = ReadIOU ((uint32) a, lnt); break;
+    case MP_RREG:   res = ReadReg ((uint32) a, lnt); break;
+    case MP_RREGU:  res = ReadRegU ((uint32) a, lnt); break;
+    case MP_WIO:    WriteIO ((uint32) a, val, lnt); break;
+    case MP_WIOU:   WriteIOU ((uint32) a, val, lnt); break;
+    case MP_WREG:   WriteReg ((uint32) a, val, lnt); break;
+    case MP_WREGU:  WriteRegU ((uint32) a, val, lnt); break;
+    case MP_RIPR:   res = ReadIPR (a); break;
+    case MP_WIPR:   WriteIPR (a, val); break;
+    default:        break;
+        }
+    mb->abortval = 0;
+    }
+else {                                                  /* an abort: hand it over */
+    int32 i;
+    size_t off = 0;
+
+    mb->abortval = ab;
+    mb->p1 = p1;
+    mb->p2 = p2;
+    mb->mva = mchk_va;
+    mb->mref = mchk_ref;
+    for (i = 0; i < mp_nab; i++) {
+        memcpy (&mb->abst[off], mp_ab[i].ptr, mp_ab[i].size);
+        off = off + mp_ab[i].size;
+        }
+    }
+cur_cpu = 0;
+memcpy (&save_env, &save, sizeof (jmp_buf));
+p1 = sv_p1;
+p2 = sv_p2;
+mchk_va = sv_mva;
+mchk_ref = sv_mref;
+mb->res = res;
+SET_IRQL;                                               /* the primary's own again */
+__sync_synchronize ();
+mb->done = mb->req;
+#endif
+}
+
+static void mp_serve (void)
+{
+#if defined (MP_HAVE_PROCESSES)
+int32 n;
+
+for (n = 1; n < KA_NUM; n++)
+    if (mp_ctl->mbox[n].req != mp_ctl->mbox[n].done)
+        mp_serve_one (n);
+#endif
+}
+
+/* Start and halt of a secondary across the processes */
+
+t_bool mp_start_reg (int32 cpu, int32 rg, int32 val)    /* primary: console deposit */
+{
+#if defined (MP_HAVE_PROCESSES)
+if (!mp_atomic || (mp_self != 0) || (cpu <= 0) || (cpu >= KA_NUM))
+    return FALSE;
+mp_ctl->start_reg[cpu][rg & 0xF] = val;
+mp_ctl->start_mask[cpu] |= (1u << (rg & 0xF));
+return TRUE;
+#else
+return FALSE;
+#endif
+}
+
+t_bool mp_start_cpu (int32 cpu, uint32 addr)            /* primary: console start */
+{
+#if defined (MP_HAVE_PROCESSES)
+if (!mp_atomic || (mp_self != 0) || (cpu <= 0) || (cpu >= KA_NUM))
+    return FALSE;
+mp_ctl->start_reg[cpu][nPC] = (int32) addr;
+mp_ctl->start_mask[cpu] |= (1u << nPC);
+mp_ctl->note_halt[cpu] = 0;
+cpu_mp_run[cpu] = TRUE;                                 /* the primary's view */
+__sync_synchronize ();
+mp_ctl->start_req[cpu] = 1;
+return TRUE;
+#else
+return FALSE;
+#endif
+}
+
+void mp_child_start_check (void)                        /* CPU process: start it */
+{
+#if defined (MP_HAVE_PROCESSES)
+int32 n = mp_self, rg;
+uint32 mask;
+
+if (!mp_ctl->start_req[n])
+    return;
+__sync_synchronize ();
+mask = mp_ctl->start_mask[n];
+for (rg = 0; rg < 16; rg++)                             /* the deposits */
+    if (mask & (1u << rg))
+        R[rg] = mp_ctl->start_reg[n][rg];
+PSL = PSL_IS | PSL_IPL1F;                               /* as cpu_start: kernel, */
+mapen = 0;                                              /* IS, IPL 31, no memory */
+set_map_reg ();                                         /* management */
+cpu_mp_run[n] = TRUE;
+mp_ctl->start_mask[n] = 0;
+mp_ctl->halt_req[n] = 0;
+mp_ctl->state[n] = MP_ST_RUN;
+__sync_synchronize ();
+mp_ctl->start_req[n] = 0;
+#endif
+}
+
+t_bool mp_halt_cpu (int32 cpu, int32 code)              /* primary: halt cpu */
+{
+#if defined (MP_HAVE_PROCESSES)
+if (!mp_atomic || (mp_self != 0) || (cpu <= 0) || (cpu >= KA_NUM))
+    return FALSE;
+mp_ctl->halt_req[cpu] = code + 1;
+return TRUE;
+#else
+return FALSE;
+#endif
+}
+
+t_bool mp_child_halt_req (int32 *code)                  /* CPU process: asked to halt? */
+{
+#if defined (MP_HAVE_PROCESSES)
+int32 h = mp_ctl->halt_req[mp_self];
+
+if (h == 0)
+    return FALSE;
+mp_ctl->halt_req[mp_self] = 0;
+*code = h - 1;
+return TRUE;
+#else
+return FALSE;
+#endif
+}
+
+t_bool mp_halt_note (int32 cpu, int32 code, int32 pc)   /* CPU process: it halted */
+{
+#if defined (MP_HAVE_PROCESSES)
+if (mp_self == 0)
+    return FALSE;
+mp_ctl->note_pc[cpu] = pc;
+__sync_synchronize ();
+mp_ctl->note_halt[cpu] = code + 1;
+return TRUE;
+#else
+return FALSE;
+#endif
+}
+
+static void mp_take_note (int32 n)                      /* primary: a CPU halted */
+{
+#if defined (MP_HAVE_PROCESSES)
+int32 h = mp_ctl->note_halt[n];
+
+if (h == 0)
+    return;
+__sync_synchronize ();
+mp_ctl->note_halt[n] = 0;
+if (mp_ctl->start_req[n])                               /* started again already */
+    return;
+cpu_mp_run[n] = FALSE;                                  /* the primary's view */
+rxcd_halt (n, h - 1, mp_ctl->note_pc[n]);               /* the model's console */
+#endif
 }
 
 /* Primary: a model's hardware acts on secondary cpu (start, halt,
