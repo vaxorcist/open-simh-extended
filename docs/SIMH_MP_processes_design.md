@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v3, 2026-12-23 (v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
-# One host process per simulated CPU: design (v3)
+<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v4, 2026-12-23 (v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
+# One host process per simulated CPU: design (v4)
 
 **Status (v2, 2026-12-23):** approved by Ulli and Kyle ("Please start
 implementing this for all MP VAX models").  Sections 1-11 are v1 as
@@ -452,4 +452,65 @@ REMQHI on one 16-entry queue, all CPUs at once: every count exact, the
 same as MP=TURNS.  A scratch build without the atomic merge and without
 the interlock loses thousands of updates (and hangs in the queue test),
 so the test does detect races on this 2-core host.
+
+## 16. Step S3 and the VAX 8800 family (v4)
+
+Commit `mp-processes` 07dc457, `integration` 24aac73 (README v27); patch
+44 v2.
+
+**Generic (`vax_mp.c`, `vax_cpu.c`, `vax_mmu.h`), decided by Claude:**
+1. **I/O mailbox:** in a CPU process every I/O space access of
+   `vax_mmu.h` (MP_READIO ... MP_WRITEREGU) and the IPRs the model names
+   go to the primary.  The primary serves the mailboxes at its turn ends
+   (every QUANTUM instructions) and while it waits for the end of a run,
+   with cur_cpu set to the asking CPU and its own setjmp: an abort in the
+   access (machine check, reserved operand) is handed back and raised in
+   the CPU process, with the state the model registers for the frame
+   (`mp_register_abort_state`).  Afterwards the primary re-evaluates its
+   own interrupts.
+2. **Shared flags** (`mp_share`): a pointer the model uses for an array
+   points to that array at sim> (so registers, SAVE and RESTORE see it)
+   and, during a run, to a copy in the control block's pool.
+3. **Timer units of a secondary** (`mp_register_unit`): taken out of the
+   primary's event queue for the run, run in the CPU process, put back
+   with the time left at the end.
+4. **Start, halt:** `cpu_setreg`/`cpu_start` of a halted secondary put the
+   registers and the start into the control block; the CPU process,
+   waiting while its CPU is halted, starts it.  A secondary that halts
+   (HALT, `cpu_mp_stop`) tells the primary, which runs the model's
+   console code (`rxcd_halt`) and updates its view of the CPU; a halt the
+   primary requests is done by the CPU process at its next turn end.
+5. **Interrupts** set by another process are seen at the next turn end
+   (SET_IRQL every QUANTUM instructions in both kinds of process).
+6. **No idling of the primary** while CPU processes run: a secondary
+   waiting for its mailbox would wait for the primary's sleep.  (The time
+   window, S4, comes later.)
+7. **Each run start forks**, including the short runs between expect
+   actions of a script (SIMH stops and continues for each): every
+   hand-over is exercised many times per test.
+8. **Models switch it on** (`mp_model_ok`): until a model is done, the
+   start of a secondary by its guest stops the run with a message.
+
+**VAX 8800 family (`vax8800_sysdev.c`, `vax8800_stddev.c`):** INOP
+requests and the secondaries' console interrupt flags are shared; RXCS,
+RXDB, TXCS, TXDB (the secondaries' consoles) and NMIFSR, NMISILO, NMIEAR,
+NMICLR go to the primary; MCSTS, NICTRL, COR and the TMR1 timer of a
+secondary stay with its process; NBI, DWBUA, memory and NMI fault
+interrupts are only taken in the primary (only the primary takes them on
+the hardware too, NICTRL); the NMI timeout state (NMIFSR, NMIEAR, the
+machine check code) goes with a machine check to the CPU process.
+Limitation: an NMI write timeout of a secondary raises the NMI fault
+interrupt on the primary.
+
+**Results:** tests/vax_mp/README.txt v2 (VMS V5.5 SMP on the 8840 and
+8800 with MP=PROCESSES to SHUTDOWN COMPLETE; four processes on four CPUs
+at once; 8820: 42 s against 79 s per loop).  On a host with fewer cores
+than CPU processes, spinning CPUs lose time while the host deschedules a
+lock holder.
+
+**Next:** the VAX 6000 (device interrupts to any CPU by destination
+mask, IDENT in the primary, the CCA console, NHALT/NRST, the SSC timers,
+the KA private space in the CPU process) and the VAX 8300 (KA820 IDEST
+interrupts, IPINTR, RXCD); then the time window (S4), SCP details (S5),
+the VMS V4.7 tests (Ulli's V4.7 image is needed in the workspace).
 

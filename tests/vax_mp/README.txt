@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax_mp/README.txt  v1
+open-simh-extended/tests/vax_mp/README.txt  v2 (v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
 
 Tests of SET CPU MP=PROCESSES (docs/SIMH_MP_processes_design.md, branch
 mp-processes).  Disk paths are workspace copies of Ulli's VMS V5.5 disk:
@@ -14,7 +14,8 @@ shared longwords (INCW), does ADAWI on one shared word, takes a BBSSI/
 BBCCI spin lock around a plain ADDL2 of a counter, and moves entries of
 one 16-entry queue with REMQHI/INSQTI; CPU 0 waits for all, then HALT.
 
-T1 / VMS: s8840.ini, s8300.ini, p1.ini with "turns" or "processes".
+T1 / VMS: s8840.ini, s8800.ini, s8300.ini, p1.ini with "turns" or
+"processes"; load8820.ini (two DCL loops on an 8820, see its header).
 
 Results of 2026-12-23 (mp-processes dc8958d):
 - T2: all counts exact on 6460, 8840, 8300 with MP=PROCESSES, as with
@@ -28,3 +29,19 @@ Results of 2026-12-23 (mp-processes dc8958d):
   with "%SIM-INFO: MP=PROCESSES: a console deposit of CPU 1 is not yet
   done in its own process" when VMS starts a secondary (steps S6-S8).
 - No shared memory segment is left behind (/dev/shm), also after kill.
+
+Results of 2026-12-23 (mp-processes 07dc457: I/O mailbox, start/halt
+across the processes, VAX 8800 family):
+- s8840.ini processes: VMS V5.5 SMP, all four CPUs join (each in its own
+  host process), STOP/CPU 3 and START/CPU 3, SHUTDOWN COMPLETE.
+- s8800.ini processes: the second CPU joins (INOP), SHUTDOWN COMPLETE.
+- Four DCL loops on an 8840: SHOW CPU/FULL showed four different
+  processes running at the same time, one per CPU.
+- load8820.ini 150000 02: each loop 42 s with MP=PROCESSES, 79 s with
+  MP=TURNS (this 2-core host).
+- T2 on 6460, 8840, 8300 exact again; MP=TURNS: smp.ini 6240 and
+  s8840.ini unchanged; MP=PROCESSES: 6220 and 8300 stop with the message
+  at the start of a secondary (not done yet).
+- On this 2-core host an 8840 runs five host processes; it works, but CPUs
+  that wait for one another (spin locks) lose time when the host
+  deschedules the holder.
