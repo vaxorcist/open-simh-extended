@@ -433,6 +433,7 @@ add_simulator(vax6000
         vax_bi.c
         vax_bi_dma.c
         vax_vector.c
+        vax_demna.c
         vax820_uba.c
         vax820_klesib.c
         vax_debna.c
