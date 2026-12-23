@@ -1,0 +1,3387 @@
+From dc8958d5a7731e13513839056d5a0d01984c830e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 19:39:18 +0100
+Subject: [PATCH 1/3] VAX MP: CPU processes, steps S1 and S2
+ (docs/SIMH_MP_processes_design.md)
+
+SET CPU MP=TURNS|PROCESSES, MPWINDOW=n, MPSTART=n:address, SHOW CPU MP
+(VAX/vax_mp.c, vax_mp.h; vax8200, vax8800, vax6000).  With MP=PROCESSES
+(POSIX hosts) the primary forks one host process per secondary CPU at
+the start of every run; each runs only its CPU and hands its per-CPU
+state back at the end of the run, so at sim> the primary holds every CPU
+as with MP=TURNS.  Guest memory is a shared memory segment; byte and word
+stores (WriteB, WriteW, WriteU, the byte DMA writes of vax_bi_dma.c and
+vax_demna.c) are atomic merges while CPU processes run; the interlocked
+instructions hold one interlock.
+
+Not yet (later steps): device register accesses of a secondary, the time
+window, and the start, halt and interrupts of a secondary by the guest:
+the run stops with a message.  MP=TURNS (the default) is unchanged.
+
+Tested: T2 (atomic stores, ADAWI, BBSSI/BBCCI spin lock, INSQTI/REMQHI
+from all CPUs at once) on 6460, 8840, 8300 exact; VMS V5.5 SMP with
+MP=TURNS on 6240, 8840, 8300 unchanged; MP=PROCESSES: 6210 boots and
+shuts down, 6220/8840/8300 stop with the message at the secondary start.
+---
+ VAX/CMakeLists.txt |   3 +
+ VAX/vax_bi_dma.c   |   4 +-
+ VAX/vax_cpu.c      |  94 ++++++-
+ VAX/vax_defs.h     |   3 +
+ VAX/vax_demna.c    |   3 +-
+ VAX/vax_mmu.h      |  13 +-
+ VAX/vax_mp.c       | 686 +++++++++++++++++++++++++++++++++++++++++++++
+ VAX/vax_mp.h       | 118 ++++++++
+ makefile           |   6 +-
+ 9 files changed, 917 insertions(+), 13 deletions(-)
+ create mode 100644 VAX/vax_mp.c
+ create mode 100644 VAX/vax_mp.h
+
+diff --git a/VAX/CMakeLists.txt b/VAX/CMakeLists.txt
+index 5499181..5bdf757 100644
+--- a/VAX/CMakeLists.txt
++++ b/VAX/CMakeLists.txt
+@@ -413,6 +413,7 @@ add_simulator(vax6000
+     SOURCES
+         vax_cpu.c
+         vax_cpu1.c
++        vax_mp.c
+         vax_fpa.c
+         vax_cis.c
+         vax_octa.c
+@@ -634,6 +635,7 @@ add_simulator(vax8200
+     SOURCES
+         vax_cpu.c
+         vax_cpu1.c
++        vax_mp.c
+         vax_fpa.c
+         vax_cis.c
+         vax_octa.c
+@@ -744,6 +746,7 @@ add_simulator(vax8800
+     SOURCES
+         vax_cpu.c
+         vax_cpu1.c
++        vax_mp.c
+         vax_fpa.c
+         vax_cis.c
+         vax_octa.c
+diff --git a/VAX/vax_bi_dma.c b/VAX/vax_bi_dma.c
+index c0d286a..8d344f4 100644
+--- a/VAX/vax_bi_dma.c
++++ b/VAX/vax_bi_dma.c
+@@ -40,6 +40,8 @@
+ 
+    Modification history:
+ 
++   23-Dec-26    Ulli    Byte writes: MP_MERGE (atomic while CPU processes
++                        run, vax_mp.h)
+    21-Dec-26    Ulli    bi_mem_wl: write one longword of physical memory
+    15-Nov-26    Ulli/Claude  First version (moved from vax_dmb.c)
+ */
+@@ -248,7 +250,7 @@ for (i = 0; i < n; i++) {
+     if (wr) {
+         int32 sc = (pa & 3) << 3;
+ 
+-        M[pa >> 2] = (M[pa >> 2] & ~(0xFFu << sc)) | ((uint32)buf[i] << sc);
++        MP_MERGE (&M[pa >> 2], 0xFFu << sc, (uint32)buf[i] << sc);
+         }
+     else
+         buf[i] = (uint8)(M[pa >> 2] >> ((pa & 3) << 3));
+diff --git a/VAX/vax_cpu.c b/VAX/vax_cpu.c
+index aeefad6..624c4ff 100644
+--- a/VAX/vax_cpu.c
++++ b/VAX/vax_cpu.c
+@@ -25,6 +25,12 @@
+ 
+    cpu          VAX central processor
+ 
++   23-Dec-26    Ulli    VAX_MP: SET CPU MP=TURNS|PROCESSES, MPWINDOW, MPSTART,
++                        SHOW CPU MP (vax_mp.c); with MP=PROCESSES the
++                        secondaries run in host processes of their own:
++                        sim_instr starts and ends them, the interlocked
++                        instructions hold the interlock, guest memory comes
++                        from mp_mem_alloc; cpu_mp_save
+    22-Dec-26    Ulli    VAX vector instructions: reserved instruction fault
+                         unless the system has a vector processor (VAX_VEC,
+                         VEC_PRESENT), else executed by vec_op; vector
+@@ -348,7 +354,10 @@ int32 cpu_mp_test = 0;                                  /* switch even to self *
+    splits/merges the condition codes and re-evaluates the derived state
+    (map registers, access mode, interrupts, prefetch). */
+ 
+-void cpu_mp_switch (int32 to)
++/* Save the running processor's state into its context (also used by its
++   CPU process at the end of a run, vax_mp.c) */
++
++void cpu_mp_save (void)
+ {
+ CPU_CTX *c = &cpu_ctx[cur_cpu];
+ 
+@@ -362,6 +371,13 @@ c->SISR = SISR; c->ASTLVL = ASTLVL; c->mapen = mapen; c->pme = pme;
+ c->trpirq = trpirq; c->hlt_pin = hlt_pin; c->mem_err = mem_err; c->crd_err = crd_err;
+ c->p1 = p1; c->p2 = p2; c->mxpr_cc_vc = mxpr_cc_vc; c->badabo = badabo;
+ c->mchk_va = mchk_va; c->mchk_ref = mchk_ref;
++}
++
++void cpu_mp_switch (int32 to)
++{
++CPU_CTX *c;
++
++cpu_mp_save ();
+ c = &cpu_ctx[to];
+ memcpy (R, c->R, sizeof (c->R));
+ memcpy (STK, c->STK, sizeof (c->STK));
+@@ -384,6 +400,8 @@ static int32 cpu_mp_next (void)
+ {
+ int32 i, n;
+ 
++if (mp_atomic)                                          /* MP=PROCESSES: each process */
++    return cur_cpu;                                     /* runs its own CPU */
+ for (i = 1; i <= KA_NUM; i++) {
+     n = (cur_cpu + i) % KA_NUM;
+     if (cpu_mp_run[n])
+@@ -399,6 +417,8 @@ void cpu_setreg (int32 cpu, int32 rg, int32 val)
+ {
+ if ((cpu <= 0) || (cpu >= KA_NUM) || cpu_mp_run[cpu])   /* only a halted secondary */
+     return;
++if (mp_route_check ("a console deposit", cpu))          /* in its own process */
++    return;
+ cpu_ctx[cpu].R[rg & 0xF] = val;
+ }
+ 
+@@ -406,6 +426,8 @@ void cpu_start (int32 cpu, uint32 addr)
+ {
+ if ((cpu <= 0) || (cpu >= KA_NUM) || cpu_mp_run[cpu])
+     return;
++if (mp_route_check ("the start", cpu))                  /* in its own process */
++    return;
+ cpu_ctx[cpu].R[nPC] = (int32) addr;
+ cpu_ctx[cpu].PSL = PSL_IS | PSL_IPL1F;                  /* kernel, IS, IPL 31 */
+ cpu_ctx[cpu].mapen = 0;                                 /* memory management off */
+@@ -424,6 +446,8 @@ int32 pc;
+ 
+ if ((cpu <= 0) || (cpu >= KA_NUM) || !cpu_mp_run[cpu])
+     return FALSE;
++if ((cpu != cur_cpu) && mp_route_check ("the halt", cpu))  /* in its own process */
++    return FALSE;
+ cpu_mp_run[cpu] = FALSE;
+ if (cpu == cur_cpu) {                                   /* the running one */
+     pc = PC;
+@@ -566,6 +590,7 @@ REG cpu_reg[] = {
+ #if defined (VAX_MP)
+     { DRDATAD (QUANTUM, cpu_mp_quantum, 16, "multiprocessor: instructions per turn") },
+     { DRDATA (MPTEST, cpu_mp_test, 1), REG_HIDDEN },
++    { DRDATAD (MPWINDOW, mp_window, 32, "multiprocessor: time window of the CPU processes (instructions)") },
+ #endif
+     { NULL }
+     };
+@@ -582,6 +607,14 @@ MTAB cpu_mod[] = {
+       NULL, &cpu_show_virt, NULL, "show translation for address arg in KESU mode" },
+     CPU_MODEL_MODIFIERS  /* Model specific cpu modifiers from vaxXXX_defs.h */
+     CPU_INST_MODIFIERS   /* Model specific cpu instruction modifiers from vaxXXX_defs.h */
++#if defined (VAX_MP)
++    { MTAB_XTD|MTAB_VDV|MTAB_NMO|MTAB_VALR, 0, "MP", "MP={TURNS|PROCESSES}",
++      &mp_set_mode, &mp_show, NULL, "multiprocessor: CPUs take turns, or run in host processes" },
++    { MTAB_XTD|MTAB_VDV|MTAB_NMO|MTAB_VALR, 0, NULL, "MPWINDOW=n",
++      &mp_set_window, NULL, NULL, "multiprocessor: time window of the CPU processes" },
++    { MTAB_XTD|MTAB_VDV|MTAB_NMO|MTAB_VALR, 0, NULL, "MPSTART=n:address",
++      &mp_set_start, NULL, NULL, "multiprocessor: start halted secondary n (test aid)" },
++#endif
+     { 0 }
+     };
+ 
+@@ -652,6 +685,15 @@ if ((PSL & PSL_MBZ) ||                                  /* validate PSL<mbz> */
+         (PSL & (PSL_IS|PSL_IPL))) ||
+     ((PSL & PSL_IS) && ((PSL & PSL_IPL) == 0)))         /* is => ipl > 0 */
+     return sim_messagef (SCPE_STOP, "Unreasonable PSL value: %08X\r\n", PSL);
++#if defined (VAX_MP)
++if ((ret = mp_run_start ()) != SCPE_OK)                 /* MP=PROCESSES: the CPU */
++    return ret;                                         /* processes (vax_mp.c) */
++if (mp_self != 0) {                                     /* in CPU process n: */
++    cpu_mp_switch (mp_self);                            /* run CPU n */
++    if (!cpu_mp_run[mp_self])                           /* halted: wait for the */
++        mp_child_halted ();                             /* end of the run */
++    }
++#endif
+ cc = PSL & CC_MASK;                                     /* split PSL */
+ PSL = PSL & ~CC_MASK;
+ in_ie = 0;                                              /* not in exc */
+@@ -661,9 +703,12 @@ SET_IRQL;                                               /* eval interrupts */
+ FLUSH_ISTR;                                             /* clear prefetch */
+ 
+ abortval = setjmp (save_env);                           /* set abort hdlr */
++MP_IUNLOCK;                                             /* interlock of an aborted instr */
+ if (abortval > 0) {                                     /* sim stop? */
+     PSL = PSL | cc;                                     /* put PSL together */
+ #if defined (VAX_MP)
++    if (mp_self != 0)                                   /* CPU process: hand over */
++        mp_child_exit (abortval);                       /* and end (no return) */
+     if (cur_cpu != 0) {                                 /* SCP sees processor 0 */
+         sim_printf ("\r\n%%SIM-INFO: stopped while KA%d was running: its PC=%08X, PSL=%08X\r\n",
+                     cur_cpu, PC, PSL);                  /* (SCP shows the primary) */
+@@ -676,6 +721,9 @@ if (abortval > 0) {                                     /* sim stop? */
+         cpu_show_hist_records (hst_log, FALSE, hst_log_p, (hst_p < hst_log_p) ? hst_lnt - (hst_log_p - hst_p) : hst_p - hst_log_p);
+         hst_log_p = hst_p;                              /* record everything logged */
+         }
++#if defined (VAX_MP)
++    abortval = mp_run_end (abortval);                   /* the CPU processes' state */
++#endif
+     return abortval;                                    /* return to SCP */
+     }
+ else if (abortval < 0) {                                /* mm or rsrv or int */
+@@ -816,7 +864,16 @@ for ( ;; ) {
+         }
+ 
+ #if defined (VAX_MP)
+-    if (--cpu_mp_qleft <= 0) {                          /* end of this turn? */
++    if ((--cpu_mp_qleft <= 0) && mp_atomic) {           /* MP=PROCESSES turn end */
++        cpu_mp_qleft = cpu_mp_quantum;
++        if ((temp = mp_poll ()) != SCPE_OK)             /* a stop request */
++            ABORT (temp);
++        if ((mp_self != 0) && !cpu_mp_run[mp_self]) {   /* this CPU halted */
++            PSL = PSL | cc;
++            mp_child_halted ();                         /* (ends the process) */
++            }
++        }
++    if (cpu_mp_qleft <= 0) {                            /* end of this turn? */
+         int32 nxt = cpu_mp_next ();
+ 
+         cpu_mp_qleft = cpu_mp_quantum;
+@@ -2004,6 +2061,7 @@ for ( ;; ) {
+         break;
+ 
+     case ADAWI:
++        MP_ILOCK;                                       /* interlocked (MP) */
+         if (op1 >= 0) temp = R[op1] & WMASK;            /* reg? ADDW2 */
+         else {
+             if (op2 & 1)                                /* mem? chk align */
+@@ -2012,6 +2070,7 @@ for ( ;; ) {
+             }
+         r = (op0 + temp) & WMASK;
+         WRITE_W (r);
++        MP_IUNLOCK;
+         CC_ADD_W (r, op0, temp);                        /* set cc's */
+         break;
+ 
+@@ -2666,12 +2725,20 @@ for ( ;; ) {
+         break;
+ 
+     case BBSS: case BBSSI:
+-        if (op_bb_x (opnd, 1, acc))                     /* br if set, set */
++        if (opc == BBSSI)                               /* interlocked (MP) */
++            MP_ILOCK;
++        temp = op_bb_x (opnd, 1, acc);
++        MP_IUNLOCK;
++        if (temp)                                       /* br if set, set */
+             BRANCHB (brdisp);
+         break;
+ 
+     case BBCC: case BBCCI:
+-        if (!op_bb_x (opnd, 0, acc))                    /* br if clr, clr*/
++        if (opc == BBCCI)                               /* interlocked (MP) */
++            MP_ILOCK;
++        temp = op_bb_x (opnd, 0, acc);
++        MP_IUNLOCK;
++        if (!temp)                                      /* br if clr, clr*/
+             BRANCHB (brdisp);
+         break;
+ 
+@@ -2911,19 +2978,27 @@ for ( ;; ) {
+         break;
+ 
+     case INSQHI:
++        MP_ILOCK;                                       /* interlocked (MP) */
+         cc = op_insqhi (opnd, acc);
++        MP_IUNLOCK;
+         break;
+ 
+     case INSQTI:
++        MP_ILOCK;                                       /* interlocked (MP) */
+         cc = op_insqti (opnd, acc);
++        MP_IUNLOCK;
+         break;
+ 
+     case REMQHI:
++        MP_ILOCK;                                       /* interlocked (MP) */
+         cc = op_remqhi (opnd, acc);
++        MP_IUNLOCK;
+         break;
+ 
+     case REMQTI:
++        MP_ILOCK;                                       /* interlocked (MP) */
+         cc = op_remqti (opnd, acc);
++        MP_IUNLOCK;
+         break;
+ 
+ /* String instructions */
+@@ -3701,13 +3776,21 @@ for (i = val; i < MEMSIZE; i = i + 4)
+     mc = mc | M[i >> 2];
+ if ((mc != 0) && !get_yn ("Really truncate memory [N]?", FALSE))
+     return SCPE_OK;
++#if defined (VAX_MP)
++nM = mp_mem_alloc (uval);                               /* shared with MP=PROCESSES */
++#else
+ nM = (uint32 *) calloc (uval >> 2, sizeof (uint32));
++#endif
+ if (nM == NULL)
+     return SCPE_MEM;
+ clim = (uint32)((uval < MEMSIZE)? uval: MEMSIZE);
+ for (i = 0; i < clim; i = i + 4)
+     nM[i >> 2] = M[i >> 2];
++#if defined (VAX_MP)
++mp_mem_free (M);
++#else
+ free (M);
++#endif
+ M = nM;
+ MEMSIZE = uval; 
+ #if defined (VAX_820)
+@@ -4203,6 +4286,9 @@ if (dptr->modifiers) {
+     fprintf (st, "\n");
+     }
+ cpu_model_help (st, dptr, uptr, flag, cptr);
++#if defined (VAX_MP)
++mp_help (st);
++#endif
+ fprintf (st, "CPU options include the treatment of the HALT instruction.\n\n");
+ fprintf (st, "   sim> SET CPU SIMHALT                 kernel HALT returns to simulator\n");
+ fprintf (st, "   sim> SET CPU CONHALT                 kernel HALT returns to boot ROM console\n\n");
+diff --git a/VAX/vax_defs.h b/VAX/vax_defs.h
+index 3b031f4..bc30512 100644
+--- a/VAX/vax_defs.h
++++ b/VAX/vax_defs.h
+@@ -26,6 +26,7 @@
+    The author gratefully acknowledges the help of Stephen Shirron, Antonio
+    Carlini, and Kevin Peterson in providing specifications for the Qbus VAX's
+ 
++   23-Dec-26    Ulli    vax_mp.h (CPU processes of the VAX_MP systems)
+    22-Dec-26    Ulli    VAX vector instructions: opcodes MFVP..VSMERGE and
+                         SCB_VPDIS/ABORT_VPDIS (vector processor disabled
+                         fault, SCB 68) for the VAX 6000-400's FV64A
+@@ -1085,4 +1086,6 @@ extern uint32 *M;                                       /* Memory */
+ extern DEVICE cpu_dev;                                  /* CPU */
+ extern UNIT cpu_unit;                                   /* CPU */
+ 
++#include "vax_mp.h"                                     /* CPU processes (VAX_MP) */
++
+ #endif                                                  /* _VAX_DEFS_H */
+diff --git a/VAX/vax_demna.c b/VAX/vax_demna.c
+index 7dbe485..b93b5d4 100644
+--- a/VAX/vax_demna.c
++++ b/VAX/vax_demna.c
+@@ -26,6 +26,7 @@
+    ex           DEMNA (DEC LANcontroller 400), XMI Ethernet adapters
+                 (EX, EXB, EXC, EXD, EXE, EXF)
+ 
++   23-Dec-2026  Ulli    ex_wrb: MP_MERGE (atomic while CPU processes run)
+    23-Dec-2026  Ulli    Up to six DEMNAs (EX, EXB, EXC, EXD, EXE, EXF; EK-600EB-IN-002
+                         table 3-3), XMI nodes 1-4 or B-E (EK-DEMNA-IN-001)
+    23-Dec-2026  Ulli    First version (docs/VAX6000_DEMNA_design.md v1)
+@@ -435,7 +436,7 @@ int32 sc = (pa & 3) << 3;
+ 
+ if (!ADDR_IS_MEM (pa))
+     return FALSE;
+-M[pa >> 2] = (M[pa >> 2] & ~(0xFFu << sc)) | ((uint32) b << sc);
++MP_MERGE (&M[pa >> 2], 0xFFu << sc, (uint32) b << sc);
+ return TRUE;
+ }
+ 
+diff --git a/VAX/vax_mmu.h b/VAX/vax_mmu.h
+index 248ba98..b46b0cc 100644
+--- a/VAX/vax_mmu.h
++++ b/VAX/vax_mmu.h
+@@ -23,6 +23,8 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from Robert M Supnik.
+ 
++   23-Dec-26    Ulli    WriteB, WriteW, WriteU: MP_MERGE (atomic while CPU
++                        processes run, vax_mp.h)
+    02-Dec-26    Ulli    VAX 8200: hooks for the KA820 cache and the MS820
+                         ECC diagnostic mode (VAX_820 only)
+    29-Nov-13    RMS     Reworked unaligned flows
+@@ -51,6 +53,7 @@
+ #define VAX_MMU_H_ 1
+ 
+ #include "vax_defs.h"
++#include "vax_mp.h"                                     /* MP_MERGE */
+ #include <setjmp.h>
+ 
+ typedef struct {
+@@ -383,7 +386,7 @@ if (ADDR_IS_MEM (pa)) {
+     int32 id = pa >> 2;
+     int32 sc = (pa & 3) << 3;
+     int32 mask = 0xFF << sc;
+-    M[id] = (M[id] & ~mask) | (val << sc);
++    MP_MERGE (&M[id], mask, val << sc);
+     }
+ else {
+     mchk_ref = REF_V;
+@@ -399,8 +402,10 @@ static SIM_INLINE void WriteW (uint32 pa, int32 val)
+ {
+ if (ADDR_IS_MEM (pa)) {
+     int32 id = pa >> 2;
+-    M[id] = (pa & 2)? (M[id] & 0xFFFF) | (val << 16):
+-        (M[id] & ~0xFFFF) | val;
++    if (pa & 2)
++        MP_MERGE (&M[id], 0xFFFF0000, val << 16);
++    else
++        MP_MERGE (&M[id], 0x0000FFFF, val & 0xFFFF);
+     }
+ else {
+     mchk_ref = REF_V;
+@@ -456,7 +461,7 @@ static SIM_INLINE void WriteU (uint32 pa, int32 val, int32 lnt)
+ if (ADDR_IS_MEM (pa)) {
+     int32 bo = pa & 3;
+     int32 sc = bo << 3;
+-    M[pa >> 2] = (M[pa >> 2] & ~(insert[lnt] << sc)) | ((val & insert[lnt]) << sc);
++    MP_MERGE (&M[pa >> 2], insert[lnt] << sc, (val & insert[lnt]) << sc);
+     }
+ else {
+     mchk_ref = REF_V;
+diff --git a/VAX/vax_mp.c b/VAX/vax_mp.c
+new file mode 100644
+index 0000000..e48fde2
+--- /dev/null
++++ b/VAX/vax_mp.c
+@@ -0,0 +1,686 @@
++/* vax_mp.c: one host process per simulated CPU (multiprocessor VAXen)
++
++   Copyright (c) 2026, Ulli (open-simh-extended); written by Claude
++
++   Permission is hereby granted, free of charge, to any person obtaining a
++   copy of this software and associated documentation files (the "Software"),
++   to deal in the Software without restriction, including without limitation
++   the rights to use, copy, modify, merge, publish, distribute, sublicense,
++   and/or sell copies of the Software, and to permit persons to whom the
++   Software is furnished to do so, subject to the following conditions:
++
++   The above copyright notice and this permission notice shall be included in
++   all copies or substantial portions of the Software.
++
++   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++   THE AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
++   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
++   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++   Except as contained in this notice, the name(s) of the author(s) shall not be
++   used in advertising or otherwise to promote the sale, use or other dealings
++   in this Software without prior written authorization from the author(s).
++
++   mp           CPU processes of the multiprocessor VAXen (VAX 8300, VAX
++                8800 family, VAX 6000)
++
++   23-Dec-2026  Ulli    First version (docs/SIMH_MP_processes_design.md,
++                        steps S1 and S2: control block, CPU processes,
++                        shared guest memory, atomic stores, interlock)
++
++   How it works (SET CPU MP=PROCESSES; POSIX hosts):
++
++   - Guest memory M is a shared memory segment (sim_shmem_open); the
++     control block MP_CTL is another one.  Both are mapped before the CPU
++     processes exist, so the processes inherit them.
++   - Each time the simulator starts running (sim_instr), the primary
++     process forks one process per secondary CPU (1 .. KA_NUM-1).  A fork
++     copies the whole simulator, so a CPU process starts with exactly the
++     configuration, registers and per-CPU state the primary has; nothing
++     has to be passed to it.  It runs only its CPU: no SCP, no devices,
++     no event queue of its own (it is emptied), no console.
++   - The primary runs CPU 0, the devices and SCP as before.
++   - When the run stops (Ctrl-E, breakpoint, error, a CPU process that
++     stops), the primary sets stop_req; every CPU process stops at its
++     next turn end, writes its per-CPU state (cpu_ctx[n], cpu_mp_run[n],
++     its translation buffer and what the models register with
++     mp_register_state) into the control block and exits.  The primary
++     copies that state back.  So between runs (at sim>) the primary holds
++     every CPU's state, as with MP=TURNS: EXAMINE, DEPOSIT, SAVE, RESTORE
++     and every SET command work unchanged, and the next run's CPU
++     processes see their result.
++   - While CPU processes run, byte and word stores into guest memory are
++     atomic merges (compare and swap on the longword, MP_MERGE), and the
++     interlocked instructions hold one interlock (a spin lock in the
++     control block, MP_ILOCK).
++
++   Not yet (later steps of the design): device register accesses of a
++   secondary (mailbox, S3), the time window (S4), the models' start, halt
++   and interprocessor interrupts of a secondary (S6-S8).  Until then a
++   secondary that the guest starts, halts or interrupts through the
++   models' hardware makes the primary stop with a message (mp_route_check);
++   SET CPU MPSTART starts one for tests.
++*/
++
++#include "vax_defs.h"
++
++#if defined (VAX_MP)
++
++#if (defined (__unix__) || defined (__APPLE__)) && defined (HAVE_SHM_OPEN) && \
++    defined (__GCC_HAVE_SYNC_COMPARE_AND_SWAP_4)
++#define MP_HAVE_PROCESSES 1                             /* fork, shm_open, __sync */
++#include <unistd.h>
++#include <signal.h>
++#include <sched.h>
++#include <sys/types.h>
++#include <sys/wait.h>
++#if defined (__linux__)
++#include <sys/prctl.h>
++#endif
++#endif
++
++#define MP_MAGIC        0x564D5031                      /* "VMP1" */
++#define MP_STATE_SIZE   (64 * 1024)                     /* per-CPU state hand-over */
++#define MP_NSTATE       16                              /* registered state arrays */
++#define MP_STOP_WAIT    10000                           /* ms for the CPU processes
++                                                           to hand over and end */
++
++#define MP_ST_NONE      0                               /* CPU process states */
++#define MP_ST_RUN       1                               /* running its CPU */
++#define MP_ST_HALT      2                               /* its CPU halted, waiting */
++#define MP_ST_DONE      3                               /* state handed over, ending */
++
++typedef struct {
++    uint32          magic;
++    int32           ppid;                               /* the primary process */
++    volatile int32  stop_req;                           /* primary -> all: stop */
++    volatile int32  any_stop;                           /* a CPU process stopped */
++    volatile int32  ilock;                              /* interlock: 0 free, n + 1 */
++    volatile int32  state[KA_NUM];                      /* MP_ST_xxx of CPU process n */
++    volatile int32  reason[KA_NUM];                     /* why it stopped (t_stat) */
++    volatile int32  pid[KA_NUM];                        /* its host process id */
++    volatile int32  stop_pc[KA_NUM];                    /* its PC when it stopped */
++    uint32          st_len[KA_NUM];                     /* bytes of state handed over */
++    uint8           st[KA_NUM][MP_STATE_SIZE];          /* the state */
++    } MP_CTL;
++
++int32 mp_mode = MP_TURNS;
++int32 mp_self = 0;
++int32 mp_atomic = 0;
++int32 mp_window = 100000;
++int32 mp_ilock_held = 0;
++
++static MP_CTL *mp_ctl = NULL;                           /* control block */
++static SHMEM *mp_ctl_shm = NULL;
++static SHMEM *mp_mem_shm = NULL;                        /* guest memory segment */
++static uint32 *mp_mem_base = NULL;
++static SHMEM *mp_mem_old_shm = NULL;                    /* the one it replaces, until */
++static uint32 *mp_mem_old = NULL;                       /* its contents are copied */
++static int32 mp_told = 0;                               /* mp_route_check message */
++static int32 mp_mem_seq = 0;                            /* segment names */
++static int32 mp_nruns = 0;                              /* runs with CPU processes */
++static t_bool mp_cleanup_set = FALSE;
++
++static struct {                                         /* per-CPU state arrays */
++    uint8 *base;
++    size_t size;
++    } mp_st[MP_NSTATE];
++static int32 mp_nst = 0;
++
++extern CPU_CTX cpu_ctx[];
++extern t_bool cpu_mp_run[];
++extern int32 cur_cpu;
++extern TLBENT cpu_stlb[KA_NUM][VA_TBSIZE], cpu_ptlb[KA_NUM][VA_TBSIZE];
++extern void cpu_start (int32 cpu, uint32 addr);
++extern void cpu_mp_save (void);
++
++/* Per-CPU state: element n (elem_size bytes) of the array at base belongs
++   to CPU n.  The CPU process of CPU n hands it back at the end of a run.
++   The CPU core registers its own arrays at the first use. */
++
++void mp_register_state (void *base, size_t elem_size)
++{
++int32 i;
++
++for (i = 0; i < mp_nst; i++)
++    if (mp_st[i].base == (uint8 *) base)                /* already there */
++        return;
++if (mp_nst >= MP_NSTATE)
++    return;
++mp_st[mp_nst].base = (uint8 *) base;
++mp_st[mp_nst].size = elem_size;
++mp_nst++;
++}
++
++static void mp_register_core (void)
++{
++mp_register_state (cpu_ctx, sizeof (CPU_CTX));
++mp_register_state (cpu_mp_run, sizeof (t_bool));
++mp_register_state (cpu_stlb, sizeof (cpu_stlb[0]));
++mp_register_state (cpu_ptlb, sizeof (cpu_ptlb[0]));
++}
++
++#if defined (MP_HAVE_PROCESSES)
++
++/* Segments: names unique per primary process */
++
++static void mp_cleanup (void)                           /* at exit (primary only) */
++{
++if ((mp_ctl == NULL) || (mp_ctl->ppid != (int32) getpid ()))
++    return;
++if (mp_mem_old_shm != NULL) {
++    sim_shmem_close (mp_mem_old_shm);
++    mp_mem_old_shm = NULL;
++    }
++if (mp_mem_shm != NULL) {
++    sim_shmem_close (mp_mem_shm);
++    mp_mem_shm = NULL;
++    }
++sim_shmem_close (mp_ctl_shm);
++mp_ctl_shm = NULL;
++mp_ctl = NULL;
++}
++
++static t_stat mp_ctl_open (void)
++{
++char name[64];
++void *addr;
++t_stat r;
++
++if (mp_ctl != NULL)
++    return SCPE_OK;
++snprintf (name, sizeof (name), "simh-vaxmp-%d-ctl", (int) getpid ());
++if ((r = sim_shmem_open (name, sizeof (MP_CTL), &mp_ctl_shm, &addr)) != SCPE_OK)
++    return r;
++mp_ctl = (MP_CTL *) addr;
++memset (mp_ctl, 0, sizeof (MP_CTL));
++mp_ctl->magic = MP_MAGIC;
++mp_ctl->ppid = (int32) getpid ();
++if (!mp_cleanup_set) {
++    atexit (mp_cleanup);
++    mp_cleanup_set = TRUE;
++    }
++return SCPE_OK;
++}
++
++/* Guest memory: calloc'ed with MP=TURNS, a shared segment with
++   MP=PROCESSES (one at a time: SET CPU nM makes a new one) */
++
++static uint32 *mp_mem_shared (uint32 size)
++{
++char name[64];
++SHMEM *shm;
++void *addr;
++
++snprintf (name, sizeof (name), "simh-vaxmp-%d-mem%d", (int) getpid (), (int) mp_mem_seq++);
++if (sim_shmem_open (name, (size_t) size, &shm, &addr) != SCPE_OK)
++    return NULL;
++memset (addr, 0, (size_t) size);
++if (mp_mem_old_shm != NULL)                             /* (a left-over one) */
++    sim_shmem_close (mp_mem_old_shm);
++mp_mem_old_shm = mp_mem_shm;                            /* the previous one stays */
++mp_mem_old = mp_mem_base;                               /* until mp_mem_free */
++mp_mem_shm = shm;
++mp_mem_base = (uint32 *) addr;
++return mp_mem_base;
++}
++#endif
++
++uint32 *mp_mem_alloc (uint32 size)
++{
++#if defined (MP_HAVE_PROCESSES)
++if (mp_mode == MP_PROCESSES)
++    return mp_mem_shared (size);
++#endif
++return (uint32 *) calloc (size >> 2, sizeof (uint32));
++}
++
++void mp_mem_free (uint32 *mem)
++{
++if (mem == NULL)
++    return;
++#if defined (MP_HAVE_PROCESSES)
++if ((mem == mp_mem_old) && (mp_mem_old_shm != NULL)) {  /* the replaced segment */
++    sim_shmem_close (mp_mem_old_shm);
++    mp_mem_old_shm = NULL;
++    mp_mem_old = NULL;
++    return;
++    }
++if (mem == mp_mem_base)                                 /* (the current one: never) */
++    return;
++#endif
++free (mem);
++}
++
++/* SET CPU MP=TURNS|PROCESSES: moves guest memory between calloc and the
++   shared segment (only at sim>, where the primary holds every CPU) */
++
++t_stat mp_set_mode (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
++{
++int32 nmode;
++uint32 *nM;
++
++if (cptr == NULL)
++    return sim_messagef (SCPE_ARG, "SET CPU MP=TURNS or MP=PROCESSES\n");
++if (MATCH_CMD (cptr, "TURNS") == 0)
++    nmode = MP_TURNS;
++else if (MATCH_CMD (cptr, "PROCESSES") == 0)
++    nmode = MP_PROCESSES;
++else
++    return sim_messagef (SCPE_ARG, "SET CPU MP=TURNS or MP=PROCESSES\n");
++if (nmode == mp_mode)
++    return SCPE_OK;
++#if defined (MP_HAVE_PROCESSES)
++if (nmode == MP_PROCESSES) {
++    t_stat r = mp_ctl_open ();
++
++    if (r != SCPE_OK)
++        return r;
++    mp_mode = MP_PROCESSES;
++    nM = mp_mem_alloc ((uint32) MEMSIZE);
++    if (nM == NULL) {
++        mp_mode = MP_TURNS;
++        return sim_messagef (SCPE_MEM, "No shared memory segment of %u bytes for the guest memory\n",
++                             (uint32) MEMSIZE);
++        }
++    memcpy (nM, M, (size_t) MEMSIZE);
++    free (M);                                           /* (calloc'ed) */
++    M = nM;
++    mp_register_core ();
++    return SCPE_OK;
++    }
++nM = (uint32 *) calloc (((uint32) MEMSIZE) >> 2, sizeof (uint32));
++if (nM == NULL)
++    return SCPE_MEM;
++memcpy (nM, M, (size_t) MEMSIZE);
++mp_mode = MP_TURNS;
++M = nM;
++sim_shmem_close (mp_mem_shm);                           /* the shared segment goes */
++mp_mem_shm = NULL;
++mp_mem_base = NULL;
++return SCPE_OK;
++#else
++return sim_messagef (SCPE_NOFNC, "MP=PROCESSES needs a POSIX host with shared memory\n");
++#endif
++}
++
++/* SET CPU MPWINDOW=n: the time window of the CPU processes (instructions;
++   used from step S4 on) */
++
++t_stat mp_set_window (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
++{
++t_stat r;
++int32 w;
++
++if (cptr == NULL)
++    return SCPE_ARG;
++w = (int32) get_uint (cptr, 10, 100000000, &r);
++if ((r != SCPE_OK) || (w < 1000))
++    return sim_messagef (SCPE_ARG, "MPWINDOW: 1000 to 100000000 instructions\n");
++mp_window = w;
++return SCPE_OK;
++}
++
++/* SET CPU MPSTART=n:address: start halted secondary n at address (kernel
++   mode, interrupt stack, IPL 31, memory management off), as its console
++   would.  A test aid for both modes; the guest starts its secondaries
++   through the models' consoles. */
++
++t_stat mp_set_start (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
++{
++char gbuf[CBUFSIZE];
++t_stat r;
++int32 n;
++uint32 a;
++
++if (cptr == NULL)
++    return sim_messagef (SCPE_ARG, "SET CPU MPSTART=n:address\n");
++cptr = get_glyph (cptr, gbuf, ':');
++n = (int32) get_uint (gbuf, 10, KA_NUM - 1, &r);
++if ((r != SCPE_OK) || (n < 1) || (*cptr == 0))
++    return sim_messagef (SCPE_ARG, "SET CPU MPSTART=n:address (n = 1 to %d)\n", KA_NUM - 1);
++a = (uint32) get_uint (cptr, 16, 0xFFFFFFFF, &r);
++if (r != SCPE_OK)
++    return sim_messagef (SCPE_ARG, "MPSTART: bad address %s\n", cptr);
++if (cpu_mp_run[n])
++    return sim_messagef (SCPE_NOFNC, "MPSTART: CPU %d is running\n", n);
++cpu_start (n, a);
++return SCPE_OK;
++}
++
++/* SHOW CPU MP */
++
++t_stat mp_show (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
++{
++static const char *stn[] = { "-", "running", "halted", "ended" };
++int32 n;
++
++fprintf (st, "MP=%s, MPWINDOW=%d", (mp_mode == MP_PROCESSES)? "PROCESSES": "TURNS", mp_window);
++if (mp_mode == MP_PROCESSES)
++    fprintf (st, ", %d run(s) with CPU processes", mp_nruns);
++fprintf (st, "\n");
++for (n = 1; n < KA_NUM; n++) {
++    fprintf (st, "  CPU %d: %s", n, cpu_mp_run[n]? "running": "halted");
++    if ((mp_mode == MP_PROCESSES) && (mp_ctl != NULL) && mp_ctl->pid[n])
++        fprintf (st, ", last process %d (%s, %s)", (int) mp_ctl->pid[n],
++                 stn[mp_ctl->state[n] & 3], sim_error_text (mp_ctl->reason[n]));
++    fprintf (st, "\n");
++    }
++return SCPE_OK;
++}
++
++void mp_help (FILE *st)
++{
++fprintf (st, "Multiprocessing on the host (experimental)\n\n");
++fprintf (st, "   sim> SET CPU MP=TURNS                the CPUs take turns in this\n");
++fprintf (st, "                                        process (default)\n");
++fprintf (st, "   sim> SET CPU MP=PROCESSES            every secondary CPU runs in a host\n");
++fprintf (st, "                                        process of its own (Linux, macOS)\n");
++fprintf (st, "   sim> SET CPU MPWINDOW=n              most instructions a CPU process may\n");
++fprintf (st, "                                        run ahead of the slowest (default\n");
++fprintf (st, "                                        100000)\n");
++fprintf (st, "   sim> SET CPU MPSTART=n:address       start halted secondary n at address\n");
++fprintf (st, "                                        (kernel, IPL 31, memory management\n");
++fprintf (st, "                                        off; for tests)\n");
++fprintf (st, "   sim> SHOW CPU MP                     mode, window and the CPU processes\n\n");
++fprintf (st, "With MP=PROCESSES guest memory is shared between the processes; byte\n");
++fprintf (st, "and word stores and the interlocked instructions are atomic.  The CPU\n");
++fprintf (st, "processes exist while the simulator runs; at sim> this process holds\n");
++fprintf (st, "every CPU again, so EXAMINE, DEPOSIT, SAVE and RESTORE work as with\n");
++fprintf (st, "MP=TURNS.  Not yet done: device register accesses of a secondary, the\n");
++fprintf (st, "time window, and the start, halt and interprocessor interrupts of a\n");
++fprintf (st, "secondary by the guest: a guest that uses them stops the simulator\n");
++fprintf (st, "with a message (docs/SIMH_MP_processes_design.md).\n\n");
++}
++
++/* Atomic merge of (val & mask) into the longword at p */
++
++void mp_merge (uint32 *p, uint32 mask, uint32 val)
++{
++#if defined (MP_HAVE_PROCESSES)
++uint32 o, n;
++
++do {
++    o = *(volatile uint32 *) p;
++    n = (o & ~mask) | (val & mask);
++    } while (!__sync_bool_compare_and_swap (p, o, n));
++#else
++*p = (*p & ~mask) | (val & mask);
++#endif
++}
++
++/* The interlock of the interlocked instructions */
++
++void mp_ilock_take (void)
++{
++#if defined (MP_HAVE_PROCESSES)
++int32 spins = 0;
++
++if (mp_ilock_held)
++    return;
++while (!__sync_bool_compare_and_swap (&mp_ctl->ilock, 0, mp_self + 1)) {
++    if (++spins > 1000) {                               /* the holder may be */
++        sched_yield ();                                 /* descheduled */
++        spins = 0;
++        }
++    }
++mp_ilock_held = 1;
++#endif
++}
++
++void mp_ilock_release (void)
++{
++#if defined (MP_HAVE_PROCESSES)
++if (!mp_ilock_held)
++    return;
++mp_ilock_held = 0;
++__sync_lock_release (&mp_ctl->ilock);                   /* with a barrier */
++#endif
++}
++
++#if defined (MP_HAVE_PROCESSES)
++
++/* CPU process n: from the fork on it runs only CPU n */
++
++static void mp_child_init (int32 n)
++{
++mp_self = n;
++signal (SIGINT, SIG_IGN);                               /* Ctrl-E is the primary's */
++#if defined (SIGTSTP)
++signal (SIGTSTP, SIG_IGN);
++#endif
++#if defined (__linux__)
++prctl (PR_SET_PDEATHSIG, SIGKILL);                      /* ends with the primary */
++#endif
++if (getppid () != (pid_t) mp_ctl->ppid)                 /* primary already gone? */
++    _exit (0);
++while (sim_clock_queue != QUEUE_LIST_END) {             /* no devices, no events: */
++    UNIT *uptr = sim_clock_queue;                       /* unlink the copies (not */
++                                                        /* sim_cancel: it would act */
++    sim_clock_queue = uptr->next;                       /* on the devices' threads) */
++    uptr->next = NULL;
++    }
++AIO_INIT;                                               /* its own asynch queue lock */
++sim_interval = 1000000;
++sim_deb = NULL;                                         /* no output from here */
++sim_log = NULL;
++mp_ctl->state[n] = cpu_mp_run[n]? MP_ST_RUN: MP_ST_HALT;
++}
++
++#endif
++
++/* sim_instr entry: with MP=PROCESSES the primary starts one process per
++   secondary CPU.  Returns in the primary (mp_self 0) and in every CPU
++   process (mp_self n). */
++
++t_stat mp_run_start (void)
++{
++#if defined (MP_HAVE_PROCESSES)
++int32 n;
++pid_t pid;
++
++if ((mp_mode != MP_PROCESSES) || (mp_self != 0))
++    return SCPE_OK;
++if (mp_ctl_open () != SCPE_OK)
++    return SCPE_IERR;
++mp_register_core ();
++mp_ctl->stop_req = 0;
++mp_ctl->any_stop = 0;
++mp_ctl->ilock = 0;
++mp_told = 0;
++mp_atomic = 1;                                          /* the processes inherit it */
++fflush (stdout);
++fflush (stderr);
++if (sim_log)
++    fflush (sim_log);
++if (sim_deb)
++    fflush (sim_deb);
++for (n = 1; n < KA_NUM; n++) {
++    mp_ctl->state[n] = MP_ST_NONE;
++    mp_ctl->reason[n] = 0;
++    mp_ctl->st_len[n] = 0;
++    pid = fork ();
++    if (pid == 0) {                                     /* CPU process n */
++        mp_child_init (n);
++        return SCPE_OK;
++        }
++    if (pid < 0) {                                      /* no process: stop the */
++        int32 err = errno;                              /* ones already started */
++
++        mp_ctl->pid[n] = 0;
++        mp_run_end (SCPE_OK);
++        return sim_messagef (SCPE_IERR, "MP: no host process for CPU %d: %s\n", n, strerror (err));
++        }
++    mp_ctl->pid[n] = (int32) pid;
++    }
++mp_nruns++;
++#endif
++return SCPE_OK;
++}
++
++/* A stop request?  Primary: a CPU process stopped by itself (its reason),
++   or ended without handing over.  CPU process: the primary asks. */
++
++t_stat mp_poll (void)
++{
++#if defined (MP_HAVE_PROCESSES)
++static int32 cnt = 0;
++int32 n;
++
++if (!mp_atomic)
++    return SCPE_OK;
++if (mp_self != 0)
++    return mp_ctl->stop_req? SCPE_STOP: SCPE_OK;
++if (mp_ctl->any_stop) {
++    for (n = 1; n < KA_NUM; n++)
++        if ((mp_ctl->state[n] == MP_ST_DONE) && (mp_ctl->reason[n] != SCPE_STOP)) {
++            sim_printf ("\r\n%%SIM-INFO: CPU %d stopped: %s, PC=%08X\r\n", n,
++                        sim_error_text (mp_ctl->reason[n]), mp_ctl->stop_pc[n]);
++            return mp_ctl->reason[n];
++            }
++    return SCPE_STOP;
++    }
++if ((++cnt & 0x3FF) == 0) {                             /* now and then: a CPU */
++    int status;                                         /* process that died? */
++    pid_t pid = waitpid (-1, &status, WNOHANG);
++
++    if (pid > 0) {
++        for (n = 1; n < KA_NUM; n++)
++            if (mp_ctl->pid[n] == (int32) pid) {
++                if (mp_ctl->state[n] != MP_ST_DONE) {
++                    mp_ctl->pid[n] = 0;                 /* reaped */
++                    sim_printf ("\r\n%%SIM-ERROR: the process of CPU %d (%d) ended without handing over its state\r\n",
++                                n, (int) pid);
++                    return SCPE_IERR;
++                    }
++                mp_ctl->pid[n] = -mp_ctl->pid[n];       /* reaped, done */
++                }
++        }
++    }
++#endif
++return SCPE_OK;
++}
++
++/* CPU process: hand the CPU's state over and end.  The caller has put the
++   PSL together; the CPU's registers are in the globals. */
++
++void mp_child_exit (t_stat reason)
++{
++#if defined (MP_HAVE_PROCESSES)
++int32 n = mp_self, i;
++uint32 len = 0;
++
++MP_IUNLOCK;
++mp_ctl->stop_pc[n] = PC;
++cpu_mp_save ();                                         /* globals -> cpu_ctx[n] */
++for (i = 0; i < mp_nst; i++) {
++    if ((len + mp_st[i].size) > MP_STATE_SIZE)          /* (checked at registration */
++        break;                                          /* in practice: small) */
++    memcpy (&mp_ctl->st[n][len], mp_st[i].base + (n * mp_st[i].size), mp_st[i].size);
++    len = len + (uint32) mp_st[i].size;
++    }
++mp_ctl->st_len[n] = len;
++mp_ctl->reason[n] = (int32) reason;
++__sync_synchronize ();
++mp_ctl->state[n] = MP_ST_DONE;
++if (reason != SCPE_STOP)                                /* stopped by itself: */
++    mp_ctl->any_stop = 1;                               /* the primary stops all */
++_exit (0);                                              /* no atexit handlers, no */
++#endif                                                  /* stdio flush of the copy */
++}
++
++/* CPU process: its CPU is halted.  Wait for the end of the run (the start
++   of a halted secondary by the guest comes with steps S6-S8). */
++
++void mp_child_halted (void)
++{
++#if defined (MP_HAVE_PROCESSES)
++mp_ctl->state[mp_self] = MP_ST_HALT;
++for ( ;; ) {
++    if (mp_ctl->stop_req)
++        mp_child_exit (SCPE_STOP);
++    if (getppid () != (pid_t) mp_ctl->ppid)             /* primary gone */
++        _exit (0);
++    sim_os_ms_sleep (1);
++    }
++#endif
++}
++
++/* Primary, end of a run: stop the CPU processes and take their state */
++
++t_stat mp_run_end (t_stat reason)
++{
++#if defined (MP_HAVE_PROCESSES)
++int32 n, i, waited;
++uint32 len;
++t_bool all;
++int status;
++
++if ((mp_self != 0) || !mp_atomic)
++    return reason;
++__sync_synchronize ();
++mp_ctl->stop_req = 1;
++for (waited = 0; ; waited++) {                          /* all handed over? */
++    all = TRUE;
++    for (n = 1; n < KA_NUM; n++)
++        if ((mp_ctl->pid[n] > 0) && (mp_ctl->state[n] != MP_ST_DONE))
++            all = FALSE;
++    if (all || (waited >= MP_STOP_WAIT))
++        break;
++    sim_os_ms_sleep (1);
++    }
++__sync_synchronize ();
++for (n = 1; n < KA_NUM; n++) {
++    if (mp_ctl->pid[n] == 0)
++        continue;
++    if (mp_ctl->state[n] == MP_ST_DONE) {               /* take its state */
++        for (i = 0, len = 0; (i < mp_nst) && (len < mp_ctl->st_len[n]); i++) {
++            memcpy (mp_st[i].base + (n * mp_st[i].size), &mp_ctl->st[n][len], mp_st[i].size);
++            len = len + (uint32) mp_st[i].size;
++            }
++        }
++    else {
++        if (mp_ctl->pid[n] > 0)
++            kill ((pid_t) mp_ctl->pid[n], SIGKILL);
++        sim_printf ("\r\n%%SIM-ERROR: the process of CPU %d did not hand over its state; CPU %d keeps its state of the start of the run\r\n",
++                    n, n);
++        if (reason == SCPE_OK)
++            reason = SCPE_IERR;
++        }
++    if (mp_ctl->pid[n] > 0)
++        waitpid ((pid_t) mp_ctl->pid[n], &status, 0);   /* reap it */
++    else if (mp_ctl->pid[n] < 0)
++        mp_ctl->pid[n] = -mp_ctl->pid[n];               /* (reaped by mp_poll) */
++    }
++mp_ctl->stop_req = 0;
++mp_ctl->any_stop = 0;
++mp_ctl->ilock = 0;
++mp_ilock_held = 0;
++mp_atomic = 0;
++#endif
++return reason;
++}
++
++/* Primary: a model's hardware acts on secondary cpu (start, halt,
++   interprocessor interrupt, its registers) while CPU processes run.  That
++   is routed in steps S6-S8; until then the run stops here.  Returns TRUE
++   if the caller must not act (the run stops). */
++
++t_bool mp_route_check (const char *what, int32 cpu)
++{
++extern int32 cpu_astop;
++
++if (!mp_atomic || (mp_self != 0) || (cpu == 0))
++    return FALSE;
++if (!mp_told) {
++    sim_printf ("\r\n%%SIM-INFO: MP=PROCESSES: %s of CPU %d is not yet done in its own process; stopping (SET CPU MP=TURNS to run this guest)\r\n",
++                what, cpu);
++    mp_told = 1;
++    }
++cpu_astop = 1;
++return TRUE;
++}
++
++#endif
+diff --git a/VAX/vax_mp.h b/VAX/vax_mp.h
+new file mode 100644
+index 0000000..cffaf8d
+--- /dev/null
++++ b/VAX/vax_mp.h
+@@ -0,0 +1,118 @@
++/* vax_mp.h: one host process per simulated CPU (multiprocessor VAXen)
++
++   Copyright (c) 2026, Ulli (open-simh-extended); written by Claude
++
++   Permission is hereby granted, free of charge, to any person obtaining a
++   copy of this software and associated documentation files (the "Software"),
++   to deal in the Software without restriction, including without limitation
++   the rights to use, copy, modify, merge, publish, distribute, sublicense,
++   and/or sell copies of the Software, and to permit persons to whom the
++   Software is furnished to do so, subject to the following conditions:
++
++   The above copyright notice and this permission notice shall be included in
++   all copies or substantial portions of the Software.
++
++   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++   THE AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
++   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
++   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++   Except as contained in this notice, the name(s) of the author(s) shall not be
++   used in advertising or otherwise to promote the sale, use or other dealings
++   in this Software without prior written authorization from the author(s).
++
++   23-Dec-2026  Ulli    First version (docs/SIMH_MP_processes_design.md,
++                        steps S1 and S2)
++
++   The multiprocessor simulators (VAX 8300, VAX 8800 family, VAX 6000;
++   VAX_MP in vax_defs.h) keep every CPU's state in cpu_ctx[].  With
++   SET CPU MP=TURNS (the default) the CPUs take turns in this process, as
++   before.  With SET CPU MP=PROCESSES each secondary CPU runs in a host
++   process of its own while the simulator runs: guest memory is a shared
++   memory segment, byte and word writes and the interlocked instructions
++   are atomic across the processes.  See vax_mp.c.
++*/
++
++#ifndef VAX_MP_H_
++#define VAX_MP_H_       0
++
++#if defined (VAX_MP)
++
++#define MP_TURNS        0                               /* CPUs take turns (default) */
++#define MP_PROCESSES    1                               /* one host process per CPU */
++
++extern int32 mp_mode;                                   /* MP_TURNS, MP_PROCESSES */
++extern int32 mp_self;                                   /* 0: the primary process (SCP,
++                                                           devices, CPU 0); n: the
++                                                           process of CPU n */
++extern int32 mp_atomic;                                 /* CPU processes run: memory
++                                                           writes must be atomic */
++extern int32 mp_window;                                 /* time window (instructions) */
++extern int32 mp_ilock_held;                             /* this process holds the
++                                                           interlock of the
++                                                           interlocked instructions */
++
++t_stat mp_set_mode (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++t_stat mp_set_window (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++t_stat mp_set_start (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++t_stat mp_show (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
++void mp_help (FILE *st);
++
++t_stat mp_run_start (void);                             /* sim_instr entry: start the
++                                                           CPU processes (returns in
++                                                           each of them, mp_self = n) */
++t_stat mp_run_end (t_stat reason);                      /* sim_instr exit (primary):
++                                                           stop them, take their state */
++void mp_child_exit (t_stat reason);                     /* CPU process: hand over its
++                                                           state and end (no return) */
++t_stat mp_poll (void);                                  /* a stop request? (both) */
++void mp_child_halted (void);                            /* CPU process: wait while its
++                                                           CPU is halted */
++t_bool mp_route_check (const char *what, int32 cpu);    /* primary: CPU n is in its own
++                                                           process (not yet routed) */
++
++void mp_register_state (void *base, size_t elem_size);  /* per-CPU state the CPU
++                                                           process hands back: element
++                                                           n of an array */
++
++uint32 *mp_mem_alloc (uint32 size);                     /* guest memory (shared with
++                                                           MP=PROCESSES) */
++void mp_mem_free (uint32 *mem);
++
++void mp_merge (uint32 *p, uint32 mask, uint32 val);     /* atomic merge into a longword */
++void mp_ilock_take (void);                              /* interlocked instructions */
++void mp_ilock_release (void);
++
++/* A byte or word store into a longword of guest memory: an atomic merge
++   while CPU processes run (another CPU may write the other bytes of the
++   longword at the same time), the plain read-modify-write otherwise */
++
++#define MP_MERGE(p,mask,val) \
++    do { \
++        if (mp_atomic) \
++            mp_merge ((p), (uint32) (mask), (uint32) (val)); \
++        else \
++            *(p) = (*(p) & ~((uint32) (mask))) | ((uint32) (val)); \
++        } while (0)
++
++/* The interlocked instructions (BBSSI, BBCCI, ADAWI, INSQHI, INSQTI,
++   REMQHI, REMQTI) hold the interlock while CPU processes run; an abort
++   (fault, stop) releases it */
++
++#define MP_ILOCK        do { if (mp_atomic) mp_ilock_take (); } while (0)
++#define MP_IUNLOCK      do { if (mp_ilock_held) mp_ilock_release (); } while (0)
++
++#else
++
++#define MP_MERGE(p,mask,val) \
++    do { \
++        *(p) = (*(p) & ~((uint32) (mask))) | ((uint32) (val)); \
++        } while (0)
++#define MP_ILOCK        do { } while (0)
++#define MP_IUNLOCK      do { } while (0)
++
++#endif
++
++#endif
+diff --git a/makefile b/makefile
+index c0f4d82..9a29f97 100644
+--- a/makefile
++++ b/makefile
+@@ -1740,7 +1740,7 @@ VAX780 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
+ VAX780_OPT = -DVM_VAX -DVAX_780 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${AIO_CCDEFS}
+ 
+ 
+-VAX8200 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
++VAX8200 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_mp.c ${VAXD}/vax_fpa.c \
+ 	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c  ${VAXD}/vax_cmode.c \
+ 	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c  ${VAXD}/vax_syscm.c \
+ 	${VAXD}/vax_watch.c ${VAXD}/vax820_stddev.c ${VAXD}/vax820_bi.c \
+@@ -1757,7 +1757,7 @@ VAX8200 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
+ VAX8200_OPT = -DVM_VAX -DVAX_820 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${AIO_CCDEFS}
+ 
+ 
+-VAX8800 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
++VAX8800 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_mp.c ${VAXD}/vax_fpa.c \
+ 	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c  ${VAXD}/vax_cmode.c \
+ 	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c  ${VAXD}/vax_syscm.c \
+ 	${VAXD}/vax8800_stddev.c ${VAXD}/vax8800_sysdev.c \
+@@ -1774,7 +1774,7 @@ VAX8800 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
+ VAX8800_OPT = -DVM_VAX -DVAX_8800 -DUSE_INT64 -DUSE_ADDR64 -I ${VAXD} -I ${PDP11D} ${NETWORK_OPT} ${AIO_CCDEFS}
+ 
+ 
+-VAX6000 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_fpa.c \
++VAX6000 = ${VAXD}/vax_cpu.c ${VAXD}/vax_cpu1.c ${VAXD}/vax_mp.c ${VAXD}/vax_fpa.c \
+ 	${VAXD}/vax_cis.c ${VAXD}/vax_octa.c  ${VAXD}/vax_cmode.c \
+ 	${VAXD}/vax_mmu.c ${VAXD}/vax_sys.c  ${VAXD}/vax_syscm.c \
+ 	${VAXD}/vax_stddev.c ${VAXD}/vax_ssc.c ${VAXD}/vax_xmi.c \
+-- 
+2.43.0
+
+
+From 07dc457d53082a16379e4693084f0353b67dda83 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 20:56:51 +0100
+Subject: [PATCH 2/3] VAX MP: I/O mailbox, start/halt across processes; VAX
+ 8800 family runs VMS SMP
+
+Step S3 and the VAX 8800 part of S6 (docs/SIMH_MP_processes_design.md).
+In a CPU process every I/O space access (vax_mmu.h MP_READIO ...
+MP_WRITEREGU) and the IPRs the model routes are carried out by the
+primary through a mailbox, with cur_cpu set to the asking CPU; an abort
+there comes back as the same abort with the model's machine check state.
+Interrupt flags one CPU sets for another live in a shared pool during a
+run (mp_share); a secondary's timer units run in its process
+(mp_register_unit).  The console's deposits and start of a secondary
+reach its process, a secondary's halt goes back to the model's console
+code in the primary, a halt the primary requests is done by the CPU
+process.  The primary does not idle while CPU processes run.
+
+VAX 8800 family (vax8800_sysdev.c, vax8800_stddev.c): INOP and the
+secondaries' console interrupts shared; RXCS/RXDB/TXCS/TXDB and the NMI
+fault registers routed; MCSTS, NICTRL, COR and the TMR1 timers stay with
+the CPU process; NBI, DWBUA, memory and NMI fault interrupts only in the
+primary.  The VAX 8300 and 6000 still stop with a message when the guest
+starts a secondary (mp_model_ok).
+
+Tested: VMS V5.5 SMP with MP=PROCESSES on the 8840 (START/CPU/ALL, all
+four CPUs, STOP/CPU 3, START/CPU 3, SHUTDOWN COMPLETE) and the 8800; four
+DCL loops on four CPUs at the same time; on the 8820 two loops take 42 s
+each against 79 s with MP=TURNS (2-core host).  T2 on 6460/8840/8300 and
+VMS SMP with MP=TURNS on 6240/8840 unchanged.
+---
+ VAX/vax8800_stddev.c |  30 ++-
+ VAX/vax8800_sysdev.c |  76 +++++--
+ VAX/vax_cpu.c        |  46 ++++-
+ VAX/vax_mmu.h        |  44 ++--
+ VAX/vax_mp.c         | 473 +++++++++++++++++++++++++++++++++++++++++--
+ VAX/vax_mp.h         |  62 ++++++
+ 6 files changed, 657 insertions(+), 74 deletions(-)
+
+diff --git a/VAX/vax8800_stddev.c b/VAX/vax8800_stddev.c
+index f6fdb6e..2892f39 100644
+--- a/VAX/vax8800_stddev.c
++++ b/VAX/vax8800_stddev.c
+@@ -32,6 +32,10 @@
+    todr         time of year clock (kept by the console)
+    tmr          interval timer
+ 
++   23-Dec-2026  Ulli    MP=PROCESSES (vax_mp.c): the secondaries' console
++                        interrupt flags through tti1_ip/tto1_ip (shared
++                        between the CPU processes), their interval timers
++                        (TMR1 units, registers) run in their processes
+    19-Dec-2026  Ulli    HELP CS and SHOW CS: on the 8810-8840 VMS uses only
+                         CSA3 (CS2), SYSGEN CONNECT CONSOLE connects only it
+    19-Dec-2026  Ulli    START/CPU n (comm function 14+n) starts the CPU with
+@@ -237,6 +241,9 @@ int32 rx1_q[KA_NUM][16];                                /* secondaries' RXDB wor
+ int32 rx1_cnt[KA_NUM] = { 0 };                          /* (index: CPU number) */
+ int32 rx1_csr[KA_NUM] = { 0 };                          /* RXCS (IE) */
+ int32 tti1_int[KA_NUM] = { 0 };                         /* receive interrupt */
++int32 *tti1_ip = tti1_int;                              /* tti1_int and tto1_int, */
++int32 *tto1_ip = tto1_int;                              /* shared by the CPU processes */
++                                                        /* (MP=PROCESSES, mp_share) */
+ 
+ extern int32 con_halt (int32 code, int32 cc);
+ extern int32 con_config_word (void);
+@@ -566,9 +573,9 @@ int32 i;
+ for (i = 0; i < KA_NUM; i++) {                          /* the secondaries' */
+     rx1_cnt[i] = 0;                                     /* console registers */
+     rx1_csr[i] = 0;
+-    tti1_int[i] = 0;
++    tti1_ip[i] = 0;
+     tto1_csr[i] = CSR_DONE;
+-    tto1_int[i] = 0;
++    tto1_ip[i] = 0;
+     }
+ tto_buf = 0;
+ tto_csr = CSR_DONE;
+@@ -1158,6 +1165,15 @@ t_stat tmr1_reset (DEVICE *dptr)
+ {
+ int32 c;
+ 
++for (c = 1; c < KA_NUM; c++)                            /* MP=PROCESSES: each runs */
++    mp_register_unit (&tmr1_unit[c - 1], c);            /* in its CPU's process, */
++mp_register_state (tmr1_iccs, sizeof (tmr1_iccs[0]));   /* which hands the timer */
++mp_register_state (tmr1_icr, sizeof (tmr1_icr[0]));     /* back at the end of a */
++mp_register_state (tmr1_nicr, sizeof (tmr1_nicr[0]));   /* run */
++mp_register_state (tmr1_int, sizeof (tmr1_int[0]));
++mp_share ((void **) &tti1_ip, tti1_int, sizeof (tti1_int));
++mp_share ((void **) &tto1_ip, tto1_int, sizeof (tto1_int));
++
+ for (c = 0; c < KA_NUM; c++) {
+     tmr1_iccs[c] = 0;
+     tmr1_icr[c] = tmr1_nicr[c] = 0;
+@@ -1192,7 +1208,7 @@ sim_debug (CONDEB_RXDB, &tti_dev, "CPU %d RXDB <- %03X\n", c, word & 0xFFF);
+ if (rx1_cnt[c] < 16)
+     rx1_q[c][rx1_cnt[c]++] = word;
+ if (rx1_csr[c] & CSR_IE)
+-    tti1_int[c] = 1;
++    tti1_ip[c] = 1;
+ }
+ 
+ int32 rxcs1_rd (void)
+@@ -1205,7 +1221,7 @@ void rxcs1_wr (int32 data)
+ int32 c = cur_cpu;
+ 
+ rx1_csr[c] = data & CSR_IE;
+-tti1_int[c] = (rx1_csr[c] && rx1_cnt[c])? 1: 0;
++tti1_ip[c] = (rx1_csr[c] && rx1_cnt[c])? 1: 0;
+ }
+ 
+ int32 rxdb1_rd (void)
+@@ -1218,7 +1234,7 @@ t = rx1_q[c][0];
+ for (i = 1; i < rx1_cnt[c]; i++)
+     rx1_q[c][i - 1] = rx1_q[c][i];
+ rx1_cnt[c] = rx1_cnt[c] - 1;
+-tti1_int[c] = ((rx1_csr[c] & CSR_IE) && rx1_cnt[c])? 1: 0;
++tti1_ip[c] = ((rx1_csr[c] & CSR_IE) && rx1_cnt[c])? 1: 0;
+ return t;
+ }
+ 
+@@ -1235,7 +1251,7 @@ void txcs1_wr (int32 data)
+ int32 c = cur_cpu;
+ 
+ tto1_csr[c] = (tto1_csr[c] & ~TXCS_WR) | (data & TXCS_WR) | CSR_DONE;
+-tto1_int[c] = (tto1_csr[c] & CSR_IE)? 1: 0;
++tto1_ip[c] = (tto1_csr[c] & CSR_IE)? 1: 0;
+ }
+ 
+ void txdb1_wr (int32 data)
+@@ -1255,7 +1271,7 @@ else {
+     con_wr_txdb (data & WMASK);
+     con_req_cpu = 0;
+     }
+-tto1_int[c] = (tto1_csr[c] & CSR_IE)? 1: 0;
++tto1_ip[c] = (tto1_csr[c] & CSR_IE)? 1: 0;
+ }
+ 
+ /* Interval timer unit service */
+diff --git a/VAX/vax8800_sysdev.c b/VAX/vax8800_sysdev.c
+index b67b7af..ece7ac6 100644
+--- a/VAX/vax8800_sysdev.c
++++ b/VAX/vax8800_sysdev.c
+@@ -28,6 +28,14 @@
+ 
+    nmi          NMI bus (the CPU's view of the system: IPRs, NMI errors)
+ 
++   23-Dec-2026  Ulli    MP=PROCESSES (vax_mp.c): INOP requests through
++                        inop_rp (shared between the CPU processes); a CPU
++                        process routes its console IPRs and the NMI fault
++                        registers to the primary and takes no NBI, DWBUA,
++                        memory or NMI fault interrupts (only the primary
++                        does, NICTRL); MCSTS, NICTRL and COR of a secondary
++                        stay with its process; the NMI timeout state goes
++                        with a machine check to it
+    19-Dec-2026  Ulli    SET CPU PRIMARY: another CPU than CPU 0 (8810-8840)
+                         or the right CPU (8800) as the primary; CPU
+                         numbers vs simulator contexts (cpu_phys)
+@@ -95,6 +103,8 @@ int32 cpu_mcsts[KA_NUM] = { 0 };                        /* per CPU: MCSTS */
+ int32 cpu_nictrl[KA_NUM] = { 0 };                       /* NICTRL */
+ int32 cpu_cor[KA_NUM] = { 0 };                          /* COR */
+ int32 inop_req[KA_NUM] = { 0 };                         /* INOP interrupt request */
++int32 *inop_rp = inop_req;                              /* (shared by the CPU processes, */
++                                                        /* MP=PROCESSES: mp_share) */
+ int32 cpu_halt_code[KA_NUM] = { 0 };                    /* last halt (secondary) */
+ #define mcsts           cpu_mcsts[cur_cpu]              /* the running CPU's */
+ #define nicr_ctl        cpu_nictrl[cur_cpu]
+@@ -118,7 +128,8 @@ DEBTAB nmi_deb[] = {
+     };
+ 
+ extern int32 tmr_int, tti_int, tto_int;                 /* CPU 0's */
+-extern int32 tmr1_int[KA_NUM], tto1_int[KA_NUM], tti1_int[KA_NUM]; /* the secondaries' */
++extern int32 tmr1_int[KA_NUM];                          /* the secondaries' timers, */
++extern int32 *tto1_ip, *tti1_ip;                        /* console interrupts */
+ extern int32 rxcs1_rd (void);
+ extern int32 rxdb1_rd (void);
+ extern void rxcs1_wr (int32 dat);
+@@ -212,7 +223,7 @@ int32 eval_int (void)
+ int32 ipl = PSL_GETIPL (PSL);
+ int32 i, t;
+ int32 tmrint = cur_cpu ? tmr1_int[cur_cpu]: tmr_int;    /* this CPU's timer, */
+-int32 conint = cur_cpu ? (tti1_int[cur_cpu] | tto1_int[cur_cpu]): (tti_int | tto_int); /* console */
++int32 conint = cur_cpu ? (tti1_ip[cur_cpu] | tto1_ip[cur_cpu]): (tti_int | tto_int); /* console */
+ 
+ static const int32 sw_int_mask[IPL_SMAX] = {
+     0xFFFE, 0xFFFC, 0xFFF8, 0xFFF0,                     /* 0 - 3 */
+@@ -223,17 +234,21 @@ static const int32 sw_int_mask[IPL_SMAX] = {
+ 
+ if (hlt_pin)                                            /* hlt pin int */
+     return IPL_HLTPIN;
+-if ((ipl < IPL_NMIFLT) && nmi_fault_int && (nicr_ctl & NICTRL_MEM))
+-    return IPL_NMIFLT;                                  /* NMI fault */
+-uba_eval_int ();                                        /* DWBUA requests */
+-t = nbi_int_levels ();                                  /* NBI BR4-BR7 */
++if (mp_self != 0)                                       /* a CPU process (MP=PROCESSES): */
++    t = 0;                                              /* no system interrupts, */
++else {                                                  /* only the primary takes */
++    if ((ipl < IPL_NMIFLT) && nmi_fault_int && (nicr_ctl & NICTRL_MEM))
++        return IPL_NMIFLT;                              /* NMI fault */
++    uba_eval_int ();                                    /* DWBUA requests */
++    t = nbi_int_levels ();                              /* NBI BR4-BR7 */
++    }
+ if ((ipl < 0x17) && (t & 8))
+     return 0x17;
+ if ((ipl < IPL_CLKINT) && (tmrint || (t & 4)))          /* clock, NBI BR6 */
+     return IPL_CLKINT;
+-if ((ipl < IPL_MCTLINT) && ((mctl_int && (nicr_ctl & NICTRL_MEM)) || (t & 2)))
++if ((ipl < IPL_MCTLINT) && ((mctl_int && (nicr_ctl & NICTRL_MEM) && (mp_self == 0)) || (t & 2)))
+     return IPL_MCTLINT;                                 /* memory, NBI BR5 */
+-if ((ipl < IPL_TTINT) && (conint || inop_req[cur_cpu] || (t & 1)))
++if ((ipl < IPL_TTINT) && (conint || inop_rp[cur_cpu] || (t & 1)))
+     return IPL_TTINT;                                   /* console, other CPU, */
+                                                         /* NBI BR4 */
+ if (ipl >= IPL_SMAX)                                    /* ipl >= sw max? */
+@@ -265,18 +280,18 @@ if ((lvl == IPL_MCTLINT) && mctl_int && (nicr_ctl & NICTRL_MEM))
+ if ((lvl >= IPL_HMIN) && (lvl <= IPL_HMAX) &&           /* NBI request? */
+     (nbi_int_levels () & (1 << (lvl - IPL_HMIN))) &&
+     !((lvl == IPL_TTINT) &&                             /* (console and other */
+-      (inop_req[cur_cpu] || (cur_cpu? (tti1_int[cur_cpu] || tto1_int[cur_cpu]): (tti_int || tto_int))))) /* CPU first) */
++      (inop_rp[cur_cpu] || (cur_cpu? (tti1_ip[cur_cpu] || tto1_ip[cur_cpu]): (tti_int || tto_int))))) /* CPU first) */
+     return nbi_vector (lvl - IPL_HMIN);
+-if ((lvl == IPL_TTINT) && inop_req[cur_cpu]) {          /* other CPU? the CPU */
+-    inop_req[cur_cpu] = 0;                              /* clears it (CIOP) */
++if ((lvl == IPL_TTINT) && inop_rp[cur_cpu]) {           /* other CPU? the CPU */
++    inop_rp[cur_cpu] = 0;                               /* clears it (CIOP) */
+     return SCB_INOP;
+     }
+-if ((lvl == IPL_TTINT) && cur_cpu && tti1_int[cur_cpu]) { /* a secondary's console */
+-    tti1_int[cur_cpu] = 0;
++if ((lvl == IPL_TTINT) && cur_cpu && tti1_ip[cur_cpu]) { /* a secondary's console */
++    tti1_ip[cur_cpu] = 0;
+     return SCB_TTI;
+     }
+-if ((lvl == IPL_TTINT) && cur_cpu && tto1_int[cur_cpu]) {
+-    tto1_int[cur_cpu] = 0;
++if ((lvl == IPL_TTINT) && cur_cpu && tto1_ip[cur_cpu]) {
++    tto1_ip[cur_cpu] = 0;
+     return SCB_TTO;
+     }
+ if (lvl == IPL_TTINT) {                                 /* console? */
+@@ -335,10 +350,20 @@ return (p < pri)? p + 1: p;
+ 
+ /* Read 8800-specific IPR's */
+ 
++/* MP=PROCESSES: the IPRs a CPU process leaves to the primary (the
++   secondaries' consoles, the NMI fault registers) */
++
++#define IPR_REMOTE(rg)  (((rg) == MT_RXCS) || ((rg) == MT_RXDB) || ((rg) == MT_TXCS) || \
++                         ((rg) == MT_TXDB) || ((rg) == MT_NMIFSR) || ((rg) == MT_NMISILO) || \
++                         ((rg) == MT_NMIEAR) || ((rg) == MT_NMICLR))
++
+ int32 ReadIPR (int32 rg)
+ {
+ int32 val;
+ 
++if (mp_self && IPR_REMOTE (rg))                         /* a CPU process */
++    return mp_io (MP_RIPR, rg, 0, L_LONG);
++
+ switch (rg) {
+ 
+     case MT_ICCS:                                       /* ICCS */
+@@ -406,6 +431,10 @@ return val;
+ 
+ void WriteIPR (int32 rg, int32 val)
+ {
++if (mp_self && IPR_REMOTE (rg)) {                       /* a CPU process */
++    mp_io (MP_WIPR, rg, val, L_LONG);
++    return;
++    }
+ sim_debug (NMIDEB_IPR, &nmi_dev, "MTPR %02X <- %08X\n", rg, val);
+ switch (rg) {
+ 
+@@ -449,7 +478,7 @@ switch (rg) {
+ 
+     case MT_INOP:                                       /* INOP: interrupt the */
+         if ((val & 1) && (sys_model == MOD_8800))       /* other CPU (IPL 14, */
+-            inop_req[cur_cpu ^ 1] = 1;                  /* SCB 80); the 8820- */
++            inop_rp[cur_cpu ^ 1] = 1;                   /* SCB 80); the 8820- */
+         break;                                          /* 8840 use the NBW's */
+                                                         /* register (nbw_wr) */
+ 
+@@ -567,7 +596,7 @@ if (pa == NBW_IPI) {                                    /* interrupt CPUs */
+     nbw_ipi = (uint32) val;
+     for (n = 0; n < cpu_count (); n++) {                /* byte n: CPU number n */
+         if ((val >> (8 * n + 7)) & 1)
+-            inop_req[cpu_ctx_of (n)] = 1;
++            inop_rp[cpu_ctx_of (n)] = 1;
+         }
+     sim_debug (NMIDEB_IPR, &nmi_dev, "CPU %d: interprocessor interrupt %08X\n", cpu_phys (cur_cpu), val);
+     return TRUE;
+@@ -834,12 +863,20 @@ int32 i;
+ 
+ for (i = 0; i < KA_NUM; i++) {
+     cpu_mcsts[i] = cpu_nictrl[i] = cpu_cor[i] = 0;
+-    inop_req[i] = 0;
++    inop_rp[i] = 0;
+     cpu_halt_code[i] = 0;
+     }
+ nmi_fault_int = 0;
+ mchk_upc = 0;
+ sim_vm_cmd = vax8800_cmd;
++mp_model_ok = 1;                                        /* MP=PROCESSES: ready */
++mp_share ((void **) &inop_rp, inop_req, sizeof (inop_req));
++mp_register_state (cpu_mcsts, sizeof (cpu_mcsts[0]));
++mp_register_state (cpu_nictrl, sizeof (cpu_nictrl[0]));
++mp_register_state (cpu_cor, sizeof (cpu_cor[0]));
++mp_register_abort_state (&mchk_upc, sizeof (mchk_upc));
++mp_register_abort_state (&nmifsr, sizeof (nmifsr));
++mp_register_abort_state (&nmiear, sizeof (nmiear));
+ return SCPE_OK;
+ }
+ 
+@@ -1181,7 +1218,8 @@ fprintf (st, "reports to VMS.  The primary is CPU 0 (Polarstar) or the left CPU
+ fprintf (st, "unless SET CPU PRIMARY names another; BOOT starts VMS on the primary,\n");
+ fprintf (st, "the console starts the others when VMS asks for it (START/CPU,\n");
+ fprintf (st, "multiprocessing); the CPUs take turns of QUANTUM instructions on the\n");
+-fprintf (st, "host.  Polarstar needs VMS V5 (VMS V5.5: SYSLOA8PS); its CPUs interrupt\n");
++fprintf (st, "host, or run in host processes of their own (SET CPU MP=PROCESSES, see\n");
++fprintf (st, "below).  Polarstar needs VMS V5 (VMS V5.5: SYSLOA8PS); its CPUs interrupt\n");
+ fprintf (st, "each other through the NMI Bus Window (NBW), and it has up to three NBIs\n");
+ fprintf (st, "with six VAXBIs.  The VAXBI: HELP NBI.\n\n");
+ fprintf (st, "   sim> SET CPU PRIMARY=n               8810-8840: CPU n (0 to the number\n");
+diff --git a/VAX/vax_cpu.c b/VAX/vax_cpu.c
+index 624c4ff..0883606 100644
+--- a/VAX/vax_cpu.c
++++ b/VAX/vax_cpu.c
+@@ -30,7 +30,11 @@
+                         secondaries run in host processes of their own:
+                         sim_instr starts and ends them, the interlocked
+                         instructions hold the interlock, guest memory comes
+-                        from mp_mem_alloc; cpu_mp_save
++                        from mp_mem_alloc; cpu_mp_save; with MP=PROCESSES
++                        cpu_setreg, cpu_start and cpu_mp_stop of a
++                        secondary reach its process (vax_mp.c), a
++                        secondary's halt is noted by the primary, the
++                        primary does not idle
+    22-Dec-26    Ulli    VAX vector instructions: reserved instruction fault
+                         unless the system has a vector processor (VAX_VEC,
+                         VEC_PRESENT), else executed by vec_op; vector
+@@ -417,7 +421,9 @@ void cpu_setreg (int32 cpu, int32 rg, int32 val)
+ {
+ if ((cpu <= 0) || (cpu >= KA_NUM) || cpu_mp_run[cpu])   /* only a halted secondary */
+     return;
+-if (mp_route_check ("a console deposit", cpu))          /* in its own process */
++if (!mp_model_ok && mp_route_check ("a console deposit", cpu)) /* (model not */
++    return;                                             /* ready for MP=PROCESSES) */
++if (mp_start_reg (cpu, rg, val))                        /* in its own process */
+     return;
+ cpu_ctx[cpu].R[rg & 0xF] = val;
+ }
+@@ -426,7 +432,9 @@ void cpu_start (int32 cpu, uint32 addr)
+ {
+ if ((cpu <= 0) || (cpu >= KA_NUM) || cpu_mp_run[cpu])
+     return;
+-if (mp_route_check ("the start", cpu))                  /* in its own process */
++if (!mp_model_ok && mp_route_check ("the start", cpu))
++    return;
++if (mp_start_cpu (cpu, addr))                           /* in its own process */
+     return;
+ cpu_ctx[cpu].R[nPC] = (int32) addr;
+ cpu_ctx[cpu].PSL = PSL_IS | PSL_IPL1F;                  /* kernel, IS, IPL 31 */
+@@ -446,8 +454,10 @@ int32 pc;
+ 
+ if ((cpu <= 0) || (cpu >= KA_NUM) || !cpu_mp_run[cpu])
+     return FALSE;
+-if ((cpu != cur_cpu) && mp_route_check ("the halt", cpu))  /* in its own process */
++if ((cpu != cur_cpu) && !mp_model_ok && mp_route_check ("the halt", cpu))
+     return FALSE;
++if ((cpu != cur_cpu) && mp_halt_cpu (cpu, code))        /* in its own process: */
++    return TRUE;                                        /* it halts there */
+ cpu_mp_run[cpu] = FALSE;
+ if (cpu == cur_cpu) {                                   /* the running one */
+     pc = PC;
+@@ -458,7 +468,8 @@ else {
+     pc = cpu_ctx[cpu].R[nPC];
+     cpu_ctx[cpu].R[nAP] = (code >> 8) & 0xFF;
+     }
+-rxcd_halt (cpu, code, pc);
++if (!mp_halt_note (cpu, code, pc))                      /* (CPU process: the primary */
++    rxcd_halt (cpu, code, pc);                          /* runs the console code) */
+ return TRUE;
+ }
+ 
+@@ -866,12 +877,23 @@ for ( ;; ) {
+ #if defined (VAX_MP)
+     if ((--cpu_mp_qleft <= 0) && mp_atomic) {           /* MP=PROCESSES turn end */
+         cpu_mp_qleft = cpu_mp_quantum;
+-        if ((temp = mp_poll ()) != SCPE_OK)             /* a stop request */
+-            ABORT (temp);
+-        if ((mp_self != 0) && !cpu_mp_run[mp_self]) {   /* this CPU halted */
+-            PSL = PSL | cc;
+-            mp_child_halted ();                         /* (ends the process) */
++        if ((temp = mp_poll ()) != SCPE_OK)             /* a stop request, the */
++            ABORT (temp);                               /* mailboxes (primary) */
++        if (mp_self != 0) {                             /* CPU process: */
++            if (mp_child_halt_req (&temp))              /* the primary halts it */
++                cpu_mp_stop (mp_self, temp);
++            if (!cpu_mp_run[mp_self]) {                 /* halted: wait for the */
++                PSL = PSL | cc;                         /* console's start (or */
++                mp_child_halted ();                     /* the end of the run) */
++                cc = PSL & CC_MASK;                     /* started: its new state */
++                PSL = PSL & ~CC_MASK;
++                set_map_reg ();
++                GET_CUR;
++                FLUSH_ISTR;
++                fault_PC = PC;
++                }
+             }
++        SET_IRQL;                                       /* flags set by the others */
+         }
+     if (cpu_mp_qleft <= 0) {                            /* end of this turn? */
+         int32 nxt = cpu_mp_next ();
+@@ -3600,6 +3622,10 @@ return 0;                                               /* set new cc's */
+ void cpu_idle (void)
+ {
+ #if defined (VAX_MP)
++if (mp_atomic)                                          /* CPU processes run: the */
++    return;                                             /* primary serves them */
++#endif
++#if defined (VAX_MP)
+ int32 n;
+ 
+ for (n = 1; n < KA_NUM; n++)                            /* a secondary runs: */
+diff --git a/VAX/vax_mmu.h b/VAX/vax_mmu.h
+index b46b0cc..69f7bad 100644
+--- a/VAX/vax_mmu.h
++++ b/VAX/vax_mmu.h
+@@ -24,7 +24,9 @@
+    in this Software without prior written authorization from Robert M Supnik.
+ 
+    23-Dec-26    Ulli    WriteB, WriteW, WriteU: MP_MERGE (atomic while CPU
+-                        processes run, vax_mp.h)
++                        processes run, vax_mp.h); I/O space accesses through
++                        MP_READIO ... MP_WRITEREGU (a CPU process asks the
++                        primary, vax_mp.c)
+    02-Dec-26    Ulli    VAX 8200: hooks for the KA820 cache and the MS820
+                         ECC diagnostic mode (VAX_820 only)
+    29-Nov-13    RMS     Reworked unaligned flows
+@@ -302,9 +304,9 @@ if (ADDR_IS_MEM (pa))
+ else {
+     mchk_ref = REF_V;
+     if (ADDR_IS_IO (pa))
+-        dat = ReadIO (pa, L_BYTE);
++        dat = MP_READIO (pa, L_BYTE);
+     else
+-        dat = ReadReg (pa, L_BYTE);
++        dat = MP_READREG (pa, L_BYTE);
+     }
+ return ((dat >> ((pa & 3) << 3)) & BMASK);
+ }
+@@ -318,9 +320,9 @@ if (ADDR_IS_MEM (pa))
+ else {
+     mchk_ref = REF_V;
+     if (ADDR_IS_IO (pa))
+-        dat = ReadIO (pa, L_WORD);
++        dat = MP_READIO (pa, L_WORD);
+     else 
+-        dat = ReadReg (pa, L_WORD);
++        dat = MP_READREG (pa, L_WORD);
+     }
+ return ((dat >> ((pa & 2)? 16: 0)) & WMASK);
+ }
+@@ -331,8 +333,8 @@ if (ADDR_IS_MEM (pa))
+     return M[pa >> 2];
+ mchk_ref = REF_V;
+ if (ADDR_IS_IO (pa))
+-    return ReadIO (pa, L_LONG);
+-return ReadReg (pa, L_LONG);
++    return MP_READIO (pa, L_LONG);
++return MP_READREG (pa, L_LONG);
+ }
+ 
+ static SIM_INLINE int32 ReadLP (uint32 pa)
+@@ -342,8 +344,8 @@ if (ADDR_IS_MEM (pa))
+ mchk_va = pa;
+ mchk_ref = REF_P;
+ if (ADDR_IS_IO (pa))
+-    return ReadIO (pa, L_LONG);
+-return ReadReg (pa, L_LONG);
++    return MP_READIO (pa, L_LONG);
++return MP_READREG (pa, L_LONG);
+ }
+ 
+ /* Read unaligned physical (in virtual context)
+@@ -364,9 +366,9 @@ if (ADDR_IS_MEM (pa))
+ else {
+     mchk_ref = REF_V;
+     if (ADDR_IS_IO (pa))
+-        dat = ReadIOU (pa, lnt);
++        dat = MP_READIOU (pa, lnt);
+     else
+-        dat = ReadRegU (pa, lnt);
++        dat = MP_READREGU (pa, lnt);
+     }
+ return ((dat >> sc) & insert[lnt]);
+ }
+@@ -391,9 +393,9 @@ if (ADDR_IS_MEM (pa)) {
+ else {
+     mchk_ref = REF_V;
+     if (ADDR_IS_IO (pa))
+-        WriteIO (pa, val, L_BYTE);
++        MP_WRITEIO (pa, val, L_BYTE);
+     else
+-        WriteReg (pa, val, L_BYTE);
++        MP_WRITEREG (pa, val, L_BYTE);
+     }
+ return;
+ }
+@@ -410,9 +412,9 @@ if (ADDR_IS_MEM (pa)) {
+ else {
+     mchk_ref = REF_V;
+     if (ADDR_IS_IO (pa))
+-        WriteIO (pa, val, L_WORD);
++        MP_WRITEIO (pa, val, L_WORD);
+     else
+-        WriteReg (pa, val, L_WORD);
++        MP_WRITEREG (pa, val, L_WORD);
+     }
+ return;
+ }
+@@ -424,9 +426,9 @@ if (ADDR_IS_MEM (pa))
+ else {
+     mchk_ref = REF_V;
+     if (ADDR_IS_IO (pa))
+-        WriteIO (pa, val, L_LONG);
++        MP_WRITEIO (pa, val, L_LONG);
+     else
+-        WriteReg (pa, val, L_LONG);
++        MP_WRITEREG (pa, val, L_LONG);
+     }
+ return;
+ }
+@@ -439,9 +441,9 @@ else {
+     mchk_va = pa;
+     mchk_ref = REF_P;
+     if (ADDR_IS_IO (pa))
+-        WriteIO (pa, val, L_LONG);
++        MP_WRITEIO (pa, val, L_LONG);
+     else
+-        WriteReg (pa, val, L_LONG);
++        MP_WRITEREG (pa, val, L_LONG);
+     }
+ return;
+ }
+@@ -466,9 +468,9 @@ if (ADDR_IS_MEM (pa)) {
+ else {
+     mchk_ref = REF_V;
+     if ADDR_IS_IO (pa)
+-        WriteIOU (pa, val, lnt);
++        MP_WRITEIOU (pa, val, lnt);
+     else
+-        WriteRegU (pa, val, lnt);
++        MP_WRITEREGU (pa, val, lnt);
+     }
+ return;
+ }
+diff --git a/VAX/vax_mp.c b/VAX/vax_mp.c
+index e48fde2..4f1f6fc 100644
+--- a/VAX/vax_mp.c
++++ b/VAX/vax_mp.c
+@@ -26,6 +26,13 @@
+    mp           CPU processes of the multiprocessor VAXen (VAX 8300, VAX
+                 8800 family, VAX 6000)
+ 
++   23-Dec-2026  Ulli    Step S3 and the shared part of S6-S8: the I/O
++                        mailbox, shared interrupt flags (mp_share), timer
++                        units of the secondaries (mp_register_unit), the
++                        machine check state of a failed access, the start
++                        and halt of a secondary by the guest across the
++                        processes; the primary does not idle while CPU
++                        processes run
+    23-Dec-2026  Ulli    First version (docs/SIMH_MP_processes_design.md,
+                         steps S1 and S2: control block, CPU processes,
+                         shared guest memory, atomic stores, interlock)
+@@ -56,12 +63,31 @@
+      interlocked instructions hold one interlock (a spin lock in the
+      control block, MP_ILOCK).
+ 
+-   Not yet (later steps of the design): device register accesses of a
+-   secondary (mailbox, S3), the time window (S4), the models' start, halt
+-   and interprocessor interrupts of a secondary (S6-S8).  Until then a
+-   secondary that the guest starts, halts or interrupts through the
+-   models' hardware makes the primary stop with a message (mp_route_check);
+-   SET CPU MPSTART starts one for tests.
++   - The I/O mailbox (step S3): a CPU process does not have the devices,
++     so every access it makes to I/O space (MP_READIO ... MP_WRITEREGU in
++     vax_mmu.h) and to the IPRs the model routes (the consoles of the
++     secondaries, system registers) is put into its mailbox and carried
++     out by the primary, which polls the mailboxes at its turn ends, with
++     cur_cpu set to the asking CPU.  An abort there (machine check,
++     reserved operand) is caught and raised again in the CPU process,
++     with the model state the machine check frame needs
++     (mp_register_abort_state).
++   - Interrupt flags one CPU sets for another (interprocessor interrupts,
++     the console's interrupts of a secondary) live, while the CPU
++     processes run, in a pool in the control block (mp_share: the model
++     reaches them through a pointer that points to its own array at sim>
++     and into the pool during a run).
++   - Start and halt of a secondary by the guest: the console's deposits
++     and start (cpu_setreg, cpu_start) reach the CPU process through the
++     control block; a secondary that halts tells the primary, which runs
++     the model's console code for it (rxcd_halt); a halt the primary's
++     hardware requests (cpu_mp_stop) is done by the CPU process.
++   - Timer units of a secondary (mp_register_unit) run in its process:
++     the primary takes them out of its event queue for the run and puts
++     them back, with the time left, at its end.
++
++   Not yet: the time window (S4); the primary does not idle while CPU
++   processes run (they would wait for its mailbox service).
+ */
+ 
+ #include "vax_defs.h"
+@@ -83,7 +109,12 @@
+ 
+ #define MP_MAGIC        0x564D5031                      /* "VMP1" */
+ #define MP_STATE_SIZE   (64 * 1024)                     /* per-CPU state hand-over */
+-#define MP_NSTATE       16                              /* registered state arrays */
++#define MP_NSTATE       32                              /* registered state arrays */
++#define MP_POOL_SIZE    (16 * 1024)                     /* shared flags (mp_share) */
++#define MP_NSHARE       32
++#define MP_NUNIT        8                               /* timer units per CPU */
++#define MP_ABST_SIZE    256                             /* abort state of an access */
++#define MP_NABST        8
+ #define MP_STOP_WAIT    10000                           /* ms for the CPU processes
+                                                            to hand over and end */
+ 
+@@ -92,6 +123,16 @@
+ #define MP_ST_HALT      2                               /* its CPU halted, waiting */
+ #define MP_ST_DONE      3                               /* state handed over, ending */
+ 
++typedef struct {                                        /* one per CPU process */
++    volatile int32  req;                                /* request number (CPU) */
++    volatile int32  done;                               /* answered (primary) */
++    int32           op, a, val, lnt;                    /* MP_RIO ... MP_WIPR */
++    int32           res;                                /* read result */
++    int32           abortval;                           /* abort in the access */
++    int32           p1, p2, mva, mref;                  /* its parameters */
++    uint8           abst[MP_ABST_SIZE];                 /* model abort state */
++    } MP_MBOX;
++
+ typedef struct {
+     uint32          magic;
+     int32           ppid;                               /* the primary process */
+@@ -103,6 +144,15 @@ typedef struct {
+     volatile int32  pid[KA_NUM];                        /* its host process id */
+     volatile int32  stop_pc[KA_NUM];                    /* its PC when it stopped */
+     uint32          st_len[KA_NUM];                     /* bytes of state handed over */
++    MP_MBOX         mbox[KA_NUM];                       /* I/O mailboxes */
++    volatile int32  start_req[KA_NUM];                  /* primary: start CPU n */
++    uint32          start_mask[KA_NUM];                 /* registers deposited */
++    int32           start_reg[KA_NUM][16];
++    volatile int32  halt_req[KA_NUM];                   /* primary: halt (code + 1) */
++    volatile int32  note_halt[KA_NUM];                  /* CPU n halted (code + 1) */
++    int32           note_pc[KA_NUM];
++    int32           unit_t[KA_NUM][MP_NUNIT];           /* timer units: time left */
++    uint8           pool[MP_POOL_SIZE];                 /* shared flags */
+     uint8           st[KA_NUM][MP_STATE_SIZE];          /* the state */
+     } MP_CTL;
+ 
+@@ -111,6 +161,8 @@ int32 mp_self = 0;
+ int32 mp_atomic = 0;
+ int32 mp_window = 100000;
+ int32 mp_ilock_held = 0;
++int32 mp_model_ok = 0;                                  /* set by the models that are
++                                                           ready (VAX 8800 family) */
+ 
+ static MP_CTL *mp_ctl = NULL;                           /* control block */
+ static SHMEM *mp_ctl_shm = NULL;
+@@ -129,12 +181,43 @@ static struct {                                         /* per-CPU state arrays
+     } mp_st[MP_NSTATE];
+ static int32 mp_nst = 0;
+ 
++static struct {                                         /* shared flags */
++    void **pptr;
++    void *home;
++    size_t size;
++    size_t off;                                         /* in the pool */
++    } mp_sh[MP_NSHARE];
++static int32 mp_nsh = 0;
++static size_t mp_pool_used = 0;
++
++static struct {                                         /* timer units */
++    UNIT *uptr;
++    int32 cpu;
++    int32 k;                                            /* its slot in unit_t */
++    } mp_un[KA_NUM * MP_NUNIT];
++static int32 mp_nun = 0;
++
++static struct {                                         /* abort state */
++    void *ptr;
++    size_t size;
++    } mp_ab[MP_NABST];
++static int32 mp_nab = 0;
++
+ extern CPU_CTX cpu_ctx[];
+ extern t_bool cpu_mp_run[];
+ extern int32 cur_cpu;
+ extern TLBENT cpu_stlb[KA_NUM][VA_TBSIZE], cpu_ptlb[KA_NUM][VA_TBSIZE];
+ extern void cpu_start (int32 cpu, uint32 addr);
+ extern void cpu_mp_save (void);
++extern int32 cpu_mp_qleft;
++extern jmp_buf save_env;
++extern int32 p1, p2;
++extern int32 mchk_va, mchk_ref;
++extern void rxcd_halt (int32 cpu, int32 code, int32 pc);
++extern t_bool cpu_mp_stop (int32 cpu, int32 code);
++extern void set_map_reg (void);
++extern int32 ReadIPR (int32 rg);
++extern void WriteIPR (int32 rg, int32 val);
+ 
+ /* Per-CPU state: element n (elem_size bytes) of the array at base belongs
+    to CPU n.  The CPU process of CPU n hands it back at the end of a run.
+@@ -154,6 +237,73 @@ mp_st[mp_nst].size = elem_size;
+ mp_nst++;
+ }
+ 
++/* Shared flags: *pptr points to home at sim>; during a run to a copy in
++   the control block's pool that every process sees */
++
++void mp_share (void **pptr, void *home, size_t size)
++{
++int32 i;
++
++for (i = 0; i < mp_nsh; i++)
++    if (mp_sh[i].pptr == pptr)                          /* already there */
++        return;
++size = (size + 7) & ~((size_t) 7);
++if ((mp_nsh >= MP_NSHARE) || ((mp_pool_used + size) > MP_POOL_SIZE)) {
++    sim_printf ("%%SIM-ERROR: MP: no room for shared state of %u bytes\n", (uint32) size);
++    return;
++    }
++mp_sh[mp_nsh].pptr = pptr;
++mp_sh[mp_nsh].home = home;
++mp_sh[mp_nsh].size = size;
++mp_sh[mp_nsh].off = mp_pool_used;
++mp_pool_used = mp_pool_used + size;
++mp_nsh++;
++}
++
++/* A timer unit of CPU cpu (> 0): it runs in that CPU's process */
++
++void mp_register_unit (UNIT *uptr, int32 cpu)
++{
++int32 i, k = 0;
++
++if ((cpu <= 0) || (cpu >= KA_NUM))
++    return;
++for (i = 0; i < mp_nun; i++) {
++    if (mp_un[i].uptr == uptr)
++        return;
++    if (mp_un[i].cpu == cpu)
++        k++;
++    }
++if ((k >= MP_NUNIT) || (mp_nun >= (KA_NUM * MP_NUNIT)))
++    return;
++mp_un[mp_nun].uptr = uptr;
++mp_un[mp_nun].cpu = cpu;
++mp_un[mp_nun].k = k;
++mp_nun++;
++}
++
++/* Model state that a failed access sets for the machine check frame */
++
++void mp_register_abort_state (void *ptr, size_t size)
++{
++int32 i;
++size_t tot = 0;
++
++for (i = 0; i < mp_nab; i++) {
++    if (mp_ab[i].ptr == ptr)
++        return;
++    tot = tot + mp_ab[i].size;
++    }
++if ((mp_nab >= MP_NABST) || ((tot + size) > MP_ABST_SIZE))
++    return;
++mp_ab[mp_nab].ptr = ptr;
++mp_ab[mp_nab].size = size;
++mp_nab++;
++}
++
++static void mp_serve (void);
++static void mp_take_note (int32 n);
++
+ static void mp_register_core (void)
+ {
+ mp_register_state (cpu_ctx, sizeof (CPU_CTX));
+@@ -386,13 +536,16 @@ fprintf (st, "                                        (kernel, IPL 31, memory ma
+ fprintf (st, "                                        off; for tests)\n");
+ fprintf (st, "   sim> SHOW CPU MP                     mode, window and the CPU processes\n\n");
+ fprintf (st, "With MP=PROCESSES guest memory is shared between the processes; byte\n");
+-fprintf (st, "and word stores and the interlocked instructions are atomic.  The CPU\n");
+-fprintf (st, "processes exist while the simulator runs; at sim> this process holds\n");
+-fprintf (st, "every CPU again, so EXAMINE, DEPOSIT, SAVE and RESTORE work as with\n");
+-fprintf (st, "MP=TURNS.  Not yet done: device register accesses of a secondary, the\n");
+-fprintf (st, "time window, and the start, halt and interprocessor interrupts of a\n");
+-fprintf (st, "secondary by the guest: a guest that uses them stops the simulator\n");
+-fprintf (st, "with a message (docs/SIMH_MP_processes_design.md).\n\n");
++fprintf (st, "and word stores and the interlocked instructions are atomic.  A\n");
++fprintf (st, "secondary's device register accesses and console are carried out by\n");
++fprintf (st, "this process.  The CPU processes exist while the simulator runs; at\n");
++fprintf (st, "sim> this process holds every CPU again, so EXAMINE, DEPOSIT, SAVE and\n");
++fprintf (st, "RESTORE work as with MP=TURNS.  While CPU processes run this process\n");
++fprintf (st, "does not idle.  Done for the VAX 8800 family (VMS V5.5 SMP); on the VAX\n");
++fprintf (st, "8300 and VAX 6000 a guest that starts a secondary stops the simulator\n");
++fprintf (st, "with a message.  Not yet: the time window (MPWINDOW is kept, not used).\n");
++fprintf (st, "More CPU processes than host cores work, but CPUs waiting for one\n");
++fprintf (st, "another then lose time (docs/SIMH_MP_processes_design.md).\n\n");
+ }
+ 
+ /* Atomic merge of (val & mask) into the longword at p */
+@@ -464,6 +617,13 @@ while (sim_clock_queue != QUEUE_LIST_END) {             /* no devices, no events
+     }
+ AIO_INIT;                                               /* its own asynch queue lock */
+ sim_interval = 1000000;
++if (1) {
++    int32 i, t;
++
++    for (i = 0; i < mp_nun; i++)                        /* its timer units */
++        if ((mp_un[i].cpu == n) && ((t = mp_ctl->unit_t[n][mp_un[i].k]) > 0))
++            sim_activate (mp_un[i].uptr, (t > 1)? t - 1: 0);
++    }
+ sim_deb = NULL;                                         /* no output from here */
+ sim_log = NULL;
+ mp_ctl->state[n] = cpu_mp_run[n]? MP_ST_RUN: MP_ST_HALT;
+@@ -490,6 +650,23 @@ mp_ctl->stop_req = 0;
+ mp_ctl->any_stop = 0;
+ mp_ctl->ilock = 0;
+ mp_told = 0;
++for (n = 0; n < mp_nsh; n++) {                          /* shared flags: into the pool */
++    memcpy (&mp_ctl->pool[mp_sh[n].off], mp_sh[n].home, mp_sh[n].size);
++    *mp_sh[n].pptr = &mp_ctl->pool[mp_sh[n].off];
++    }
++for (n = 0; n < mp_nun; n++) {                          /* secondaries' timer units: */
++    UNIT *uptr = mp_un[n].uptr;                         /* out of this event queue */
++
++    mp_ctl->unit_t[mp_un[n].cpu][mp_un[n].k] = sim_is_active (uptr)? sim_activate_time (uptr): 0;
++    sim_cancel (uptr);
++    }
++for (n = 1; n < KA_NUM; n++) {
++    memset (&mp_ctl->mbox[n], 0, sizeof (MP_MBOX));
++    mp_ctl->start_req[n] = 0;
++    mp_ctl->start_mask[n] = 0;
++    mp_ctl->halt_req[n] = 0;
++    mp_ctl->note_halt[n] = 0;
++    }
+ mp_atomic = 1;                                          /* the processes inherit it */
+ fflush (stdout);
+ fflush (stderr);
+@@ -533,6 +710,9 @@ if (!mp_atomic)
+     return SCPE_OK;
+ if (mp_self != 0)
+     return mp_ctl->stop_req? SCPE_STOP: SCPE_OK;
++mp_serve ();                                            /* I/O of the CPU processes */
++for (n = 1; n < KA_NUM; n++)                            /* halts */
++    mp_take_note (n);
+ if (mp_ctl->any_stop) {
+     for (n = 1; n < KA_NUM; n++)
+         if ((mp_ctl->state[n] == MP_ST_DONE) && (mp_ctl->reason[n] != SCPE_STOP)) {
+@@ -574,6 +754,9 @@ uint32 len = 0;
+ 
+ MP_IUNLOCK;
+ mp_ctl->stop_pc[n] = PC;
++for (i = 0; i < mp_nun; i++)                            /* its timer units: time left */
++    if (mp_un[i].cpu == n)
++        mp_ctl->unit_t[n][mp_un[i].k] = sim_is_active (mp_un[i].uptr)? sim_activate_time (mp_un[i].uptr): 0;
+ cpu_mp_save ();                                         /* globals -> cpu_ctx[n] */
+ for (i = 0; i < mp_nst; i++) {
+     if ((len + mp_st[i].size) > MP_STATE_SIZE)          /* (checked at registration */
+@@ -591,16 +774,29 @@ _exit (0);                                              /* no atexit handlers, n
+ #endif                                                  /* stdio flush of the copy */
+ }
+ 
+-/* CPU process: its CPU is halted.  Wait for the end of the run (the start
+-   of a halted secondary by the guest comes with steps S6-S8). */
++/* CPU process: its CPU is halted.  Wait for the console's start (returns
++   with the CPU running; the caller re-derives the CPU state) or for the
++   end of the run. */
+ 
+ void mp_child_halted (void)
+ {
+ #if defined (MP_HAVE_PROCESSES)
+-mp_ctl->state[mp_self] = MP_ST_HALT;
++int32 n = mp_self, spins = 0;
++
++mp_ctl->state[n] = MP_ST_HALT;
++mp_ctl->halt_req[n] = 0;                                /* (already halted) */
+ for ( ;; ) {
+     if (mp_ctl->stop_req)
+         mp_child_exit (SCPE_STOP);
++    if (mp_ctl->start_req[n]) {                         /* the console starts it */
++        mp_child_start_check ();
++        return;
++        }
++    if (++spins < 1000) {                               /* VMS waits for a started */
++        sched_yield ();                                 /* CPU: answer at once, then */
++        continue;                                       /* sleep */
++        }
++    spins = 1000;
+     if (getppid () != (pid_t) mp_ctl->ppid)             /* primary gone */
+         _exit (0);
+     sim_os_ms_sleep (1);
+@@ -629,6 +825,7 @@ for (waited = 0; ; waited++) {                          /* all handed over? */
+             all = FALSE;
+     if (all || (waited >= MP_STOP_WAIT))
+         break;
++    mp_serve ();                                        /* (one may wait for I/O) */
+     sim_os_ms_sleep (1);
+     }
+ __sync_synchronize ();
+@@ -654,6 +851,19 @@ for (n = 1; n < KA_NUM; n++) {
+     else if (mp_ctl->pid[n] < 0)
+         mp_ctl->pid[n] = -mp_ctl->pid[n];               /* (reaped by mp_poll) */
+     }
++for (n = 1; n < KA_NUM; n++)                            /* halts not yet noted */
++    mp_take_note (n);
++for (i = 0; i < mp_nsh; i++) {                          /* shared flags: back home */
++    memcpy (mp_sh[i].home, &mp_ctl->pool[mp_sh[i].off], mp_sh[i].size);
++    *mp_sh[i].pptr = mp_sh[i].home;
++    }
++for (i = 0; i < mp_nun; i++) {                          /* timer units: back into */
++    int32 t = mp_ctl->unit_t[mp_un[i].cpu][mp_un[i].k]; /* this event queue */
++
++    sim_cancel (mp_un[i].uptr);
++    if (t > 0)
++        sim_activate (mp_un[i].uptr, (t > 1)? t - 1: 0);
++    }
+ mp_ctl->stop_req = 0;
+ mp_ctl->any_stop = 0;
+ mp_ctl->ilock = 0;
+@@ -663,6 +873,235 @@ mp_atomic = 0;
+ return reason;
+ }
+ 
++/* The I/O mailbox: CPU process side */
++
++int32 mp_io (int32 op, int32 a, int32 val, int32 lnt)
++{
++#if defined (MP_HAVE_PROCESSES)
++MP_MBOX *mb = &mp_ctl->mbox[mp_self];
++int32 seq = mb->req + 1;
++int32 spins = 0;
++
++mb->op = op;
++mb->a = a;
++mb->val = val;
++mb->lnt = lnt;
++__sync_synchronize ();
++mb->req = seq;
++while (mb->done != seq) {                               /* the primary serves it */
++    if ((++spins & 0xFF) == 0)
++        sched_yield ();
++    if ((spins & 0xFFFFF) == 0) {
++        if (getppid () != (pid_t) mp_ctl->ppid)
++            _exit (0);
++        }
++    }
++__sync_synchronize ();
++if (mb->abortval) {                                     /* failed: abort here */
++    int32 i;
++    size_t off = 0;
++
++    for (i = 0; i < mp_nab; i++) {                      /* the model's state */
++        memcpy (mp_ab[i].ptr, &mb->abst[off], mp_ab[i].size);
++        off = off + mp_ab[i].size;
++        }
++    p1 = mb->p1;
++    p2 = mb->p2;
++    mchk_va = mb->mva;
++    mchk_ref = mb->mref;
++    ABORT (mb->abortval);
++    }
++return mb->res;
++#else
++return 0;
++#endif
++}
++
++/* The I/O mailbox: primary side; at its turn ends and while it waits for
++   the end of a run */
++
++static void mp_serve_one (int32 n)
++{
++#if defined (MP_HAVE_PROCESSES)
++MP_MBOX *mb = &mp_ctl->mbox[n];
++jmp_buf save;
++volatile int32 ab;
++volatile int32 res = 0;
++int32 sv_p1 = p1, sv_p2 = p2, sv_mva = mchk_va, sv_mref = mchk_ref;
++int32 op = mb->op, a = mb->a, val = mb->val, lnt = mb->lnt;
++
++__sync_synchronize ();
++memcpy (&save, &save_env, sizeof (jmp_buf));
++cur_cpu = n;                                            /* the asking CPU's view */
++ab = setjmp (save_env);
++if (ab == 0) {
++    switch (op) {
++    case MP_RIO:    res = ReadIO ((uint32) a, lnt); break;
++    case MP_RIOU:   res = ReadIOU ((uint32) a, lnt); break;
++    case MP_RREG:   res = ReadReg ((uint32) a, lnt); break;
++    case MP_RREGU:  res = ReadRegU ((uint32) a, lnt); break;
++    case MP_WIO:    WriteIO ((uint32) a, val, lnt); break;
++    case MP_WIOU:   WriteIOU ((uint32) a, val, lnt); break;
++    case MP_WREG:   WriteReg ((uint32) a, val, lnt); break;
++    case MP_WREGU:  WriteRegU ((uint32) a, val, lnt); break;
++    case MP_RIPR:   res = ReadIPR (a); break;
++    case MP_WIPR:   WriteIPR (a, val); break;
++    default:        break;
++        }
++    mb->abortval = 0;
++    }
++else {                                                  /* an abort: hand it over */
++    int32 i;
++    size_t off = 0;
++
++    mb->abortval = ab;
++    mb->p1 = p1;
++    mb->p2 = p2;
++    mb->mva = mchk_va;
++    mb->mref = mchk_ref;
++    for (i = 0; i < mp_nab; i++) {
++        memcpy (&mb->abst[off], mp_ab[i].ptr, mp_ab[i].size);
++        off = off + mp_ab[i].size;
++        }
++    }
++cur_cpu = 0;
++memcpy (&save_env, &save, sizeof (jmp_buf));
++p1 = sv_p1;
++p2 = sv_p2;
++mchk_va = sv_mva;
++mchk_ref = sv_mref;
++mb->res = res;
++SET_IRQL;                                               /* the primary's own again */
++__sync_synchronize ();
++mb->done = mb->req;
++#endif
++}
++
++static void mp_serve (void)
++{
++#if defined (MP_HAVE_PROCESSES)
++int32 n;
++
++for (n = 1; n < KA_NUM; n++)
++    if (mp_ctl->mbox[n].req != mp_ctl->mbox[n].done)
++        mp_serve_one (n);
++#endif
++}
++
++/* Start and halt of a secondary across the processes */
++
++t_bool mp_start_reg (int32 cpu, int32 rg, int32 val)    /* primary: console deposit */
++{
++#if defined (MP_HAVE_PROCESSES)
++if (!mp_atomic || (mp_self != 0) || (cpu <= 0) || (cpu >= KA_NUM))
++    return FALSE;
++mp_ctl->start_reg[cpu][rg & 0xF] = val;
++mp_ctl->start_mask[cpu] |= (1u << (rg & 0xF));
++return TRUE;
++#else
++return FALSE;
++#endif
++}
++
++t_bool mp_start_cpu (int32 cpu, uint32 addr)            /* primary: console start */
++{
++#if defined (MP_HAVE_PROCESSES)
++if (!mp_atomic || (mp_self != 0) || (cpu <= 0) || (cpu >= KA_NUM))
++    return FALSE;
++mp_ctl->start_reg[cpu][nPC] = (int32) addr;
++mp_ctl->start_mask[cpu] |= (1u << nPC);
++mp_ctl->note_halt[cpu] = 0;
++cpu_mp_run[cpu] = TRUE;                                 /* the primary's view */
++__sync_synchronize ();
++mp_ctl->start_req[cpu] = 1;
++return TRUE;
++#else
++return FALSE;
++#endif
++}
++
++void mp_child_start_check (void)                        /* CPU process: start it */
++{
++#if defined (MP_HAVE_PROCESSES)
++int32 n = mp_self, rg;
++uint32 mask;
++
++if (!mp_ctl->start_req[n])
++    return;
++__sync_synchronize ();
++mask = mp_ctl->start_mask[n];
++for (rg = 0; rg < 16; rg++)                             /* the deposits */
++    if (mask & (1u << rg))
++        R[rg] = mp_ctl->start_reg[n][rg];
++PSL = PSL_IS | PSL_IPL1F;                               /* as cpu_start: kernel, */
++mapen = 0;                                              /* IS, IPL 31, no memory */
++set_map_reg ();                                         /* management */
++cpu_mp_run[n] = TRUE;
++mp_ctl->start_mask[n] = 0;
++mp_ctl->halt_req[n] = 0;
++mp_ctl->state[n] = MP_ST_RUN;
++__sync_synchronize ();
++mp_ctl->start_req[n] = 0;
++#endif
++}
++
++t_bool mp_halt_cpu (int32 cpu, int32 code)              /* primary: halt cpu */
++{
++#if defined (MP_HAVE_PROCESSES)
++if (!mp_atomic || (mp_self != 0) || (cpu <= 0) || (cpu >= KA_NUM))
++    return FALSE;
++mp_ctl->halt_req[cpu] = code + 1;
++return TRUE;
++#else
++return FALSE;
++#endif
++}
++
++t_bool mp_child_halt_req (int32 *code)                  /* CPU process: asked to halt? */
++{
++#if defined (MP_HAVE_PROCESSES)
++int32 h = mp_ctl->halt_req[mp_self];
++
++if (h == 0)
++    return FALSE;
++mp_ctl->halt_req[mp_self] = 0;
++*code = h - 1;
++return TRUE;
++#else
++return FALSE;
++#endif
++}
++
++t_bool mp_halt_note (int32 cpu, int32 code, int32 pc)   /* CPU process: it halted */
++{
++#if defined (MP_HAVE_PROCESSES)
++if (mp_self == 0)
++    return FALSE;
++mp_ctl->note_pc[cpu] = pc;
++__sync_synchronize ();
++mp_ctl->note_halt[cpu] = code + 1;
++return TRUE;
++#else
++return FALSE;
++#endif
++}
++
++static void mp_take_note (int32 n)                      /* primary: a CPU halted */
++{
++#if defined (MP_HAVE_PROCESSES)
++int32 h = mp_ctl->note_halt[n];
++
++if (h == 0)
++    return;
++__sync_synchronize ();
++mp_ctl->note_halt[n] = 0;
++if (mp_ctl->start_req[n])                               /* started again already */
++    return;
++cpu_mp_run[n] = FALSE;                                  /* the primary's view */
++rxcd_halt (n, h - 1, mp_ctl->note_pc[n]);               /* the model's console */
++#endif
++}
++
+ /* Primary: a model's hardware acts on secondary cpu (start, halt,
+    interprocessor interrupt, its registers) while CPU processes run.  That
+    is routed in steps S6-S8; until then the run stops here.  Returns TRUE
+diff --git a/VAX/vax_mp.h b/VAX/vax_mp.h
+index cffaf8d..411d552 100644
+--- a/VAX/vax_mp.h
++++ b/VAX/vax_mp.h
+@@ -23,6 +23,13 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from the author(s).
+ 
++   23-Dec-2026  Ulli    Step S3 and the shared part of S6-S8: the I/O
++                        mailbox (MP_READIO ... MP_WRITEREGU, mp_ipr_rd,
++                        mp_ipr_wr), shared interrupt flags (mp_share),
++                        per-CPU timer units (mp_register_unit), the
++                        machine check state of a failed access
++                        (mp_register_abort_state), start and halt of a
++                        secondary across the processes
+    23-Dec-2026  Ulli    First version (docs/SIMH_MP_processes_design.md,
+                         steps S1 and S2)
+ 
+@@ -50,6 +57,9 @@ extern int32 mp_self;                                   /* 0: the primary proces
+ extern int32 mp_atomic;                                 /* CPU processes run: memory
+                                                            writes must be atomic */
+ extern int32 mp_window;                                 /* time window (instructions) */
++extern int32 mp_model_ok;                               /* the model routes its CPUs'
++                                                           hardware (start, halt,
++                                                           interrupts, consoles) */
+ extern int32 mp_ilock_held;                             /* this process holds the
+                                                            interlock of the
+                                                            interlocked instructions */
+@@ -76,6 +86,39 @@ t_bool mp_route_check (const char *what, int32 cpu);    /* primary: CPU n is in
+ void mp_register_state (void *base, size_t elem_size);  /* per-CPU state the CPU
+                                                            process hands back: element
+                                                            n of an array */
++void mp_share (void **pptr, void *home, size_t size);   /* *pptr points to home; while
++                                                           CPU processes run, to a
++                                                           copy all processes share */
++void mp_register_unit (UNIT *uptr, int32 cpu);          /* a timer unit of CPU cpu: it
++                                                           runs in that CPU's process */
++void mp_register_abort_state (void *ptr, size_t size);  /* model state a failed access
++                                                           sets for the machine check */
++
++/* The I/O mailbox: in a CPU process every access to I/O space and to the
++   IPRs the model names (MP_IPR_REMOTE) is carried out by the primary,
++   with cur_cpu set to the asking CPU; an abort there (machine check,
++   reserved operand) is raised again in the CPU process */
++
++#define MP_RIO          1
++#define MP_RIOU         2
++#define MP_RREG         3
++#define MP_RREGU        4
++#define MP_WIO          5
++#define MP_WIOU         6
++#define MP_WREG         7
++#define MP_WREGU        8
++#define MP_RIPR         9
++#define MP_WIPR         10
++
++int32 mp_io (int32 op, int32 a, int32 val, int32 lnt);
++t_bool mp_child_halt_req (int32 *code);                 /* CPU process: the primary asks
++                                                           its CPU to halt */
++void mp_child_start_check (void);                       /* CPU process: a pending start */
++t_bool mp_halt_note (int32 cpu, int32 code, int32 pc);  /* CPU process: its CPU halted */
++t_bool mp_start_reg (int32 cpu, int32 rg, int32 val);   /* primary: console deposit and */
++t_bool mp_start_cpu (int32 cpu, uint32 addr);           /* start of a secondary in its
++                                                           own process */
++t_bool mp_halt_cpu (int32 cpu, int32 code);             /* primary: halt it there */
+ 
+ uint32 *mp_mem_alloc (uint32 size);                     /* guest memory (shared with
+                                                            MP=PROCESSES) */
+@@ -104,6 +147,17 @@ void mp_ilock_release (void);
+ #define MP_ILOCK        do { if (mp_atomic) mp_ilock_take (); } while (0)
+ #define MP_IUNLOCK      do { if (mp_ilock_held) mp_ilock_release (); } while (0)
+ 
++/* The I/O calls of vax_mmu.h */
++
++#define MP_READIO(p,l)      (mp_self? mp_io (MP_RIO, (int32) (p), 0, (l)): ReadIO ((p), (l)))
++#define MP_READIOU(p,l)     (mp_self? mp_io (MP_RIOU, (int32) (p), 0, (l)): ReadIOU ((p), (l)))
++#define MP_READREG(p,l)     (mp_self? mp_io (MP_RREG, (int32) (p), 0, (l)): ReadReg ((p), (l)))
++#define MP_READREGU(p,l)    (mp_self? mp_io (MP_RREGU, (int32) (p), 0, (l)): ReadRegU ((p), (l)))
++#define MP_WRITEIO(p,v,l)   do { if (mp_self) mp_io (MP_WIO, (int32) (p), (v), (l)); else WriteIO ((p), (v), (l)); } while (0)
++#define MP_WRITEIOU(p,v,l)  do { if (mp_self) mp_io (MP_WIOU, (int32) (p), (v), (l)); else WriteIOU ((p), (v), (l)); } while (0)
++#define MP_WRITEREG(p,v,l)  do { if (mp_self) mp_io (MP_WREG, (int32) (p), (v), (l)); else WriteReg ((p), (v), (l)); } while (0)
++#define MP_WRITEREGU(p,v,l) do { if (mp_self) mp_io (MP_WREGU, (int32) (p), (v), (l)); else WriteRegU ((p), (v), (l)); } while (0)
++
+ #else
+ 
+ #define MP_MERGE(p,mask,val) \
+@@ -112,6 +166,14 @@ void mp_ilock_release (void);
+         } while (0)
+ #define MP_ILOCK        do { } while (0)
+ #define MP_IUNLOCK      do { } while (0)
++#define MP_READIO(p,l)      ReadIO ((p), (l))
++#define MP_READIOU(p,l)     ReadIOU ((p), (l))
++#define MP_READREG(p,l)     ReadReg ((p), (l))
++#define MP_READREGU(p,l)    ReadRegU ((p), (l))
++#define MP_WRITEIO(p,v,l)   WriteIO ((p), (v), (l))
++#define MP_WRITEIOU(p,v,l)  WriteIOU ((p), (v), (l))
++#define MP_WRITEREG(p,v,l)  WriteReg ((p), (v), (l))
++#define MP_WRITEREGU(p,v,l) WriteRegU ((p), (v), (l))
+ 
+ #endif
+ 
+-- 
+2.43.0
+
+
+From 7f067e95a7bf3a457029b6332e79b7100ef134fe Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 21:47:13 +0100
+Subject: [PATCH 3/3] VAX MP: VAX 6200-6500 run VMS SMP with MP=PROCESSES;
+ per-CPU debug files; console deposits across run ends
+
+- vax6000_ka.c, vax6000_defs.h: shared interrupt requests (cpu_int_rp),
+  MEMERR, ICCS, published XMI INTR levels (ka_xl); private space of a
+  CPU done in its process (mp_io_local); IDENT through MP_CALL; TODR,
+  SAVPC/SAVPSL and the secondaries' TXDB in the primary; SSC timers and
+  KA_CTX parts per CPU process; KA66A not yet (mp_model_ok)
+- vax_vector.c: FV64A state goes with its CPU's process
+- vax_mp.c/h: per-CPU parts of structures, model hooks, TLBs invalidated
+  at run end, oversized registrations refused, deposits and a start not
+  taken by a halted CPU process applied at run end (VAX 6400: D/G and
+  START in different runs), debug file per CPU process (<file>-cpuN)
+
+docs/SIMH_MP_processes_design.md section 17
+---
+ VAX/vax6000_defs.h |  11 ++-
+ VAX/vax6000_ka.c   | 180 ++++++++++++++++++++++++++++++++++++++-------
+ VAX/vax_mp.c       | 170 +++++++++++++++++++++++++++++++++++-------
+ VAX/vax_mp.h       |  18 +++++
+ VAX/vax_vector.c   |  12 +++
+ 5 files changed, 335 insertions(+), 56 deletions(-)
+
+diff --git a/VAX/vax6000_defs.h b/VAX/vax6000_defs.h
+index 4cc40d1..d1679fd 100644
+--- a/VAX/vax6000_defs.h
++++ b/VAX/vax6000_defs.h
+@@ -25,6 +25,8 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from the author(s).
+ 
++   23-Dec-2026  Ulli    cpu_int_rp: the CPUs' own interrupt requests through
++                        a pointer (shared by the CPU processes, MP=PROCESSES)
+    23-Dec-2026  Ulli    ex_int_levels, ex_vector, ex_build_tab (DEMNA)
+    22-Dec-2026  Ulli    BOOT_KDM70, kdm_int_levels, kdm_vector, kdm_build_tab
+    22-Dec-2026  Ulli    VAX 6500/6600: sys_ka65a, sys_ka66a, SYS_XMI2, MS65A
+@@ -457,15 +459,18 @@ typedef struct {
+ #define SCB_IPINT       0x80                            /* interprocessor IVINTR */
+ 
+ extern int32 cpu_int_req[KA_NUM][IPL_HLVL];             /* each CPU's own requests */
+-#define STD_INT_REQ     cpu_int_req[0]                  /* vax_stddev.c: CPU 0's */
++extern int32 (*cpu_int_rp)[IPL_HLVL];                   /* (used through this pointer: */
++                                                        /* shared, MP=PROCESSES) */
++#define STD_INT_REQ     cpu_int_req[0]                  /* vax_stddev.c: CPU 0's (the */
++                                                        /* registers: the home array) */
+ #define STD_HALT_CHAR   0x10                            /* CTRL/P halts (3.3.8) */
+ #define SSC_MAX_IPUS    25                              /* vax_ssc.c: TIR reads imply at */
+                                                         /* most 25 instructions per usec */
+                                                         /* (VMS spin wait counts) */
+ #define STD_NO_DIB_VEC                                  /* the KA62A returns the console */
+                                                         /* and clock vectors itself */
+-#define STD_SET_INT(dv) cpu_int_req[0][IPL_##dv] = cpu_int_req[0][IPL_##dv] | (INT_##dv)
+-#define STD_CLR_INT(dv) cpu_int_req[0][IPL_##dv] = cpu_int_req[0][IPL_##dv] & ~(INT_##dv)
++#define STD_SET_INT(dv) cpu_int_rp[0][IPL_##dv] = cpu_int_rp[0][IPL_##dv] | (INT_##dv)
++#define STD_CLR_INT(dv) cpu_int_rp[0][IPL_##dv] = cpu_int_rp[0][IPL_##dv] & ~(INT_##dv)
+ #define STD_CLK_TICK()  ka_clk_tick ()                  /* the other CPUs' interval */
+ void ka_clk_tick (void);                                /* timers, the consoles' poll */
+ 
+diff --git a/VAX/vax6000_ka.c b/VAX/vax6000_ka.c
+index a728cbb..0980d47 100644
+--- a/VAX/vax6000_ka.c
++++ b/VAX/vax6000_ka.c
+@@ -57,6 +57,20 @@
+    22-Dec-2026  Ulli    Phase 8: VAX 6310-6340 (KA62B: XDEV revision 8002,
+                         SYSTYPE <15:8> 2), registers MODEL and KA62B
+    22-Dec-2026  Ulli    Phase 6: HELP CPU names the VAXBI and Unibus options
++   23-Dec-2026  Ulli    MP=PROCESSES (vax_mp.c, docs/SIMH_MP_processes_
++                        design.md): the CPUs' own interrupt requests
++                        (cpu_int_rp), MEMERR and the secondaries' ICCS are
++                        shared by the CPU processes; a CPU process does its
++                        own private space (CSR1, ROM, SSC, the IP IVINTR
++                        window, the KA65A's DAL registers) and leaves the
++                        rest to the primary; the primary publishes the XMI
++                        INTR levels of the DWMBAs, KDM70s and DEMNAs for
++                        each CPU (ka_xl) and answers their IDENTs (MP_CALL);
++                        the console IPRs, TODR and SAVPC/SAVPSL of a
++                        secondary go to the primary; a secondary's SSC
++                        timers, SSC, CSR1, CADR, MSER and KA64A/KA65A
++                        registers stay with its process; the KA66A (6600)
++                        not yet
+    22-Dec-2026  Ulli    VAX 6220-6240 (phase 5): up to four KA62As (VAX_MP,
+                         one KA_CTX each, KA_CUR the running one), each with
+                         its own interrupt requests, SSC timers and ICCS (CPUs
+@@ -227,9 +241,6 @@ typedef struct {
+     int32       mser;                                   /* CVAX MSER */
+     int32       conpc;                                  /* SAVPC */
+     int32       conpsl;                                 /* SAVPSL */
+-    int32       memerr;                                 /* MEMERR request (IPL 1D) */
+-    int32       iccs;                                   /* ICCS <6> IE (CPUs 1-3; */
+-                                                        /* CPU 0: vax_stddev.c) */
+     int32       node;                                   /* XMI node ID */
+     uint32      creg;                                   /* KA64A: CREGWE (2000 0000) */
+     uint32      rcsr;                                   /* KA64A: RCSR (node + 10) */
+@@ -250,9 +261,22 @@ extern t_bool cpu_mp_run[KA_NUM];
+ extern t_bool cpu_mp_stop (int32 cpu, int32 code);
+ extern void cpu_start (int32 cpu, uint32 addr);
+ #define KA_CUR          (&ka62a[cur_cpu])               /* the running CPU's */
+-#define CIR             cpu_int_req[cur_cpu]            /* its own requests */
++#define CIR             cpu_int_rp[cur_cpu]             /* its own requests */
+ 
+ int32 cpu_int_req[KA_NUM][IPL_HLVL] = { { 0 } };                    /* the CPU's own requests, */
++int32 (*cpu_int_rp)[IPL_HLVL] = cpu_int_req;            /* (through this pointer: shared */
++                                                        /* by the CPU processes) */
++int32 ka_memerr[KA_NUM] = { 0 };                        /* MEMERR request (IPL 1D) */
++int32 ka_iccs[KA_NUM] = { 0 };                          /* ICCS <6> IE (CPUs 1-5; */
++                                                        /* CPU 0: vax_stddev.c) */
++int32 ka_xl[KA_NUM] = { 0 };                            /* XMI INTR levels for each */
++                                                        /* CPU (MP=PROCESSES: the */
++                                                        /* primary publishes them) */
++int32 *ka_memerr_p = ka_memerr;                         /* (shared, MP=PROCESSES) */
++int32 *ka_iccs_p = ka_iccs;
++int32 *ka_xl_p = ka_xl;
++#define KA_MEMERR(c)    ka_memerr_p[c]
++#define KA_ICCS(c)      ka_iccs_p[c]
+                                                         /* IPL 14-17 (int_req: DWBUA) */
+ int32 sys_model = MOD_6210;
+ int32 sys_ka62b = 0;                                    /* 1: KA62Bs (VAX 6300) */
+@@ -367,7 +391,7 @@ REG ka_reg[] = {
+     { HRDATAD (MSER,    ka62a[0].mser,       8, "memory system error register") },
+     { HRDATAD (SAVPC,   ka62a[0].conpc,     32, "PC at console halt") },
+     { HRDATAD (SAVPSL,  ka62a[0].conpsl,    32, "PSL at console halt") },
+-    { FLDATAD (MEMERRINT, ka62a[0].memerr,   0, "hard error (MEMERR) interrupt request, IPL 1D") },
++    { FLDATAD (MEMERRINT, ka_memerr[0],   0, "hard error (MEMERR) interrupt request, IPL 1D") },
+     { HRDATAD (NODE,    ka62a[0].node,       4, "XMI node ID"), REG_RO },
+     { HRDATAD (ACCS,    ka62a[0].accs,      32, "KA64A/KA65A accelerator control/status (IPR 28)") },
+     { BRDATAD (CIPR,    ka62a[0].cipr,  16, 32, 16, "KA64A/KA65A cache IPRs 70-7F") },
+@@ -509,12 +533,16 @@ static const int32 sw_int_mask[IPL_SMAX] = {
+ 
+ if (hlt_pin)                                            /* hlt pin int */
+     return IPL_HLTPIN;
+-if ((ipl < IPL_MEMERR) && ka->memerr)                   /* hard error */
++if ((ipl < IPL_MEMERR) && KA_MEMERR (cur_cpu))          /* hard error */
+     return IPL_MEMERR;
+-uba_eval_int ();                                        /* DWBUA requests */
+-xl = xbi_int_levels (ka->node) |                        /* XMI INTRs of the DWMBAs */
+-     kdm_int_levels (ka->node) |                        /* the KDM70s */
+-     ex_int_levels (ka->node);                          /* and the DEMNA */
++if (mp_self != 0)                                       /* a CPU process: the levels */
++    xl = ka_xl_p[cur_cpu];                              /* the primary publishes */
++else {
++    uba_eval_int ();                                    /* DWBUA requests */
++    xl = xbi_int_levels (ka->node) |                    /* XMI INTRs of the DWMBAs */
++         kdm_int_levels (ka->node) |                    /* the KDM70s */
++         ex_int_levels (ka->node);                      /* and the DEMNA */
++    }
+ for (i = IPL_HMAX; i >= IPL_HMIN; i--) {                /* chk hwre int */
+     if (i <= ipl)                                       /* at ipl? no int */
+         return 0;
+@@ -542,7 +570,7 @@ KA_CTX *ka = KA_CUR;
+ int32 l = lvl - IPL_HMIN;
+ 
+ if (lvl == IPL_MEMERR) {                                /* hard error */
+-    ka->memerr = 0;
++    KA_MEMERR (cur_cpu) = 0;
+     return SCB_MEMERR;
+     }
+ if ((lvl > IPL_HMAX) || (lvl < IPL_HMIN))               /* error req lvl? */
+@@ -571,6 +599,8 @@ if ((l == IPL_TMR1) && (CIR[l] & INT_TMR1)) {       /* SSC timer 1 */
+     CIR[l] = CIR[l] & ~INT_TMR1;
+     return tmr1_inta ();
+     }
++if (mp_self != 0)                                       /* a CPU process: the IDENT */
++    return mp_io (MP_CALL, l, 0, L_LONG);               /* in the primary (ka_mp_call) */
+ if (xbi_int_levels (ka->node) & (1 << l))               /* a DWMBA's XMI INTR */
+     return xbi_vector (ka->node, l);
+ if (kdm_int_levels (ka->node) & (1 << l))               /* a KDM70's XMI INTR */
+@@ -670,10 +700,13 @@ int32 ReadIPR (int32 rg)
+ KA_CTX *ka = KA_CUR;
+ int32 val;
+ 
++if ((mp_self != 0) &&                                   /* a CPU process: the TODR */
++    ((rg == MT_TODR) || (rg == MT_CONPC) || (rg == MT_CONPSL))) /* and the console's */
++    return mp_io (MP_RIPR, rg, 0, L_LONG);              /* registers: the primary */
+ if ((cur_cpu != 0) &&                                   /* CPUs 1-3: their own */
+     ((rg == MT_ICCS) || (rg == MT_RXCS) ||              /* interval timer; no */
+      (rg == MT_RXDB) || (rg == MT_TXCS))) {             /* console line (it is */
+-    val = (rg == MT_ICCS) ? ka->iccs :                  /* CPU 0's, CONSEL; */
++    val = (rg == MT_ICCS) ? KA_ICCS (cur_cpu) :         /* CPU 0's, CONSEL; */
+         ((rg == MT_TXCS) ? CSR_DONE : 0);               /* transmitter ready) */
+     sim_debug (KADEB_IPR, &ka_dev, "CPU %d: MFPR %02X -> %08X, PC %08X\n", cur_cpu, rg, val, fault_PC);
+     return val;
+@@ -743,12 +776,17 @@ void WriteIPR (int32 rg, int32 val)
+ {
+ KA_CTX *ka = KA_CUR;
+ 
++if ((mp_self != 0) &&                                   /* a CPU process: the TODR, */
++    ((rg == MT_TODR) || (rg == MT_TXDB))) {             /* the console: the primary */
++    mp_io (MP_WIPR, rg, val, L_LONG);
++    return;
++    }
+ sim_debug (KADEB_IPR, &ka_dev, "MTPR %02X <- %08X, PC %08X\n", rg, val, fault_PC);
+ if (cur_cpu != 0) {                                     /* CPUs 1-3 */
+     if (rg == MT_ICCS) {                                /* interval timer: IE */
+         if ((val & CSR_IE) == 0)
+             CIR[IPL_CLK] = CIR[IPL_CLK] & ~INT_CLK;
+-        ka->iccs = val & CSR_IE;
++        KA_ICCS (cur_cpu) = val & CSR_IE;
+         return;
+         }
+     if ((rg == MT_TXDB) && ((val & 0xF00) == 0xF00)) {  /* console function */
+@@ -865,8 +903,8 @@ int32 c = (int32) (((char *) ssc - (char *) &ka62a[0].ssc) / sizeof (KA_CTX));
+ int32 bit = tmr ? INT_TMR1 : INT_TMR0;                  /* the SSC's CPU */
+ 
+ if (set)
+-    cpu_int_req[c][IPL_TMR0] = cpu_int_req[c][IPL_TMR0] | bit;
+-else cpu_int_req[c][IPL_TMR0] = cpu_int_req[c][IPL_TMR0] & ~bit;
++    cpu_int_rp[c][IPL_TMR0] = cpu_int_rp[c][IPL_TMR0] | bit;
++else cpu_int_rp[c][IPL_TMR0] = cpu_int_rp[c][IPL_TMR0] & ~bit;
+ }
+ 
+ int32 tmr0_inta (void)
+@@ -1062,9 +1100,9 @@ sim_debug (KADEB_ERR, &ka_dev, "node %X: NRST, node reset, PC %08X\n", ka->node,
+ if (!cpu_mp_stop (c, CON_PWRUP))                        /* halt it (if running) */
+     con_sec_halt (c, CON_PWRUP, 0);                     /* (console mode anyway) */
+ ka->xn.xber = ka->xn.xber & ~(XBER_NRST | XBER_XBAD | XBER_STF | XBER_ETF);
+-ka->memerr = 0;
+-ka->iccs = 0;
+-memset (cpu_int_req[c], 0, sizeof (cpu_int_req[c]));
++KA_MEMERR (c) = 0;
++KA_ICCS (c) = 0;
++memset (cpu_int_rp[c], 0, sizeof (cpu_int_rp[c]));
+ ka->csr2 = CSR2_LOCKOUT;
+ }
+ 
+@@ -1079,8 +1117,8 @@ void ka_clk_tick (void)
+ int32 c;
+ 
+ for (c = 1; c < KA_NCPU; c++) {
+-    if (cpu_mp_run[c] && (ka62a[c].iccs & CSR_IE))
+-        cpu_int_req[c][IPL_CLK] = cpu_int_req[c][IPL_CLK] | INT_CLK;
++    if (cpu_mp_run[c] && (KA_ICCS (c) & CSR_IE))
++        cpu_int_rp[c][IPL_CLK] = cpu_int_rp[c][IPL_CLK] | INT_CLK;
+     }
+ con_poll ();
+ }
+@@ -1106,10 +1144,10 @@ for (c = 0; c < KA_NUM; c++) {
+         continue;
+     if (we) {
+         ka->xn.xber = ka->xn.xber | XBER_WEI;
+-        ka->memerr = 1;
++        KA_MEMERR (c) = 1;
+         }
+-    else cpu_int_req[c][IPL_IPINT] =                    /* IPL 16 on that CPU */
+-        cpu_int_req[c][IPL_IPINT] | INT_IPINT;
++    else cpu_int_rp[c][IPL_IPINT] =                     /* IPL 16 on that CPU */
++        cpu_int_rp[c][IPL_IPINT] | INT_IPINT;
+     }
+ }
+ 
+@@ -1203,7 +1241,7 @@ if (sys_ka64a || sys_ka66a) {                           /* KA64A: a NO ACK also
+ sim_debug (KADEB_ERR, &ka_dev, "NO ACK on %s of %08X, PC %08X\n",
+            wr? "write": "read", pa, fault_PC);
+ if (wr) {
+-    ka->memerr = 1;
++    KA_MEMERR (cur_cpu) = 1;
+     SET_IRQL;
+     }
+ else MACH_CHECK (MCHK_READ);
+@@ -1730,10 +1768,93 @@ ka->accs = vec_attached (c)? ACCS_VECTOR: 0;            /* the console: FV64A */
+                                                         /* passed its self-test */
+ memset (ka->cipr, 0, sizeof (ka->cipr));
+ ka->mser = 0;
+-ka->memerr = 0;
++KA_MEMERR (c) = 0;
+ ssc_ctx_powerup (&ka->ssc);
+ }
+ 
++/* MP=PROCESSES (vax_mp.c): what a CPU process does itself, what the
++   primary publishes for it and answers for it */
++
++static int32 ka_mp_local (int32 op, uint32 pa)          /* its own private space */
++{
++t_bool wr = (op >= MP_WIO);
++
++if ((pa < 0x20000000) || (pa >= PRIVEND))               /* XMI: the primary */
++    return 0;
++if ((pa - CSR1BASE) < CSR1SIZE)                         /* CSR1 */
++    return 1;
++if (((pa - ROMBASE) < ROMSIZE) || ((pa - ROMBASE2) < ROMSIZE))
++    return 1;                                           /* ROM (SYSTYPE, timeout) */
++if (((pa - EEPBASE) < EEPSIZE) || ((pa - EEPBASE2) < EEPSIZE) ||
++    ((pa - NVRBASE) < NVRSIZE))                         /* EEPROM, battery RAM: */
++    return 0;                                           /* one copy, the primary's */
++if ((pa - SSCBASE) < SSCSIZE) {                         /* its SSC, but not the */
++    int32 rg = (pa - SSCBASE) >> 2;                     /* console and TODR */
++                                                        /* mirrors (1B-23) */
++    if (sys_ka64a && (rg != RSSC_IPORT) && (rg != RSSC_ICR))
++        rg = ka64_rssc_rg (rg);
++    return !((rg >= 0x1B) && (rg <= 0x23));
++    }
++if (wr && ((pa - WEIVBASE) < IVSIZE))                   /* WE IVINTR: the targets' */
++    return 0;                                           /* XBER (the primary's) */
++return 1;                                               /* the rest: the KA65A's DAL */
++}                                                       /* registers, IP IVINTR (the */
++                                                        /* shared requests), a bus */
++                                                        /* timeout (its own SSC BTO) */
++
++static void ka_mp_publish (void)                        /* primary: the XMI INTR */
++{                                                       /* levels of each CPU */
++int32 c;
++
++uba_eval_int ();
++for (c = 1; c < KA_NCPU; c++)
++    ka_xl_p[c] = xbi_int_levels (ka62a[c].node) |
++                 kdm_int_levels (ka62a[c].node) |
++                 ex_int_levels (ka62a[c].node);
++}
++
++static int32 ka_mp_call (int32 l, int32 unused)         /* primary: the IDENT of a */
++{                                                       /* CPU process (cur_cpu) */
++int32 node = ka62a[cur_cpu].node;
++
++uba_eval_int ();
++if (xbi_int_levels (node) & (1 << l))
++    return xbi_vector (node, l);
++if (kdm_int_levels (node) & (1 << l))
++    return kdm_vector (node, l);
++if (ex_int_levels (node) & (1 << l))
++    return ex_vector (node, l);
++return 0;                                               /* passive release */
++}
++
++static void ka_mp_setup (void)
++{
++int32 c;
++
++mp_model_ok = !sys_ka66a;                               /* (KA66A: not yet) */
++mp_io_local = &ka_mp_local;
++mp_publish = &ka_mp_publish;
++mp_call = &ka_mp_call;
++mp_share ((void **) &cpu_int_rp, cpu_int_req, sizeof (cpu_int_req));
++mp_share ((void **) &ka_memerr_p, ka_memerr, sizeof (ka_memerr));
++mp_share ((void **) &ka_iccs_p, ka_iccs, sizeof (ka_iccs));
++mp_share ((void **) &ka_xl_p, ka_xl, sizeof (ka_xl));
++for (c = 1; c < KA_NUM; c++) {                          /* its SSC timers */
++    mp_register_unit (&ka_unit[2 * c], c);
++    mp_register_unit (&ka_unit[2 * c + 1], c);
++    }
++mp_register_state_part (&ka62a[0].ssc, sizeof (KA_CTX), sizeof (ka62a[0].ssc));
++mp_register_state_part (&ka62a[0].csr1, sizeof (KA_CTX), sizeof (ka62a[0].csr1));
++mp_register_state_part (&ka62a[0].cadr, sizeof (KA_CTX), sizeof (ka62a[0].cadr));
++mp_register_state_part (&ka62a[0].mser, sizeof (KA_CTX), sizeof (ka62a[0].mser));
++mp_register_state_part (&ka62a[0].creg, sizeof (KA_CTX), sizeof (ka62a[0].creg));
++mp_register_state_part (&ka62a[0].accs, sizeof (KA_CTX), sizeof (ka62a[0].accs));
++mp_register_state_part (&ka62a[0].cipr, sizeof (KA_CTX), sizeof (ka62a[0].cipr));
++mp_register_state_part (&ka62a[0].dcsr, sizeof (KA_CTX), sizeof (ka62a[0].dcsr));
++mp_register_state_part (&ka62a[0].maxmi, sizeof (KA_CTX), sizeof (ka62a[0].maxmi));
++mp_register_abort_state_cpu (&ka62a[0].cipr, sizeof (KA_CTX), sizeof (ka62a[0].cipr));
++}
++
+ t_stat ka_reset (DEVICE *dptr)
+ {
+ int32 c;
+@@ -1749,10 +1870,11 @@ if (!ka_powered || (sim_switches & SWMASK ('P'))) {     /* powerup? */
+     }
+ for (c = 0; c < KA_NUM; c++) {                          /* SSC timers */
+     ssc_ctx_reset (&ka62a[c].ssc);
+-    ka62a[c].memerr = 0;
++    KA_MEMERR (c) = 0;
+     }
+ for (c = 0; c < KA_NUM; c++)                            /* IP IVINTRs */
+-    cpu_int_req[c][IPL_IPINT] = cpu_int_req[c][IPL_IPINT] & ~INT_IPINT;
++    cpu_int_rp[c][IPL_IPINT] = cpu_int_rp[c][IPL_IPINT] & ~INT_IPINT;
++ka_mp_setup ();                                         /* MP=PROCESSES */
+ sim_vm_cmd = vax6000_cmd;                               /* BOOT (vax6000_con.c) */
+ sim_vm_post = &ka_vm_post;                              /* (after RESTORE) */
+ ka_layout_sig = ka_config_sig ();
+@@ -1807,6 +1929,10 @@ fprintf (st, "6420-6460 at XMI nodes 2-6;\n");
+ fprintf (st, "VMS starts them through the console communications area:\n\n");
+ fprintf (st, "   sim> SHOW KA CPUS                   each CPU: running or console mode\n");
+ fprintf (st, "   sim> SHOW KA                        the model, and each unit's SSC timer\n\n");
++fprintf (st, "With SET CPU MP=PROCESSES (HELP CPU) each secondary of the 6200-6500\n");
++fprintf (st, "runs in a host process of its own, with its SSC timers, CADR, MSER, cache\n");
++fprintf (st, "and FV64A; the console, TODR, EEPROM, battery RAM and the XMI stay with\n");
++fprintf (st, "this process.  The 6600 (KA66A) does not do that yet.\n\n");
+ fprintf (st, "SYSTYPE (2004 0004) gives the system type (<31:24> 02, the KA62A/B), the\n");
+ fprintf (st, "console revision (<23:16>), the series (<15:8>: 1 the 6000-200, 2 the\n");
+ fprintf (st, "6000-300; SET CPU MODEL sets it) and the license ID (<7:0>: 1 VAX,\n");
+diff --git a/VAX/vax_mp.c b/VAX/vax_mp.c
+index 4f1f6fc..f5778e8 100644
+--- a/VAX/vax_mp.c
++++ b/VAX/vax_mp.c
+@@ -26,6 +26,20 @@
+    mp           CPU processes of the multiprocessor VAXen (VAX 8300, VAX
+                 8800 family, VAX 6000)
+ 
++   23-Dec-2026  Ulli    Per-CPU parts of structures in the hand-over and
++                        the abort state (mp_register_state_part,
++                        mp_register_abort_state_cpu); model hooks
++                        mp_io_local, mp_publish, mp_call (MP_CALL); the
++                        translation buffers are invalidated at the end of
++                        a run instead of handed over (they did not fit:
++                        64 KB per CPU), an oversized registration is
++                        refused; the halt note carries the PSL; console
++                        deposits and a start that a halted CPU process
++                        did not take before the run ended go into its
++                        state at the end of the run (VAX 6400: D/G and
++                        START came in different runs, the secondaries
++                        started with SP 0); debug output of a CPU process
++                        to a file of its own (<debug file>-cpuN)
+    23-Dec-2026  Ulli    Step S3 and the shared part of S6-S8: the I/O
+                         mailbox, shared interrupt flags (mp_share), timer
+                         units of the secondaries (mp_register_unit), the
+@@ -109,6 +123,8 @@
+ 
+ #define MP_MAGIC        0x564D5031                      /* "VMP1" */
+ #define MP_STATE_SIZE   (64 * 1024)                     /* per-CPU state hand-over */
++                                                        /* (registrations beyond it
++                                                           are refused) */
+ #define MP_NSTATE       32                              /* registered state arrays */
+ #define MP_POOL_SIZE    (16 * 1024)                     /* shared flags (mp_share) */
+ #define MP_NSHARE       32
+@@ -151,6 +167,7 @@ typedef struct {
+     volatile int32  halt_req[KA_NUM];                   /* primary: halt (code + 1) */
+     volatile int32  note_halt[KA_NUM];                  /* CPU n halted (code + 1) */
+     int32           note_pc[KA_NUM];
++    int32           note_psl[KA_NUM];
+     int32           unit_t[KA_NUM][MP_NUNIT];           /* timer units: time left */
+     uint8           pool[MP_POOL_SIZE];                 /* shared flags */
+     uint8           st[KA_NUM][MP_STATE_SIZE];          /* the state */
+@@ -173,13 +190,28 @@ static uint32 *mp_mem_old = NULL;                       /* its contents are copi
+ static int32 mp_told = 0;                               /* mp_route_check message */
+ static int32 mp_mem_seq = 0;                            /* segment names */
+ static int32 mp_nruns = 0;                              /* runs with CPU processes */
++static char mp_deb_last[CBUFSIZE] = "";                 /* debug file of the last run */
++static t_bool mp_deb_fresh = FALSE;                     /* a new one: CPU files anew */
++
++/* The debug file of CPU process n: the primary's name with -cpuN added
++   (simh-cpuN.dbg when the primary's debug output goes to the console) */
++
++static void mp_deb_name (char *nm, int32 n)
++{
++if ((mp_deb_last[0] == 0) || !strcmp (mp_deb_last, "STDOUT") ||
++    !strcmp (mp_deb_last, "STDERR") || !strcmp (mp_deb_last, "LOG"))
++    sprintf (nm, "simh-cpu%d.dbg", n);
++else sprintf (nm, "%s-cpu%d", mp_deb_last, n);
++}
+ static t_bool mp_cleanup_set = FALSE;
+ 
+ static struct {                                         /* per-CPU state arrays */
+     uint8 *base;
+-    size_t size;
++    size_t stride;                                      /* element n at base + n * */
++    size_t size;                                        /* stride, size bytes */
+     } mp_st[MP_NSTATE];
+ static int32 mp_nst = 0;
++static size_t mp_st_total = 0;
+ 
+ static struct {                                         /* shared flags */
+     void **pptr;
+@@ -198,11 +230,18 @@ static struct {                                         /* timer units */
+ static int32 mp_nun = 0;
+ 
+ static struct {                                         /* abort state */
+-    void *ptr;
+-    size_t size;
++    uint8 *ptr;
++    size_t stride;                                      /* 0: one global; else */
++    size_t size;                                        /* element n of an array */
+     } mp_ab[MP_NABST];
+ static int32 mp_nab = 0;
+ 
++int32 (*mp_io_local)(int32 op, uint32 pa) = NULL;       /* model: done in the CPU
++                                                           process itself */
++void (*mp_publish)(void) = NULL;                        /* model: primary, turn end */
++int32 (*mp_call)(int32 a, int32 b) = NULL;              /* model: MP_CALL in the
++                                                           primary */
++
+ extern CPU_CTX cpu_ctx[];
+ extern t_bool cpu_mp_run[];
+ extern int32 cur_cpu;
+@@ -223,20 +262,31 @@ extern void WriteIPR (int32 rg, int32 val);
+    to CPU n.  The CPU process of CPU n hands it back at the end of a run.
+    The CPU core registers its own arrays at the first use. */
+ 
+-void mp_register_state (void *base, size_t elem_size)
++void mp_register_state_part (void *base, size_t stride, size_t size)
+ {
+ int32 i;
+ 
+ for (i = 0; i < mp_nst; i++)
+     if (mp_st[i].base == (uint8 *) base)                /* already there */
+         return;
+-if (mp_nst >= MP_NSTATE)
++if ((mp_nst >= MP_NSTATE) || ((mp_st_total + size) > MP_STATE_SIZE)) {
++    sim_printf ("%%SIM-ERROR: MP: per-CPU state of %u bytes does not fit; MP=PROCESSES refused\n",
++                (uint32) (mp_st_total + size));
++    mp_st_total = MP_STATE_SIZE + 1;                    /* (refuse the runs) */
+     return;
++    }
+ mp_st[mp_nst].base = (uint8 *) base;
+-mp_st[mp_nst].size = elem_size;
++mp_st[mp_nst].stride = stride;
++mp_st[mp_nst].size = size;
++mp_st_total = mp_st_total + size;
+ mp_nst++;
+ }
+ 
++void mp_register_state (void *base, size_t elem_size)
++{
++mp_register_state_part (base, elem_size, elem_size);
++}
++
+ /* Shared flags: *pptr points to home at sim>; during a run to a copy in
+    the control block's pool that every process sees */
+ 
+@@ -284,33 +334,42 @@ mp_nun++;
+ 
+ /* Model state that a failed access sets for the machine check frame */
+ 
+-void mp_register_abort_state (void *ptr, size_t size)
++void mp_register_abort_state_cpu (void *base, size_t stride, size_t size)
+ {
+ int32 i;
+ size_t tot = 0;
+ 
+ for (i = 0; i < mp_nab; i++) {
+-    if (mp_ab[i].ptr == ptr)
++    if (mp_ab[i].ptr == (uint8 *) base)
+         return;
+     tot = tot + mp_ab[i].size;
+     }
+-if ((mp_nab >= MP_NABST) || ((tot + size) > MP_ABST_SIZE))
++if ((mp_nab >= MP_NABST) || ((tot + size) > MP_ABST_SIZE)) {
++    sim_printf ("%%SIM-ERROR: MP: no room for abort state of %u bytes\n", (uint32) size);
+     return;
+-mp_ab[mp_nab].ptr = ptr;
++    }
++mp_ab[mp_nab].ptr = (uint8 *) base;
++mp_ab[mp_nab].stride = stride;
+ mp_ab[mp_nab].size = size;
+ mp_nab++;
+ }
+ 
++void mp_register_abort_state (void *ptr, size_t size)
++{
++mp_register_abort_state_cpu (ptr, 0, size);
++}
++
++#define MP_AB_PTR(i,n)  (mp_ab[i].ptr + ((n) * mp_ab[i].stride))
++
+ static void mp_serve (void);
+ static void mp_take_note (int32 n);
+ 
+ static void mp_register_core (void)
+ {
+ mp_register_state (cpu_ctx, sizeof (CPU_CTX));
+-mp_register_state (cpu_mp_run, sizeof (t_bool));
+-mp_register_state (cpu_stlb, sizeof (cpu_stlb[0]));
+-mp_register_state (cpu_ptlb, sizeof (cpu_ptlb[0]));
+-}
++mp_register_state (cpu_mp_run, sizeof (t_bool));       /* (the translation buffers */
++}                                                       /* are invalidated at the end */
++                                                        /* of a run instead) */
+ 
+ #if defined (MP_HAVE_PROCESSES)
+ 
+@@ -541,8 +600,10 @@ fprintf (st, "secondary's device register accesses and console are carried out b
+ fprintf (st, "this process.  The CPU processes exist while the simulator runs; at\n");
+ fprintf (st, "sim> this process holds every CPU again, so EXAMINE, DEPOSIT, SAVE and\n");
+ fprintf (st, "RESTORE work as with MP=TURNS.  While CPU processes run this process\n");
+-fprintf (st, "does not idle.  Done for the VAX 8800 family (VMS V5.5 SMP); on the VAX\n");
+-fprintf (st, "8300 and VAX 6000 a guest that starts a secondary stops the simulator\n");
++fprintf (st, "does not idle.  With SET DEBUG the debug output of CPU process n goes\n");
++fprintf (st, "to a file of its own: the debug file's name with -cpun added.  Done for\n");
++fprintf (st, "the VAX 8800 family and the VAX 6200-6500 (VMS V5.5 SMP); on the VAX\n");
++fprintf (st, "8300 and VAX 6600 a guest that starts a secondary stops the simulator\n");
+ fprintf (st, "with a message.  Not yet: the time window (MPWINDOW is kept, not used).\n");
+ fprintf (st, "More CPU processes than host cores work, but CPUs waiting for one\n");
+ fprintf (st, "another then lose time (docs/SIMH_MP_processes_design.md).\n\n");
+@@ -624,7 +685,14 @@ if (1) {
+         if ((mp_un[i].cpu == n) && ((t = mp_ctl->unit_t[n][mp_un[i].k]) > 0))
+             sim_activate (mp_un[i].uptr, (t > 1)? t - 1: 0);
+     }
+-sim_deb = NULL;                                         /* no output from here */
++if (sim_deb != NULL) {                                  /* debug output: to a file */
++    char nm[CBUFSIZE + 16];                             /* of its own */
++
++    mp_deb_name (nm, n);
++    sim_deb = fopen (nm, mp_deb_fresh? "w": "a");       /* (new with each SET DEBUG) */
++    if (sim_deb != NULL)
++        setvbuf (sim_deb, NULL, _IOFBF, 65536);
++    }
+ sim_log = NULL;
+ mp_ctl->state[n] = cpu_mp_run[n]? MP_ST_RUN: MP_ST_HALT;
+ }
+@@ -646,6 +714,8 @@ if ((mp_mode != MP_PROCESSES) || (mp_self != 0))
+ if (mp_ctl_open () != SCPE_OK)
+     return SCPE_IERR;
+ mp_register_core ();
++if (mp_st_total > MP_STATE_SIZE)
++    return sim_messagef (SCPE_IERR, "MP: the per-CPU state does not fit the hand-over area\n");
+ mp_ctl->stop_req = 0;
+ mp_ctl->any_stop = 0;
+ mp_ctl->ilock = 0;
+@@ -672,8 +742,21 @@ fflush (stdout);
+ fflush (stderr);
+ if (sim_log)
+     fflush (sim_log);
+-if (sim_deb)
++mp_deb_fresh = FALSE;
++if (sim_deb) {                                          /* debug output: each CPU */
++    const char *dn = sim_logfile_name (sim_deb, sim_deb_ref); /* process to a */
++                                                        /* file of its own */
+     fflush (sim_deb);
++    if ((dn != NULL) && strcmp (dn, mp_deb_last)) {     /* (said once per file) */
++        char nm[CBUFSIZE + 16];
++
++        strlcpy (mp_deb_last, dn, sizeof (mp_deb_last));
++        mp_deb_fresh = TRUE;
++        mp_deb_name (nm, 1);
++        sim_messagef (SCPE_OK, "MP: debug output of CPU n (1-%d) to %s (n for 1)\n",
++                      KA_NUM - 1, nm);
++        }
++    }
+ for (n = 1; n < KA_NUM; n++) {
+     mp_ctl->state[n] = MP_ST_NONE;
+     mp_ctl->reason[n] = 0;
+@@ -713,6 +796,8 @@ if (mp_self != 0)
+ mp_serve ();                                            /* I/O of the CPU processes */
+ for (n = 1; n < KA_NUM; n++)                            /* halts */
+     mp_take_note (n);
++if (mp_publish != NULL)                                 /* the model's view for the */
++    mp_publish ();                                      /* CPU processes */
+ if (mp_ctl->any_stop) {
+     for (n = 1; n < KA_NUM; n++)
+         if ((mp_ctl->state[n] == MP_ST_DONE) && (mp_ctl->reason[n] != SCPE_STOP)) {
+@@ -758,14 +843,14 @@ for (i = 0; i < mp_nun; i++)                            /* its timer units: time
+     if (mp_un[i].cpu == n)
+         mp_ctl->unit_t[n][mp_un[i].k] = sim_is_active (mp_un[i].uptr)? sim_activate_time (mp_un[i].uptr): 0;
+ cpu_mp_save ();                                         /* globals -> cpu_ctx[n] */
+-for (i = 0; i < mp_nst; i++) {
+-    if ((len + mp_st[i].size) > MP_STATE_SIZE)          /* (checked at registration */
+-        break;                                          /* in practice: small) */
+-    memcpy (&mp_ctl->st[n][len], mp_st[i].base + (n * mp_st[i].size), mp_st[i].size);
+-    len = len + (uint32) mp_st[i].size;
++for (i = 0; i < mp_nst; i++) {                          /* (sizes checked at their */
++    memcpy (&mp_ctl->st[n][len], mp_st[i].base + (n * mp_st[i].stride), mp_st[i].size);
++    len = len + (uint32) mp_st[i].size;                 /* registration) */
+     }
+ mp_ctl->st_len[n] = len;
+ mp_ctl->reason[n] = (int32) reason;
++if (sim_deb != NULL)                                    /* its debug file: complete */
++    fclose (sim_deb);                                   /* before the hand-over */
+ __sync_synchronize ();
+ mp_ctl->state[n] = MP_ST_DONE;
+ if (reason != SCPE_STOP)                                /* stopped by itself: */
+@@ -834,9 +919,11 @@ for (n = 1; n < KA_NUM; n++) {
+         continue;
+     if (mp_ctl->state[n] == MP_ST_DONE) {               /* take its state */
+         for (i = 0, len = 0; (i < mp_nst) && (len < mp_ctl->st_len[n]); i++) {
+-            memcpy (mp_st[i].base + (n * mp_st[i].size), &mp_ctl->st[n][len], mp_st[i].size);
++            memcpy (mp_st[i].base + (n * mp_st[i].stride), &mp_ctl->st[n][len], mp_st[i].size);
+             len = len + (uint32) mp_st[i].size;
+             }
++        memset (cpu_stlb[n], 0xFF, sizeof (cpu_stlb[n]));   /* its translation buffer: */
++        memset (cpu_ptlb[n], 0xFF, sizeof (cpu_ptlb[n]));   /* invalid (a cache) */
+         }
+     else {
+         if (mp_ctl->pid[n] > 0)
+@@ -851,6 +938,20 @@ for (n = 1; n < KA_NUM; n++) {
+     else if (mp_ctl->pid[n] < 0)
+         mp_ctl->pid[n] = -mp_ctl->pid[n];               /* (reaped by mp_poll) */
+     }
++for (n = 1; n < KA_NUM; n++) {                          /* console deposits and a */
++    uint32 mask = mp_ctl->start_mask[n];                /* start that the halted */
++                                                        /* process did not take */
++    for (i = 0; i < 16; i++)                            /* before the run ended: */
++        if (mask & (1u << i))                           /* into its state here (a */
++            cpu_ctx[n].R[i] = mp_ctl->start_reg[n][i];  /* VAX 6400 console gives */
++    if (mp_ctl->start_req[n]) {                         /* D/G and START in */
++        cpu_ctx[n].PSL = PSL_IS | PSL_IPL1F;            /* different runs) */
++        cpu_ctx[n].mapen = 0;
++        cpu_mp_run[n] = TRUE;
++        }
++    mp_ctl->start_mask[n] = 0;
++    mp_ctl->start_req[n] = 0;
++    }
+ for (n = 1; n < KA_NUM; n++)                            /* halts not yet noted */
+     mp_take_note (n);
+ for (i = 0; i < mp_nsh; i++) {                          /* shared flags: back home */
+@@ -882,6 +983,19 @@ MP_MBOX *mb = &mp_ctl->mbox[mp_self];
+ int32 seq = mb->req + 1;
+ int32 spins = 0;
+ 
++if ((mp_io_local != NULL) && (op <= MP_WREGU) &&        /* the CPU's own hardware */
++    mp_io_local (op, (uint32) a)) {                     /* (model): here */
++    switch (op) {
++    case MP_RIO:    return ReadIO ((uint32) a, lnt);
++    case MP_RIOU:   return ReadIOU ((uint32) a, lnt);
++    case MP_RREG:   return ReadReg ((uint32) a, lnt);
++    case MP_RREGU:  return ReadRegU ((uint32) a, lnt);
++    case MP_WIO:    WriteIO ((uint32) a, val, lnt); return 0;
++    case MP_WIOU:   WriteIOU ((uint32) a, val, lnt); return 0;
++    case MP_WREG:   WriteReg ((uint32) a, val, lnt); return 0;
++    case MP_WREGU:  WriteRegU ((uint32) a, val, lnt); return 0;
++        }
++    }
+ mb->op = op;
+ mb->a = a;
+ mb->val = val;
+@@ -902,7 +1016,7 @@ if (mb->abortval) {                                     /* failed: abort here */
+     size_t off = 0;
+ 
+     for (i = 0; i < mp_nab; i++) {                      /* the model's state */
+-        memcpy (mp_ab[i].ptr, &mb->abst[off], mp_ab[i].size);
++        memcpy (MP_AB_PTR (i, mp_self), &mb->abst[off], mp_ab[i].size);
+         off = off + mp_ab[i].size;
+         }
+     p1 = mb->p1;
+@@ -946,6 +1060,7 @@ if (ab == 0) {
+     case MP_WREGU:  WriteRegU ((uint32) a, val, lnt); break;
+     case MP_RIPR:   res = ReadIPR (a); break;
+     case MP_WIPR:   WriteIPR (a, val); break;
++    case MP_CALL:   res = (mp_call != NULL)? mp_call (a, val): 0; break;
+     default:        break;
+         }
+     mb->abortval = 0;
+@@ -960,7 +1075,7 @@ else {                                                  /* an abort: hand it ove
+     mb->mva = mchk_va;
+     mb->mref = mchk_ref;
+     for (i = 0; i < mp_nab; i++) {
+-        memcpy (&mb->abst[off], mp_ab[i].ptr, mp_ab[i].size);
++        memcpy (&mb->abst[off], MP_AB_PTR (i, n), mp_ab[i].size);
+         off = off + mp_ab[i].size;
+         }
+     }
+@@ -1078,6 +1193,7 @@ t_bool mp_halt_note (int32 cpu, int32 code, int32 pc)   /* CPU process: it halte
+ if (mp_self == 0)
+     return FALSE;
+ mp_ctl->note_pc[cpu] = pc;
++mp_ctl->note_psl[cpu] = PSL;                            /* (PSL<cc> may be split) */
+ __sync_synchronize ();
+ mp_ctl->note_halt[cpu] = code + 1;
+ return TRUE;
+@@ -1098,6 +1214,8 @@ mp_ctl->note_halt[n] = 0;
+ if (mp_ctl->start_req[n])                               /* started again already */
+     return;
+ cpu_mp_run[n] = FALSE;                                  /* the primary's view */
++cpu_ctx[n].PSL = mp_ctl->note_psl[n];                   /* (for the console's SAVPSL) */
++cpu_ctx[n].R[nPC] = mp_ctl->note_pc[n];
+ rxcd_halt (n, h - 1, mp_ctl->note_pc[n]);               /* the model's console */
+ #endif
+ }
+diff --git a/VAX/vax_mp.h b/VAX/vax_mp.h
+index 411d552..6a47472 100644
+--- a/VAX/vax_mp.h
++++ b/VAX/vax_mp.h
+@@ -23,6 +23,9 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from the author(s).
+ 
++   23-Dec-2026  Ulli    mp_register_state_part, mp_register_abort_state_cpu,
++                        model hooks mp_io_local, mp_publish, mp_call,
++                        MP_CALL (VAX 6000)
+    23-Dec-2026  Ulli    Step S3 and the shared part of S6-S8: the I/O
+                         mailbox (MP_READIO ... MP_WRITEREGU, mp_ipr_rd,
+                         mp_ipr_wr), shared interrupt flags (mp_share),
+@@ -86,6 +89,9 @@ t_bool mp_route_check (const char *what, int32 cpu);    /* primary: CPU n is in
+ void mp_register_state (void *base, size_t elem_size);  /* per-CPU state the CPU
+                                                            process hands back: element
+                                                            n of an array */
++void mp_register_state_part (void *base, size_t stride, size_t size);
++                                                        /* the same for size bytes at
++                                                           base + n * stride */
+ void mp_share (void **pptr, void *home, size_t size);   /* *pptr points to home; while
+                                                            CPU processes run, to a
+                                                            copy all processes share */
+@@ -93,6 +99,17 @@ void mp_register_unit (UNIT *uptr, int32 cpu);          /* a timer unit of CPU c
+                                                            runs in that CPU's process */
+ void mp_register_abort_state (void *ptr, size_t size);  /* model state a failed access
+                                                            sets for the machine check */
++void mp_register_abort_state_cpu (void *base, size_t stride, size_t size);
++                                                        /* the same, per CPU (element n
++                                                           of an array) */
++extern int32 (*mp_io_local)(int32 op, uint32 pa);       /* model: an I/O access the CPU
++                                                           process does itself (its own
++                                                           private hardware) */
++extern void (*mp_publish)(void);                        /* model: primary, at its turn
++                                                           ends (interrupt levels for
++                                                           the CPU processes) */
++extern int32 (*mp_call)(int32 a, int32 b);              /* model: an MP_CALL request
++                                                           (e.g. an IDENT), primary */
+ 
+ /* The I/O mailbox: in a CPU process every access to I/O space and to the
+    IPRs the model names (MP_IPR_REMOTE) is carried out by the primary,
+@@ -109,6 +126,7 @@ void mp_register_abort_state (void *ptr, size_t size);  /* model state a failed
+ #define MP_WREGU        8
+ #define MP_RIPR         9
+ #define MP_WIPR         10
++#define MP_CALL         11
+ 
+ int32 mp_io (int32 op, int32 a, int32 val, int32 lnt);
+ t_bool mp_child_halt_req (int32 *code);                 /* CPU process: the primary asks
+diff --git a/VAX/vax_vector.c b/VAX/vax_vector.c
+index e9b995e..5063725 100644
+--- a/VAX/vax_vector.c
++++ b/VAX/vax_vector.c
+@@ -25,6 +25,8 @@
+ 
+    vec          vector processors (one per scalar processor at most)
+ 
++   23-Dec-2026  Ulli    MP=PROCESSES (vax_mp.c): each vector processor's
++                        state goes with its scalar CPU's process
+    22-Dec-2026  Ulli    Registers VR and IND over their elements: SAVE
+                         crashed (known issue 228)
+    22-Dec-2026  Ulli    First version (docs/VAX6000_vector_design.md)
+@@ -780,6 +782,16 @@ t_stat vec_reset (DEVICE *dptr)
+ {
+ int32 c;
+ 
++mp_register_state (vec_vr, sizeof (vec_vr[0]));        /* MP=PROCESSES: each vector */
++mp_register_state (vec_vmr, sizeof (vec_vmr[0]));      /* processor runs in its */
++mp_register_state (vec_vlr, sizeof (vec_vlr[0]));      /* scalar CPU's process */
++mp_register_state (vec_vcr, sizeof (vec_vcr[0]));
++mp_register_state (vec_vpsr, sizeof (vec_vpsr[0]));
++mp_register_state (vec_vaer, sizeof (vec_vaer[0]));
++mp_register_state (vec_viadr, sizeof (vec_viadr[0]));
++mp_register_state (vec_vidhi, sizeof (vec_vidhi[0]));
++mp_register_state (vec_ind, sizeof (vec_ind[0]));
++
+ if (sim_switches & SWMASK ('P')) {                      /* power-up */
+     for (c = 0; c < VEC_NUM; c++)
+         vec_clear (c);
+-- 
+2.43.0
+

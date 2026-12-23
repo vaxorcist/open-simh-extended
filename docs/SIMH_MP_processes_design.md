@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v4, 2026-12-23 (v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
-# One host process per simulated CPU: design (v4)
+<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v5, 2026-12-23 (v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
+# One host process per simulated CPU: design (v5)
 
 **Status (v2, 2026-12-23):** approved by Ulli and Kyle ("Please start
 implementing this for all MP VAX models").  Sections 1-11 are v1 as
@@ -514,3 +514,65 @@ the KA private space in the CPU process) and the VAX 8300 (KA820 IDEST
 interrupts, IPINTR, RXCD); then the time window (S4), SCP details (S5),
 the VMS V4.7 tests (Ulli's V4.7 image is needed in the workspace).
 
+## 17. The VAX 6000 family (v5)
+
+Commit `mp-processes` (this step), README v28; patch 44 v3.
+
+**Generic additions (`vax_mp.c`), decided by Claude:**
+1. **Per-CPU parts of a structure** can be handed over
+   (`mp_register_state_part`: base, stride, size), also for the abort
+   state (`mp_register_abort_state_cpu`).  The VAX 6000 hands over only
+   the parts of a KA_CTX that belong to the CPU process.
+2. **Model hooks:** `mp_io_local` (an I/O access the CPU process does
+   itself), `mp_publish` (the primary publishes state for the CPU
+   processes at each turn end) and `mp_call` (an MP_CALL request the
+   primary answers, here the IDENT of an interrupt).
+3. **Translation buffers** are not handed over any more (64 KB of state
+   per CPU did not fit; the ptlb was cut off without a message): the
+   primary invalidates the TLBs of each CPU at the end of a run.  A
+   registration that does not fit is refused with a message.
+4. **Console deposits and a start** that a halted CPU process has not
+   taken when a run ends go into that CPU's state at the end of the run.
+   Found with the VAX 6400: VMS gives D/G (SP) and START to the
+   secondaries' consoles in different runs; the deposit was lost and the
+   secondaries started with SP 0 (machine checks at the first instruction
+   after MAPEN, then a stack in nonexistent memory).
+5. **Debug output** (part of S5): with SET DEBUG each CPU process writes
+   to a file of its own, the debug file's name with `-cpuN` added
+   (`simh-cpuN.dbg` when the debug output goes to the console); new files
+   with each new debug file, appended over the runs; the primary says
+   once where they are.
+
+**VAX 6000 (`vax6000_ka.c`, `vax6000_defs.h`, `vax_vector.c`):**
+- shared: the CPUs' own interrupt requests (`cpu_int_rp`, also through
+  STD_SET_INT/STD_CLR_INT; the registers keep the home array), MEMERR,
+  the secondaries' ICCS, and the XMI INTR levels of each CPU (`ka_xl`,
+  published by the primary from the DWMBAs, KDM70s and DEMNAs);
+- in the CPU process: CSR1, the ROM, the SSC (but not its console and
+  TODR mirrors 1B-23), the KA65A's DAL registers and MAXMI RAM, IP
+  IVINTR writes, a bus timeout in private space; the SSC timers; the
+  KA_CTX parts SSC, CSR1, CADR, MSER, CREG, ACCS, the KA64A cache
+  registers (also abort state), DCSR, MAXMI; the FV64A state;
+- in the primary: EEPROM, battery RAM, WE IVINTR, XMI and I/O adapter
+  space, TODR, SAVPC/SAVPSL, the secondaries' TXDB (characters and
+  console functions), the IDENT of a device interrupt (MP_CALL);
+- the 6600 (KA66A, NVAX IPRs) is not done: `mp_model_ok` stays 0 for it.
+
+**Results** (tests/vax_mp/README.txt v3; host here: 2 cores):
+- T2 on the 6460 (6 CPUs): exact; VAX 8840 T2 exact after the generic
+  changes.
+- VMS V5.5 SMP with MP=PROCESSES to SHUTDOWN COMPLETE: 6220, 6240, 6460,
+  6560 (STOP/CPU and START/CPU on the 6220; on the others the script's
+  STOP/CPU 2 came while CPU 2 was still starting); all CPUs joined on the
+  6440 and 6360 (a shorter script without shutdown).  The 6400 and
+  6500 secondaries join late (also with MP=TURNS: about 1.2 billion
+  instructions after boot), with 6 processes on 2 host cores later still.
+- tests/vax6000_vector/vector.ini 6420 2 with MP=PROCESSES (FV64A on CPU
+  0 and on a secondary): VT errors=0, VARITH as expected, UETVECTOR on 2
+  vector processors ended without errors.
+- MP=TURNS unchanged: 6240 (final build) and 6460 (a build of this step
+  before the deposit fix, which touches only MP=PROCESSES) VMS SMP to
+  SHUTDOWN COMPLETE.
+
+**Next:** the VAX 8300 (KA820), the KA66A, the time window (S4), the rest
+of S5, the VMS V4.7 tests (Ulli's V4.7 image is needed in the workspace).

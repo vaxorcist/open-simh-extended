@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax_mp/README.txt  v2 (v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
+open-simh-extended/tests/vax_mp/README.txt  v3 (v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
 
 Tests of SET CPU MP=PROCESSES (docs/SIMH_MP_processes_design.md, branch
 mp-processes).  Disk paths are workspace copies of Ulli's VMS V5.5 disk:
@@ -45,3 +45,27 @@ across the processes, VAX 8800 family):
 - On this 2-core host an 8840 runs five host processes; it works, but CPUs
   that wait for one another (spin locks) lose time when the host
   deschedules the holder.
+
+Results of 2026-12-23 (mp-processes 7f067e9: VAX 6200-6500, per-CPU debug
+files, console deposits kept across the end of a run; workspace host with
+2 cores):
+- T2 (t2.ini processes, 6460, N 1000000): exact; t2_vax8800.ini (8840)
+  and t2_vax8200.ini exact.
+- smp6p.ini MODEL processes (VMS V5.5 SMP): 6220 (STOP/CPU 2, START/CPU
+  2), 6240, 6460, 6560: all CPUs join, SHUTDOWN COMPLETE; 6440 and 6360
+  all CPUs join (a shorter script).  The 6400/6500 secondaries join late
+  (known issue 225, also with MP=TURNS); with six processes on two host
+  cores later still, so the script's STOP/CPU 2 can find CPU 2 starting.
+- tests/vax6000_vector/vector.ini 6420 2 DISK with "set cpu mp=processes"
+  added after "set cpu vector=%2": VT errors=0, VARITH as expected,
+  UETVECTOR on 2 vector processors ended without errors (one FV64A on a
+  secondary in its own process).
+- smp6p.ini 6240 turns and 6460 turns: unchanged (SHUTDOWN COMPLETE);
+  s8840.ini processes: unchanged.
+- dbgfiles.ini: the primary says where the CPU files go
+  ("MP: debug output of CPU n (1-5) to t2.dbg-cpu1 (n for 1)"); CPU 1's
+  RSVDFAULT and ABORT lines are in t2.dbg-cpu1.  Their DBG time stamps
+  are not the simulated time (known issue 238).
+
+Files: smp6p.ini v1 (tests/vax6000_phase5/smp.ini with the MP mode as the
+second argument), dbgfiles.ini v1.
