@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v8, 2026-12-24 (v8: debug time stamps (S5), the speed question answered, a proposal for MP=TURNS, section 20; v7: the VAX 6600 and step S4 (time window) done, section 19; v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
-# One host process per simulated CPU: design (v8)
+<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v9, 2026-12-24 (v9: S5 done: breakpoints, T7 SAVE/RESTORE, T8, section 21; v8: debug time stamps (S5), the speed question answered, a proposal for MP=TURNS, section 20; v7: the VAX 6600 and step S4 (time window) done, section 19; v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
+# One host process per simulated CPU: design (v9)
 
 **Status (v2, 2026-12-23):** approved by Ulli and Kyle ("Please start
 implementing this for all MP VAX models").  Sections 1-11 are v1 as
@@ -697,3 +697,32 @@ Stopped secondaries (IPL 31 loop) are not seen by the idle detection
 and would still take their turns.
 
 **Next:** the rest of S5 (breakpoints in CPU processes, T7/T8), S9.
+
+## 21. Step S5 finished: breakpoints, T7, T8 (v9)
+
+Commit `mp-processes` bc8082a, `integration` 31c70d5; patch 44 v7.
+
+- **Breakpoints:** a CPU process has the breakpoint table of the fork;
+  one it hits ends its run with "Breakpoint", the primary stops all and
+  says "CPU n stopped: Breakpoint, PC=..." (the simulator's stop texts
+  are used now; before, the message said "Error 2").  SCP shows the
+  primary's PC, as with MP=TURNS ("stopped while KAn was running").
+- **Ctrl-E, EXAMINE, DEPOSIT, CONTINUE:** each expect action of every
+  test script is such a stop and continue; they pass hundreds of times
+  per test.  At sim> the primary holds every CPU.
+- **SAVE/RESTORE (T7):** SAVE did not keep the secondaries at all,
+  in either mode (known issue 241): the CPU registers of the other CPUs,
+  which CPUs run, and per model their hardware state now have hidden
+  registers.  SAVE in one mode and RESTORE in the other pass on the
+  6240, 8840 and 8300.  SCP's SAVEDATA keeps only one byte (known issue
+  242, upstream), so typed array registers are used.
+- **T8:** a killed CPU process stops the run with a message (its
+  progress in that run is lost); a killed primary takes its CPU
+  processes with it, and the next simulator removes its shared segments.
+- **Single step:** STEP n counts the primary's instructions; the CPU
+  processes run meanwhile.  Not changed (design 7 proposed MP=TURNS for
+  a step; MP=TURNS can simply be set for stepping).
+
+**Next:** S9: HELP and documentation, T5/T6/T10 on Ulli's host, and the
+decisions open for Ulli and Kyle (the default mode, the MP=TURNS
+proposal of section 20).

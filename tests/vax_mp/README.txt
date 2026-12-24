@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax_mp/README.txt  v5 (v5: VAX 6600 and the time window: smp66.ini, results of mp-processes e40ac46; v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
+open-simh-extended/tests/vax_mp/README.txt  v6 (v6: T7/T8: t7/, results of mp-processes bc8082a; v5: VAX 6600 and the time window: smp66.ini, results of mp-processes e40ac46; v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
 
 Tests of SET CPU MP=PROCESSES (docs/SIMH_MP_processes_design.md, branch
 mp-processes).  Disk paths are workspace copies of Ulli's VMS V5.5 disk:
@@ -116,3 +116,26 @@ smp66.ini MODEL DISK LAST VMB MODE (tests/vax6000_500_600/smp.ini with
   COMPLETE; v47/m83.ini and m88.ini processes: IDLE, EXECUTE, DEVOFFLINE,
   then IDLE (8300) / EXECUTE (8800), SHUTDOWN COMPLETE; T2 6460 exact
   (SHOW CPU MP: 91-315 waits per CPU process, 15 for CPU 0).
+
+T7 and T8 (2026-12-24, mp-processes bc8082a), t7/:
+- bp.ini MODE (vax6000, 6220): a breakpoint only CPU 1 reaches.  TURNS:
+  "stopped while KA1 was running: its PC=00030010", "Breakpoint";
+  PROCESSES: "CPU 1 stopped: Breakpoint, PC=00030010", "Breakpoint"
+  (before the fix: "Error 2"); CONTINUE stops there again in both modes.
+- k1.ini (the same without the breakpoint) with MP=PROCESSES, a CPU
+  process killed with SIGKILL during the run: "%SIM-ERROR: the process of
+  CPU 1 (pid) ended without handing over its state", "Internal error",
+  sim> goes on (CPU 1 keeps its state from the start of that run).  The
+  primary killed with SIGKILL: its CPU processes end with it (Linux
+  PR_SET_PDEATHSIG); its segments stay in /dev/shm until the next
+  simulator that uses MP=PROCESSES removes them ("MP: removed
+  simh-vaxmp-<pid>-ctl of a simulator (<pid>) that ended without its
+  cleanup").
+- sa.ini MODE / re.ini MODE (6240, VMS V5.5 SMP): SAVE at a DCL prompt,
+  RESTORE (in a new simulator), SHOW CPU, SHUTDOWN: TURNS->TURNS,
+  PROCESSES->TURNS, TURNS->PROCESSES: all four CPUs active, SHUTDOWN
+  COMPLETE (before the fix: CPUSANITY in all of them, known issue 241).
+- sa88.ini / re88.ini (8840): PROCESSES->TURNS, TURNS->PROCESSES: the
+  same.  sa83.ini / re83.ini (8300, VMS V4.7, KA1 started):
+  PROCESSES->TURNS, TURNS->PROCESSES: SHOW CPU IDLE, STOP/CPU, START/CPU,
+  SHOW CPU IDLE, SHUTDOWN COMPLETE.
