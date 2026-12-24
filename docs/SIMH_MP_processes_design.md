@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v9, 2026-12-24 (v9: S5 done: breakpoints, T7 SAVE/RESTORE, T8, section 21; v8: debug time stamps (S5), the speed question answered, a proposal for MP=TURNS, section 20; v7: the VAX 6600 and step S4 (time window) done, section 19; v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
-# One host process per simulated CPU: design (v9)
+<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v10, 2026-12-24 (v10: SET CPU MPIDLE for MP=TURNS, section 22; v9: S5 done: breakpoints, T7 SAVE/RESTORE, T8, section 21; v8: debug time stamps (S5), the speed question answered, a proposal for MP=TURNS, section 20; v7: the VAX 6600 and step S4 (time window) done, section 19; v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
+# One host process per simulated CPU: design (v10)
 
 **Status (v2, 2026-12-23):** approved by Ulli and Kyle ("Please start
 implementing this for all MP VAX models").  Sections 1-11 are v1 as
@@ -728,3 +728,32 @@ Commit `mp-processes` bc8082a, `integration` 31c70d5; patch 44 v7.
 **Next:** S9: HELP and documentation, T5/T6/T10 on Ulli's host, and the
 decisions open for Ulli and Kyle (the default mode, the MP=TURNS
 proposal of section 20).
+
+## 22. SET CPU MPIDLE (MP=TURNS) (v10)
+
+Ulli asked for the proposal of section 20 as an option.  Commit
+`mp-processes` 23b54c7, `integration` f23c103 (README v31); patch 44 v8.
+
+- `SET CPU MPIDLE` / `SET CPU NOMPIDLE` (default NOMPIDLE, register
+  MPIDLE, shown by SHOW CPU MP, HELP CPU).  Only for MP=TURNS (with
+  MP=PROCESSES the primary does not idle while CPU processes run).
+- When the idle detection (SET CPU IDLE=VMS) sees the running CPU in
+  its guest's idle loop, its turn ends at once and it is marked idle; the
+  mark is cleared when the CPU gets its next turn.
+- The host sleeps (sim_idle, until the next event) only in CPU 0's idle
+  turn and only when the other running CPUs' last turns ended idle too.
+  CPU 0 takes most device interrupts; a request for a secondary waits at
+  most for one round of turns.
+- As on a single-CPU VAX with IDLE, simulated time then follows host
+  time while the guest waits (a DCL WAIT 5 takes 5 s).
+- Stopped secondaries of VMS V5.5 (the IPL 31 loop, section 20) are not
+  seen by the idle detection and still take their turns.
+
+**Results (2-core host):** 8840 VMS V5.5, one DCL loop of 20000
+iterations, the other three CPUs idle (tests/vax_mp/vup8.ini turns all):
+NOMPIDLE 24.2 s and 28.1 s, MPIDLE 6.5 s and 9.0 s.  With MPIDLE, VMS
+V5.5 SMP 6240, 6460 and 8840 (START/STOP CPU, SHUTDOWN COMPLETE, all
+CPUs joined), VMS V4.7 8300 and 8800 (IDLE, EXECUTE, DEVOFFLINE,
+EXECUTE, SHUTDOWN COMPLETE; one 8800 run lost its place in the script
+and was repeated).  Known issue 243 (V4.7 STOP/CPU) also with MPIDLE,
+as without.
