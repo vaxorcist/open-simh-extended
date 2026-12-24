@@ -484,7 +484,10 @@ switch (rg) {
 
     case MT_INOP:                                       /* INOP: interrupt the */
         if ((val & 1) && (sys_model == MOD_8800))       /* other CPU (IPL 14, */
+            {
             inop_rp[cur_cpu ^ 1] = 1;                   /* SCB 80); the 8820- */
+            cpu_mp_ipi (cur_cpu ^ 1);                   /* (delivered at once, */
+            }                                           /* known issue 243) */
         break;                                          /* 8840 use the NBW's */
                                                         /* register (nbw_wr) */
 
@@ -602,7 +605,10 @@ if (pa == NBW_IPI) {                                    /* interrupt CPUs */
     nbw_ipi = (uint32) val;
     for (n = 0; n < cpu_count (); n++) {                /* byte n: CPU number n */
         if ((val >> (8 * n + 7)) & 1)
+            {
             inop_rp[cpu_ctx_of (n)] = 1;
+            cpu_mp_ipi (cpu_ctx_of (n));                /* delivered at once */
+            }                                           /* (known issue 243) */
         }
     sim_debug (NMIDEB_IPR, &nmi_dev, "CPU %d: interprocessor interrupt %08X\n", cpu_phys (cur_cpu), val);
     return TRUE;
