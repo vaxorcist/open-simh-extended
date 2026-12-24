@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v11, 2026-12-24 (v11: section 23, a secondary's breakpoint and CONTINUE (known issue 244), VMS V4.7 STOP/CPU (known issue 243) and the question of prompt IPINTR delivery; v10: SET CPU MPIDLE for MP=TURNS, section 22; v9: S5 done: breakpoints, T7 SAVE/RESTORE, T8, section 21; v8: debug time stamps (S5), the speed question answered, a proposal for MP=TURNS, section 20; v7: the VAX 6600 and step S4 (time window) done, section 19; v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
-# One host process per simulated CPU: design (v11)
+<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v12, 2026-12-24 (v12: section 24, interprocessor interrupts delivered at once in both modes (Ulli's decision on section 23), known issues 245 and 246; v11: section 23, a secondary's breakpoint and CONTINUE (known issue 244), VMS V4.7 STOP/CPU (known issue 243) and the question of prompt IPINTR delivery; v10: SET CPU MPIDLE for MP=TURNS, section 22; v9: S5 done: breakpoints, T7 SAVE/RESTORE, T8, section 21; v8: debug time stamps (S5), the speed question answered, a proposal for MP=TURNS, section 20; v7: the VAX 6600 and step S4 (time window) done, section 19; v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
+# One host process per simulated CPU: design (v12)
 
 **Status (v2, 2026-12-23):** approved by Ulli and Kyle ("Please start
 implementing this for all MP VAX models").  Sections 1-11 are v1 as
@@ -790,3 +790,37 @@ Commit `mp-processes` 1df8a90; patch 44 v9.
 
 **Next:** Ulli's decision on the IPINTR question; S9; T5/T6/T10 on
 Ulli's host; the default mode.
+
+## 24. Interprocessor interrupts at once (v12)
+
+Ulli's decision on section 23: both modes.  Commit `mp-processes`
+2e1bc68; patch 44 v10.  Details and test results: known issues 243, 245,
+246.
+
+- **The hook:** a model calls `cpu_mp_ipi (target)` when the running CPU
+  sends an IPI: KA820 IPIR (`ka_send_ipintr`), VAX 8800 INOP and the
+  Polarstar NBW register, VAX 6000 IP IVINTR (`ka_ivintr`; not the write
+  error IVINTR, which is no IPI).
+- **MP=TURNS:** the sender's turn ends after the instruction; the target
+  runs next (`cpu_mp_want`), its interrupts re-evaluated at the switch.
+- **MP=PROCESSES:** per CPU an IPI count and an acknowledgement in the
+  control block (`MP_IPI`, one cache line each).  The target reads its
+  count at every instruction; on a change it re-evaluates its interrupts
+  and acknowledges after `MP_IPI_GRACE` (20) more instructions, or at
+  once in a wait (mailbox, time window, halted).  The sender waits for
+  the acknowledgement, at most `MP_IPI_WAIT` (10) ms, except when the
+  target is the primary or the sender is the primary serving a CPU
+  process's request; two CPUs that IPI each other acknowledge each other
+  while they wait.  Seeing the IPI at once alone was not enough (the
+  host may not run the target then); the wait gives the target the head
+  start it has on the hardware.  SHOW CPU MP counts the waits and
+  time-outs per sending CPU.
+- **Found on the way:** 245 (VAX 6000 request words now changed
+  atomically with MP=PROCESSES) and 246 (the primary now serves the
+  mailboxes while it spins for the interlock).
+- **Cost:** a load and a compare per instruction with MP=PROCESSES; an
+  extra turn switch per IPI with MP=TURNS.  On this 2-core host the
+  8840 DCL loop times differ by less than the host's noise.
+
+**Next:** S9; T5/T6/T10 on Ulli's host (with SHOW CPU MP: IPI waits and
+time-outs on a 4-core host); the default mode.

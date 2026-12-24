@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax_mp/README.txt  v7 (v7: t7/bk.ini (known issue 244), v47/x83q*.ini v2 (DEPOSIT CPU QUANTUM), the case 243 analysis; v6: v6: T7/T8: t7/, results of mp-processes bc8082a; v5: VAX 6600 and the time window: smp66.ini, results of mp-processes e40ac46; v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
+open-simh-extended/tests/vax_mp/README.txt  v8 (v8: v47/x83cs.ini, the results of mp-processes 2e1bc68 (IPIs at once, known issues 243, 245, 246); v7: t7/bk.ini (known issue 244), v47/x83q*.ini v2 (DEPOSIT CPU QUANTUM), the case 243 analysis; v6: v6: T7/T8: t7/, results of mp-processes bc8082a; v5: VAX 6600 and the time window: smp66.ini, results of mp-processes e40ac46; v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
 
 Tests of SET CPU MP=PROCESSES (docs/SIMH_MP_processes_design.md, branch
 mp-processes).  Disk paths are workspace copies of Ulli's VMS V5.5 disk:
@@ -155,3 +155,23 @@ Known issues 243 and 244 (2026-12-24, mp-processes 1df8a90):
   v47/x83q1.ini and x83q1000.ini v1 used SET CPU QUANTUM=n, which does
   not exist: those runs had QUANTUM 100.  v2 uses DEPOSIT CPU QUANTUM.
 - T2 exact after the fix: 6460 (both modes), 8840, 8300.
+
+Interprocessor interrupts at once (2026-12-24, mp-processes 2e1bc68;
+known issues 243, 245, 246):
+- VMS V4.7, two DCL loops, STOP/CPU, fresh copies of the installed kit
+  disks: 8300 m83.ini TURNS 3, PROCESSES 3; x83c.ini TURNS 2, PROCESSES
+  2; x83cs.ini (x83c with SHOW CPU MP at the end) PROCESSES 2; 8800
+  m88.ini TURNS 3, PROCESSES 3.  No "Improperly handled condition" in
+  any of the 18 runs; both loop processes alive after STOP/CPU; START/CPU
+  and SHUTDOWN COMPLETE.  (The TURNS runs used the build before the
+  PROCESSES acknowledgement and the case 246 fix; the TURNS code is the
+  same.)  x83cs: "CPU 0: ..., 6 IPI(s) waited for (0 timed out)".
+- The first PROCESSES build (the target only noticed the IPI at once,
+  the sender did not wait) still lost the race in m83.ini, and one run
+  hung (case 246).
+- VMS V5.5 SMP, TURNS and PROCESSES: s8840.ini (8840), smp6p.ini 6240
+  and 6460, smp66.ini 6660 6 (with VMB.EXE): SHUTDOWN COMPLETE, no bug
+  check.
+- T2 exact (6460 both modes, 8840, 8300); t7/bk.ini both modes.
+- vup8.ini turns|processes all 20000 nompidle, build before and after:
+  see known issue 243 (no difference beyond the host's noise).
