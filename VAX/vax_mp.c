@@ -275,6 +275,9 @@ int32 (*mp_call)(int32 a, int32 b) = NULL;              /* model: MP_CALL in the
 
 extern CPU_CTX cpu_ctx[];
 extern t_bool cpu_mp_run[];
+extern int32 cpu_mp_bkany;                              /* breakpoint passes of the */
+extern t_bool cpu_mp_bkskip[];                          /* CPUs (vax_cpu.c, known */
+extern uint32 cpu_mp_bkpc[];                            /* issue 244) */
 extern int32 cur_cpu;
 extern int32 cpu_mp_idle;                               /* SET CPU MPIDLE (vax_cpu.c) */
 extern TLBENT cpu_stlb[KA_NUM][VA_TBSIZE], cpu_ptlb[KA_NUM][VA_TBSIZE];
@@ -877,6 +880,9 @@ for (n = 1; n < KA_NUM; n++) {
         }
     mp_ctl->pid[n] = (int32) pid;
     }
+for (n = 1; n < KA_NUM; n++)                            /* the breakpoint passes */
+    cpu_mp_bkskip[n] = FALSE;                           /* went with the CPU */
+cpu_mp_bkany = 0;                                       /* processes (known issue 244) */
 mp_nruns++;
 #endif
 return SCPE_OK;
@@ -1105,6 +1111,11 @@ for (n = 1; n < KA_NUM; n++) {
     if (mp_ctl->pid[n] == 0)
         continue;
     if (mp_ctl->state[n] == MP_ST_DONE) {               /* take its state */
+        if ((mp_ctl->reason[n] == STOP_IBKPT) && !cpu_mp_bkskip[n]) { /* stopped at a */
+            cpu_mp_bkskip[n] = TRUE;                    /* breakpoint: the next */
+            cpu_mp_bkpc[n] = (uint32) mp_ctl->stop_pc[n]; /* process passes it */
+            cpu_mp_bkany = cpu_mp_bkany + 1;            /* (vax_cpu.c, known */
+            }                                           /* issue 244) */
         for (i = 0, len = 0; (i < mp_nst) && (len < mp_ctl->st_len[n]); i++) {
             memcpy (mp_st[i].base + (n * mp_st[i].stride), &mp_ctl->st[n][len], mp_st[i].size);
             len = len + (uint32) mp_st[i].size;

@@ -370,6 +370,17 @@ int32 cpu_mp_idle = 0;                                  /* SET CPU MPIDLE (TURNS
 t_bool cpu_mp_idlef[KA_NUM] = { FALSE };                /* its last turn ended in */
                                                         /* VMS's idle loop */
 
+/* A secondary that stopped the run at a breakpoint (known issue 244): SCP
+   passes over a breakpoint again only at the same simulated time, which
+   only the primary's instructions advance (MP=TURNS: the run resumes with
+   the primary; MP=PROCESSES: a new CPU process), so CONTINUE would stop
+   at once at the same breakpoint.  The CPU's first instruction of the
+   next run is not tested when it is at that PC. */
+
+int32 cpu_mp_bkany = 0;                                 /* any CPU below set */
+t_bool cpu_mp_bkskip[KA_NUM] = { FALSE };               /* stopped at a breakpoint */
+uint32 cpu_mp_bkpc[KA_NUM] = { 0 };                     /* at this PC */
+
 /* Park the running processor's state, load processor 'to'.  The caller
    splits/merges the condition codes and re-evaluates the derived state
    (map registers, access mode, interrupts, prefetch). */
@@ -750,6 +761,11 @@ if (abortval > 0) {                                     /* sim stop? */
     if (mp_self != 0)                                   /* CPU process: hand over */
         mp_child_exit (abortval);                       /* and end (no return) */
     if (cur_cpu != 0) {                                 /* SCP sees processor 0 */
+        if ((abortval == STOP_IBKPT) && !cpu_mp_bkskip[cur_cpu]) { /* its breakpoint: */
+            cpu_mp_bkskip[cur_cpu] = TRUE;              /* passed at its first */
+            cpu_mp_bkpc[cur_cpu] = (uint32) PC;         /* instruction of the */
+            cpu_mp_bkany = cpu_mp_bkany + 1;            /* next run */
+            }
         sim_printf ("\r\n%%SIM-INFO: stopped while KA%d was running: its PC=%08X, PSL=%08X\r\n",
                     cur_cpu, PC, PSL);                  /* (SCP shows the primary) */
         cpu_mp_switch (0);
@@ -1006,10 +1022,21 @@ for ( ;; ) {
             }
         }                                               /* end PSL event */
 
+#if defined (VAX_MP)
+    if (cpu_mp_bkany && cpu_mp_bkskip[cur_cpu]) {      /* a secondary's first */
+        cpu_mp_bkskip[cur_cpu] = FALSE;                 /* instruction after its */
+        cpu_mp_bkany = cpu_mp_bkany - 1;                /* breakpoint stop: not */
+        if (PC == (int32) cpu_mp_bkpc[cur_cpu])         /* tested at that PC */
+            goto bk_passed;                             /* (known issue 244) */
+        }
+#endif
     if (sim_brk_summ &&
         sim_brk_test ((uint32) PC, SWMASK ('E'))) {     /* breakpoint? */
         ABORT (STOP_IBKPT);                             /* stop simulation */
         }
+#if defined (VAX_MP)
+bk_passed:
+#endif
 
 #if defined (VAX_MP)
     if ((cur_cpu == 0) || (mp_self != 0))               /* simulated time runs with */
