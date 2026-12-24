@@ -611,7 +611,8 @@ MP=PROCESSES both loops run at once (30 s CPU each after 30 s).
 
 **Speed (open):** on this 2-core host, with only CPU 0 running, the
 primary used 5-6 s of host CPU time for a DCL loop that cost 14-16 s
-with MP=TURNS (same instruction count); the cause is not found yet; it
+with MP=TURNS (the same simulated time passed, which includes time the
+idle code skips); the cause is not found yet; it
 is not the raw instruction speed (a tight loop takes the same time).
 
 **Next:** the KA66A (VAX 6600), the time window (S4), the rest of S5,
