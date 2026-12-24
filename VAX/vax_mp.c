@@ -40,6 +40,7 @@
                         START came in different runs, the secondaries
                         started with SP 0); debug output of a CPU process
                         to a file of its own (<debug file>-cpuN)
+   24-Dec-2026  Ulli    SHOW CPU MP and HELP: MPIDLE (vax_cpu.c)
    24-Dec-2026  Ulli    T7/T8: a CPU process's stop shows the simulator's
                         stop message (Breakpoint, not "Error 2"); shared
                         segments of a simulator that was killed are removed
@@ -275,6 +276,7 @@ int32 (*mp_call)(int32 a, int32 b) = NULL;              /* model: MP_CALL in the
 extern CPU_CTX cpu_ctx[];
 extern t_bool cpu_mp_run[];
 extern int32 cur_cpu;
+extern int32 cpu_mp_idle;                               /* SET CPU MPIDLE (vax_cpu.c) */
 extern TLBENT cpu_stlb[KA_NUM][VA_TBSIZE], cpu_ptlb[KA_NUM][VA_TBSIZE];
 extern void cpu_start (int32 cpu, uint32 addr);
 extern void cpu_mp_save (void);
@@ -637,7 +639,8 @@ t_stat mp_show (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 static const char *stn[] = { "-", "running", "halted", "ended" };
 int32 n;
 
-fprintf (st, "MP=%s, MPWINDOW=%d", (mp_mode == MP_PROCESSES)? "PROCESSES": "TURNS", mp_window);
+fprintf (st, "MP=%s, MPWINDOW=%d, %s", (mp_mode == MP_PROCESSES)? "PROCESSES": "TURNS", mp_window,
+         cpu_mp_idle? "MPIDLE": "NOMPIDLE");
 if (mp_mode == MP_PROCESSES)
     fprintf (st, ", %d run(s) with CPU processes", mp_nruns);
 fprintf (st, "\n");
@@ -668,6 +671,12 @@ fprintf (st, "                                        100000)\n");
 fprintf (st, "   sim> SET CPU MPSTART=n:address       start halted secondary n at address\n");
 fprintf (st, "                                        (kernel, IPL 31, memory management\n");
 fprintf (st, "                                        off; for tests)\n");
+fprintf (st, "   sim> SET CPU MPIDLE                  MP=TURNS: an idle CPU's turn ends at\n");
+fprintf (st, "                                        once (SET CPU IDLE=... sees its idle\n");
+fprintf (st, "                                        loop); the host sleeps when all are\n");
+fprintf (st, "                                        idle (experimental)\n");
+fprintf (st, "   sim> SET CPU NOMPIDLE                every CPU takes its whole turn\n");
+fprintf (st, "                                        (default)\n");
 fprintf (st, "   sim> SHOW CPU MP                     mode, window and the CPU processes\n\n");
 fprintf (st, "With MP=PROCESSES guest memory is shared between the processes; byte\n");
 fprintf (st, "and word stores and the interlocked instructions are atomic.  A\n");

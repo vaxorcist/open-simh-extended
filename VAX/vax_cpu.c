@@ -25,6 +25,10 @@
 
    cpu          VAX central processor
 
+   24-Dec-26    Ulli    SET CPU MPIDLE|NOMPIDLE (MP=TURNS, default NOMPIDLE):
+                        an idle CPU's turn ends when the idle detection sees
+                        it; the host sleeps in CPU 0's idle turn when the
+                        other running CPUs' last turns ended idle too
    24-Dec-26    Ulli    SAVE/RESTORE: the other CPUs' registers (cpu_ctx)
                         and which of them run (cpu_mp_run), hidden MPCTX,
                         MPRUN (before: a restored SMP guest lost them)
@@ -362,6 +366,9 @@ t_bool cpu_mp_run[KA_NUM] = { TRUE };                   /* processor executes */
 int32 cpu_mp_quantum = 100;                             /* instructions per turn */
 int32 cpu_mp_qleft = 100;                               /* left in this turn */
 int32 cpu_mp_test = 0;                                  /* switch even to self */
+int32 cpu_mp_idle = 0;                                  /* SET CPU MPIDLE (TURNS) */
+t_bool cpu_mp_idlef[KA_NUM] = { FALSE };                /* its last turn ended in */
+                                                        /* VMS's idle loop */
 
 /* Park the running processor's state, load processor 'to'.  The caller
    splits/merges the condition codes and re-evaluates the derived state
@@ -503,6 +510,9 @@ t_stat cpu_ex (t_value *vptr, t_addr exta, UNIT *uptr, int32 sw);
 t_stat cpu_dep (t_value val, t_addr exta, UNIT *uptr, int32 sw);
 t_stat cpu_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 t_stat cpu_set_hist (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+#if defined (VAX_MP)
+t_stat cpu_set_mpidle (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+#endif
 t_stat cpu_show_hist (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat cpu_show_virt (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 t_stat cpu_set_idle (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
@@ -611,6 +621,7 @@ REG cpu_reg[] = {
     { DRDATAD (QUANTUM, cpu_mp_quantum, 16, "multiprocessor: instructions per turn") },
     { DRDATA (MPTEST, cpu_mp_test, 1), REG_HIDDEN },
     { DRDATAD (MPWINDOW, mp_window, 32, "multiprocessor: time window of the CPU processes (instructions)") },
+    { FLDATAD (MPIDLE, cpu_mp_idle, 0, "multiprocessor, MP=TURNS: an idle CPU's turn ends at once (SET CPU MPIDLE)") },
     { BRDATA (MPCTX, (int32 *) cpu_ctx, 16, 32, sizeof (cpu_ctx) / sizeof (int32)), REG_HRO },
     { BRDATA (MPRUN, cpu_mp_run, 2, 32, KA_NUM), REG_HRO }, /* the other CPUs' registers */
                                                         /* (all int32) and which of */
@@ -639,6 +650,10 @@ MTAB cpu_mod[] = {
       &mp_set_window, NULL, NULL, "multiprocessor: time window of the CPU processes" },
     { MTAB_XTD|MTAB_VDV|MTAB_NMO|MTAB_VALR, 0, NULL, "MPSTART=n:address",
       &mp_set_start, NULL, NULL, "multiprocessor: start halted secondary n (test aid)" },
+    { MTAB_XTD|MTAB_VDV, 1, NULL, "MPIDLE",
+      &cpu_set_mpidle, NULL, NULL, "multiprocessor, MP=TURNS: an idle CPU's turn ends at once" },
+    { MTAB_XTD|MTAB_VDV, 0, NULL, "NOMPIDLE",
+      &cpu_set_mpidle, NULL, NULL, "multiprocessor, MP=TURNS: every CPU takes its whole turn (default)" },
 #endif
     { 0 }
     };
@@ -916,6 +931,7 @@ for ( ;; ) {
         if ((nxt != cur_cpu) || cpu_mp_test) {          /* switch processors */
             PSL = PSL | cc;                             /* put PSL together */
             cpu_mp_switch (nxt);
+            cpu_mp_idlef[nxt] = FALSE;                  /* (MPIDLE: not idle yet) */
             cc = PSL & CC_MASK;                         /* split the new one */
             PSL = PSL & ~CC_MASK;
             set_map_reg ();                             /* its map registers */
@@ -3636,21 +3652,53 @@ return 0;                                               /* set new cc's */
 
 /* Idle before the next instruction */
 
+/* The idle detection found the running CPU in its guest's idle loop.
+   With several CPUs running the host may not sleep: another CPU may have
+   work.  SET CPU MPIDLE (MP=TURNS): the idle CPU's turn ends at once, so
+   the busy CPUs get the host thread; and when the other running CPUs'
+   last turns ended idle too, CPU 0's idle turn lets the host sleep until
+   the next event (CPU 0 takes most device interrupts; a secondary's
+   request waits at most for one round of turns). */
+
 void cpu_idle (void)
 {
 #if defined (VAX_MP)
+int32 n;
+t_bool others = FALSE, all_idle = TRUE;
+
 if (mp_atomic)                                          /* CPU processes run: the */
     return;                                             /* primary serves them */
-#endif
-#if defined (VAX_MP)
-int32 n;
-
-for (n = 1; n < KA_NUM; n++)                            /* a secondary runs: */
-    if (cpu_mp_run[n])                                  /* no host idling */
-        return;
+for (n = 0; n < KA_NUM; n++)
+    if ((n != cur_cpu) && cpu_mp_run[n]) {              /* another CPU runs */
+        others = TRUE;
+        if (!cpu_mp_idlef[n])
+            all_idle = FALSE;
+        }
+if (others) {
+    if (!cpu_mp_idle)                                   /* NOMPIDLE: no host idling, */
+        return;                                         /* the turn goes on */
+    cpu_mp_idlef[cur_cpu] = TRUE;                       /* MPIDLE: end its turn */
+    cpu_mp_qleft = 0;
+    if ((cur_cpu != 0) || !all_idle)                    /* host sleep: CPU 0, all */
+        return;                                         /* idle */
+    }
 #endif
 sim_idle (TMR_CLK, TRUE);
 }
+
+#if defined (VAX_MP)
+t_stat cpu_set_mpidle (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+int32 n;
+
+if (cptr != NULL)
+    return SCPE_ARG;
+cpu_mp_idle = val;
+for (n = 0; n < KA_NUM; n++)
+    cpu_mp_idlef[n] = FALSE;
+return SCPE_OK;
+}
+#endif
 
 /*
  * This sequence of instructions is a mix that mimics
