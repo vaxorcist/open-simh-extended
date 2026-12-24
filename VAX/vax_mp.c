@@ -40,6 +40,9 @@
                         START came in different runs, the secondaries
                         started with SP 0); debug output of a CPU process
                         to a file of its own (<debug file>-cpuN)
+   24-Dec-2026  Ulli    A CPU process's simulated time goes on from the
+                        primary's at the fork (debug time stamps, known
+                        issue 238)
    24-Dec-2026  Ulli    Step S4, the time window: each process counts its
                         instructions (icount); one that is more than
                         MPWINDOW instructions ahead of the slowest CPU in
@@ -687,6 +690,8 @@ static void mp_win_join (int32 n);
 
 static void mp_child_init (int32 n)
 {
+double t0, t1;
+
 mp_self = n;
 signal (SIGINT, SIG_IGN);                               /* Ctrl-E is the primary's */
 #if defined (SIGTSTP)
@@ -697,6 +702,7 @@ prctl (PR_SET_PDEATHSIG, SIGKILL);                      /* ends with the primary
 #endif
 if (getppid () != (pid_t) mp_ctl->ppid)                 /* primary already gone? */
     _exit (0);
+t0 = sim_gtime ();                                      /* the time at the fork */
 while (sim_clock_queue != QUEUE_LIST_END) {             /* no devices, no events: */
     UNIT *uptr = sim_clock_queue;                       /* unlink the copies (not */
                                                         /* sim_cancel: it would act */
@@ -704,7 +710,13 @@ while (sim_clock_queue != QUEUE_LIST_END) {             /* no devices, no events
     uptr->next = NULL;
     }
 AIO_INIT;                                               /* its own asynch queue lock */
-sim_interval = 1000000;
+t1 = sim_gtime ();                                      /* the empty queue's count */
+sim_interval = sim_interval + (int32) (t1 - t0);        /* (SCP's) was the primary's */
+                                                        /* old one: the next update */
+                                                        /* takes the jump back, so */
+                                                        /* its time goes on from */
+                                                        /* the fork (known issue */
+                                                        /* 238) */
 if (1) {
     int32 i, t;
 
