@@ -57,6 +57,9 @@
    22-Dec-2026  Ulli    Phase 8: VAX 6310-6340 (KA62B: XDEV revision 8002,
                         SYSTYPE <15:8> 2), registers MODEL and KA62B
    22-Dec-2026  Ulli    Phase 6: HELP CPU names the VAXBI and Unibus options
+   24-Dec-2026  Ulli    SAVE/RESTORE of every CPU's KA state (hidden C_
+                        registers): before, only CPU 0's was saved and a
+                        restored SMP VMS bug-checked (CPUSANITY)
    23-Dec-2026  Ulli    MP=PROCESSES (vax_mp.c, docs/SIMH_MP_processes_
                         design.md): the CPUs' own interrupt requests
                         (cpu_int_rp), MEMERR and the secondaries' ICCS are
@@ -425,6 +428,89 @@ REG ka_reg[] = {
     { HRDATAD (ADSK0,   ka62a[0].ssc.adsk[0], 32, "SSC address strobe 0 mask") },
     { HRDATAD (ADSM1,   ka62a[0].ssc.adsm[1], 32, "SSC address strobe 1 match (EEPROM base)") },
     { HRDATAD (ADSK1,   ka62a[0].ssc.adsk[1], 32, "SSC address strobe 1 mask") },
+    /* SAVE/RESTORE of every CPU (2026-12-24: before, only CPU 0's state was
+       saved, and a restored SMP VMS bug-checked with CPUSANITY): hidden */
+    { STRDATA (C_XDEV, ka62a[0].xn.xdev, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_XBER, ka62a[0].xn.xber, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_XFADR, ka62a[0].xn.xfadr, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_SBASE, ka62a[0].ssc.base, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_SCNF, ka62a[0].ssc.cnf, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_SBTO, ka62a[0].ssc.bto, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_SOTP, ka62a[0].ssc.otp, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_TCSR0, ka62a[0].ssc.tmr_csr[0], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_TIR0, ka62a[0].ssc.tmr_tir[0], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_TNIR0, ka62a[0].ssc.tmr_tnir[0], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_TIVR0, ka62a[0].ssc.tmr_tivr[0], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_TINST0, ka62a[0].ssc.tmr_inst[0], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_TTST0, ka62a[0].ssc.tmr_tstart[0], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_ADSM0, ka62a[0].ssc.adsm[0], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_ADSK0, ka62a[0].ssc.adsk[0], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_TCSR1, ka62a[0].ssc.tmr_csr[1], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_TIR1, ka62a[0].ssc.tmr_tir[1], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_TNIR1, ka62a[0].ssc.tmr_tnir[1], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_TIVR1, ka62a[0].ssc.tmr_tivr[1], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_TINST1, ka62a[0].ssc.tmr_inst[1], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_TTST1, ka62a[0].ssc.tmr_tstart[1], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_ADSM1, ka62a[0].ssc.adsm[1], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_ADSK1, ka62a[0].ssc.adsk[1], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CSR1, ka62a[0].csr1, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CSR2, ka62a[0].csr2, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_XGPR, ka62a[0].xgpr, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CADR, ka62a[0].cadr, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_MSER, ka62a[0].mser, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_SAVPC, ka62a[0].conpc, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_SAVPSL, ka62a[0].conpsl, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CREG, ka62a[0].creg, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_RCSR, ka62a[0].rcsr, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_ACCS, ka62a[0].accs, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_NSCSR, ka62a[0].nscsr, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_XCR0, ka62a[0].xcr0, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_XFAER, ka62a[0].xfaer, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_XBEER, ka62a[0].xbeer, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_DCSR, ka62a[0].dcsr, 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPR0, ka62a[0].cipr[0], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPR1, ka62a[0].cipr[1], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPR2, ka62a[0].cipr[2], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPR3, ka62a[0].cipr[3], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPR4, ka62a[0].cipr[4], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPR5, ka62a[0].cipr[5], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPR6, ka62a[0].cipr[6], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPR7, ka62a[0].cipr[7], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPR8, ka62a[0].cipr[8], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPR9, ka62a[0].cipr[9], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPRA, ka62a[0].cipr[10], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPRB, ka62a[0].cipr[11], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPRC, ka62a[0].cipr[12], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPRD, ka62a[0].cipr[13], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPRE, ka62a[0].cipr[14], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+    { STRDATA (C_CIPRF, ka62a[0].cipr[15], 16, 32, 0, KA_NUM, sizeof (KA_CTX), REG_HRO) },
+#if (KA_NUM > 0)
+    { BRDATA (C_TGST0, ka62a[0].ssc.tmr_gstart, 16, 64, SSC_NUM_TMR), REG_HRO },
+    { BRDATA (C_MAXMI0, ka62a[0].maxmi, 16, 32, KA65_MAXMI_SIZE >> 2), REG_HRO },
+#endif
+#if (KA_NUM > 1)
+    { BRDATA (C_TGST1, ka62a[1].ssc.tmr_gstart, 16, 64, SSC_NUM_TMR), REG_HRO },
+    { BRDATA (C_MAXMI1, ka62a[1].maxmi, 16, 32, KA65_MAXMI_SIZE >> 2), REG_HRO },
+#endif
+#if (KA_NUM > 2)
+    { BRDATA (C_TGST2, ka62a[2].ssc.tmr_gstart, 16, 64, SSC_NUM_TMR), REG_HRO },
+    { BRDATA (C_MAXMI2, ka62a[2].maxmi, 16, 32, KA65_MAXMI_SIZE >> 2), REG_HRO },
+#endif
+#if (KA_NUM > 3)
+    { BRDATA (C_TGST3, ka62a[3].ssc.tmr_gstart, 16, 64, SSC_NUM_TMR), REG_HRO },
+    { BRDATA (C_MAXMI3, ka62a[3].maxmi, 16, 32, KA65_MAXMI_SIZE >> 2), REG_HRO },
+#endif
+#if (KA_NUM > 4)
+    { BRDATA (C_TGST4, ka62a[4].ssc.tmr_gstart, 16, 64, SSC_NUM_TMR), REG_HRO },
+    { BRDATA (C_MAXMI4, ka62a[4].maxmi, 16, 32, KA65_MAXMI_SIZE >> 2), REG_HRO },
+#endif
+#if (KA_NUM > 5)
+    { BRDATA (C_TGST5, ka62a[5].ssc.tmr_gstart, 16, 64, SSC_NUM_TMR), REG_HRO },
+    { BRDATA (C_MAXMI5, ka62a[5].maxmi, 16, 32, KA65_MAXMI_SIZE >> 2), REG_HRO },
+#endif
+    { BRDATA (C_ICCS, ka_iccs, 16, 32, KA_NUM), REG_HRO },
+    { BRDATA (C_MEMERR, ka_memerr, 16, 32, KA_NUM), REG_HRO },
+    { BRDATA (C_INTREQ, (int32 *) cpu_int_req, 16, 32, KA_NUM * IPL_HLVL), REG_HRO },
     { NULL }
     };
 

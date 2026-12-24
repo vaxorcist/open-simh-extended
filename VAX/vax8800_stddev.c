@@ -32,6 +32,8 @@
    todr         time of year clock (kept by the console)
    tmr          interval timer
 
+   24-Dec-2026  Ulli    SAVE/RESTORE of the secondaries' console registers
+                        (hidden C_ registers of TMR1)
    23-Dec-2026  Ulli    MP=PROCESSES (vax_mp.c): the secondaries' console
                         interrupt flags through tti1_ip/tto1_ip (shared
                         between the CPU processes), their interval timers
@@ -1079,6 +1081,14 @@ REG tmr1_reg[] = {
     { BRDATAD (ICR,   tmr1_icr, 16, 32, KA_NUM, "interval count register, per CPU") },
     { BRDATAD (NICR, tmr1_nicr, 16, 32, KA_NUM, "next interval count register, per CPU") },
     { BRDATAD (INT,   tmr1_int, 16,  1, KA_NUM, "interrupt request, per CPU") },
+    /* SAVE/RESTORE of the secondaries' console registers (2026-12-24;
+       before: lost, a restored SMP VMS lost its secondaries): hidden */
+    { BRDATA (C_RX1Q, (int32 *) rx1_q, 16, 32, KA_NUM * 16), REG_HRO },
+    { BRDATA (C_RX1CNT, rx1_cnt, 16, 32, KA_NUM), REG_HRO },
+    { BRDATA (C_RX1CSR, rx1_csr, 16, 32, KA_NUM), REG_HRO },
+    { BRDATA (C_TTI1INT, tti1_int, 16, 32, KA_NUM), REG_HRO },
+    { BRDATA (C_TTO1CSR, tto1_csr, 16, 32, KA_NUM), REG_HRO },
+    { BRDATA (C_TTO1INT, tto1_int, 16, 32, KA_NUM), REG_HRO },
     { NULL }
     };
 

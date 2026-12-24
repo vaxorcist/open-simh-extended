@@ -40,6 +40,10 @@
                         START came in different runs, the secondaries
                         started with SP 0); debug output of a CPU process
                         to a file of its own (<debug file>-cpuN)
+   24-Dec-2026  Ulli    T7/T8: a CPU process's stop shows the simulator's
+                        stop message (Breakpoint, not "Error 2"); shared
+                        segments of a simulator that was killed are removed
+                        by the next one (mp_clean_stale)
    24-Dec-2026  Ulli    A CPU process's simulated time goes on from the
                         primary's at the fork (debug time stamps, known
                         issue 238)
@@ -135,6 +139,9 @@
 #include <sys/wait.h>
 #if defined (__linux__)
 #include <sys/prctl.h>
+#include <sys/mman.h>
+#include <dirent.h>
+#include <errno.h>
 #endif
 #endif
 
@@ -415,6 +422,36 @@ mp_ctl_shm = NULL;
 mp_ctl = NULL;
 }
 
+/* Segments a simulator left behind that was killed (SIGKILL: no atexit
+   handler): simh-vaxmp-<pid>-* of a process that no longer exists are
+   removed when this one first opens its own (Linux: /dev/shm) */
+
+static void mp_clean_stale (void)
+{
+#if defined (MP_HAVE_PROCESSES) && defined (__linux__)
+DIR *d = opendir ("/dev/shm");
+struct dirent *e;
+
+if (d == NULL)
+    return;
+while ((e = readdir (d)) != NULL) {
+    int pid;
+    char name[300];
+
+    if ((sscanf (e->d_name, "simh-vaxmp-%d-", &pid) != 1) || (pid <= 0) ||
+        (pid == (int) getpid ()))
+        continue;
+    if ((kill ((pid_t) pid, 0) == 0) || (errno != ESRCH))
+        continue;                                       /* still there */
+    snprintf (name, sizeof (name), "/%s", e->d_name);
+    if (shm_unlink (name) == 0)
+        sim_messagef (SCPE_OK, "MP: removed %s of a simulator (%d) that ended without its cleanup\n",
+                      e->d_name, pid);
+    }
+closedir (d);
+#endif
+}
+
 static t_stat mp_ctl_open (void)
 {
 char name[64];
@@ -423,6 +460,7 @@ t_stat r;
 
 if (mp_ctl != NULL)
     return SCPE_OK;
+mp_clean_stale ();
 snprintf (name, sizeof (name), "simh-vaxmp-%d-ctl", (int) getpid ());
 if ((r = sim_shmem_open (name, sizeof (MP_CTL), &mp_ctl_shm, &addr)) != SCPE_OK)
     return r;
@@ -584,6 +622,16 @@ return SCPE_OK;
 
 /* SHOW CPU MP */
 
+/* The text of a stop reason: the simulator's own (a breakpoint, HALT)
+   or SCP's */
+
+static const char *mp_reason_text (t_stat r)
+{
+if ((r > 0) && (r < SCPE_BASE) && (sim_stop_messages[r] != NULL))
+    return sim_stop_messages[r];
+return sim_error_text (r);
+}
+
 t_stat mp_show (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
 static const char *stn[] = { "-", "running", "halted", "ended" };
@@ -597,7 +645,7 @@ for (n = 1; n < KA_NUM; n++) {
     fprintf (st, "  CPU %d: %s", n, cpu_mp_run[n]? "running": "halted");
     if ((mp_mode == MP_PROCESSES) && (mp_ctl != NULL) && mp_ctl->pid[n])
         fprintf (st, ", last process %d (%s, %s)", (int) mp_ctl->pid[n],
-                 stn[mp_ctl->state[n] & 3], sim_error_text (mp_ctl->reason[n]));
+                 stn[mp_ctl->state[n] & 3], mp_reason_text (mp_ctl->reason[n]));
     if ((mp_mode == MP_PROCESSES) && (mp_ctl != NULL))
         fprintf (st, ", %u wait(s) at the time window", mp_ctl->wwaits[n]);
     fprintf (st, "\n");
@@ -927,7 +975,7 @@ if (mp_ctl->any_stop) {
     for (n = 1; n < KA_NUM; n++)
         if ((mp_ctl->state[n] == MP_ST_DONE) && (mp_ctl->reason[n] != SCPE_STOP)) {
             sim_printf ("\r\n%%SIM-INFO: CPU %d stopped: %s, PC=%08X\r\n", n,
-                        sim_error_text (mp_ctl->reason[n]), mp_ctl->stop_pc[n]);
+                        mp_reason_text (mp_ctl->reason[n]), mp_ctl->stop_pc[n]);
             return mp_ctl->reason[n];
             }
     return SCPE_STOP;
