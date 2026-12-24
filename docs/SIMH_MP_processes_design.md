@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v5, 2026-12-23 (v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
-# One host process per simulated CPU: design (v5)
+<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v6, 2026-12-24 (v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
+# One host process per simulated CPU: design (v6)
 
 **Status (v2, 2026-12-23):** approved by Ulli and Kyle ("Please start
 implementing this for all MP VAX models").  Sections 1-11 are v1 as
@@ -576,3 +576,43 @@ Commit `mp-processes` (this step), README v28; patch 44 v3.
 
 **Next:** the VAX 8300 (KA820), the KA66A, the time window (S4), the rest
 of S5, the VMS V4.7 tests (Ulli's V4.7 image is needed in the workspace).
+
+## 18. The VAX 8300, VMS V4.7, two core fixes (v6)
+
+Commit `mp-processes` 8a9ca34, `integration` 1bc1105 (README v29); patch 44 v4.
+
+**VAX 8300 (`vax820_*.c`), decided by Claude:** the KA1 takes only its own
+clock, IPINTR, console output and serial-line interrupts (as with
+MP=TURNS); those requests (`tmr_int`, `ipir`, `tto_int`, `slu_int`) and
+the KA1's ICCS/NICR are shared and changed with atomic operations
+(`MP_BSET`/`MP_BCLR`, a compare-and-swap loop for the KA1's ICCS, whose
+DON and ERR the primary's timer sets).  The KA1's process keeps its
+control store patches, CADR, cache marks, machine check flag, TXCS and
+console output unit.  The primary keeps the BIIC, boot RAM, EEPROM, PCSR
+(abort state for a machine check), the serial lines (vector through
+MP_CALL), RXCD, TODR, the timer's ICR and IPIR (it sets the target's
+IPINTR source in the BIIC).
+
+**Core:** the V and C bits an IPR sets (KA820 RXCD overflow) go back to
+the CPU process with the answer.
+
+**Two bugs found with the 8300 (known issues 239, 240):** a CPU process
+did not count simulated time, so no timer unit of a secondary ever ran
+in its process (also on the 8800 and 6000: no interval timer interrupts
+on the secondaries until now); and shared state was copied with a size
+rounded up to 8 bytes, which overwrote the next variable.  Earlier
+speed figures with MP=PROCESSES need repeating.
+
+**VMS V4.7** (Ulli's VMS047.R81 with his kits VMSMPN044 and VMSMPS044
+installed by VMSINSTAL from TQ, no login: tests/vax_mp/README.txt v4,
+v47/): START/CPU, the attached processor IDLE and EXECUTE, STOP/CPU,
+START/CPU, SHUTDOWN on the 8800 and 8300, both modes; with
+MP=PROCESSES both loops run at once (30 s CPU each after 30 s).
+
+**Speed (open):** on this 2-core host, with only CPU 0 running, the
+primary used 5-6 s of host CPU time for a DCL loop that cost 14-16 s
+with MP=TURNS (same instruction count); the cause is not found yet; it
+is not the raw instruction speed (a tight loop takes the same time).
+
+**Next:** the KA66A (VAX 6600), the time window (S4), the rest of S5,
+the speed question.

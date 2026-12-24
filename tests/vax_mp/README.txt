@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax_mp/README.txt  v3 (v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
+open-simh-extended/tests/vax_mp/README.txt  v4 (v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
 
 Tests of SET CPU MP=PROCESSES (docs/SIMH_MP_processes_design.md, branch
 mp-processes).  Disk paths are workspace copies of Ulli's VMS V5.5 disk:
@@ -69,3 +69,34 @@ files, console deposits kept across the end of a run; workspace host with
 
 Files: smp6p.ini v1 (tests/vax6000_phase5/smp.ini with the MP mode as the
 second argument), dbgfiles.ini v1.
+
+VMS V4.7 multiprocessing (2026-12-24, mp-processes 8a9ca34), v47/:
+Ulli's VMS047.R81 (RA81, VMS V4.7) has MP_8NN.MSKEXE and MP_8SS.MSKEXE but
+no MP_8NN.EXE/MP_8SS.EXE; his kits install them (workspace copies only):
+- i88.ini (vax8800, MODEL=8800): VMSINSTAL VMSMPN044 (8800 key, tape
+  BB-HP74A-BE) from TQ (MUA0) -> SYS$SYSTEM:MP_8NN.EXE;
+- i83.ini (vax8200, 8300): VMSINSTAL VMSMPS044 (8300 kit) from MUA0 ->
+  SYS$SYSTEM:MP_8SS.EXE.
+No login and no password: SYSBOOT SET/STARTUP OPA0:, then STARTUP.COM
+without its LOGOUT lines (SEARCH .../MATCH=NOR into MYSTART.COM), so the
+console session stays logged in after the startup.
+- m88.ini / m83.ini MODE: DEFINE/SYSTEM/EXECUTIVE_MODE MP SYS$SYSTEM:
+  MP_8NN.EXE (MP_8SS.EXE), START/CPU, SHOW CPU (IDLE), two DCL loops in
+  subprocesses, SHOW CPU (EXECUTE), SHOW SYSTEM twice, STOP/CPU, SHOW CPU
+  (DEVOFFLINE: V4.7's answer while it is stopped), START/CPU, SHOW CPU,
+  SHUTDOWN.
+Results (all with SHUTDOWN COMPLETE):
+- 8800 turns: IDLE, EXECUTE, DEVOFFLINE, EXECUTE; loops 51/51 s CPU.
+- 8800 processes: IDLE, EXECUTE, DEVOFFLINE, IDLE; loops 27/28 s CPU at
+  uptime 1:02, both finished before 1:22.
+- 8300 turns: IDLE, EXECUTE, DEVOFFLINE, EXECUTE; loops 50/50 s CPU.
+- 8300 processes: IDLE, EXECUTE, DEVOFFLINE, IDLE; loops 30/30 s CPU at
+  uptime 0:47 (both CPUs at once), the one on the attached processor
+  finished before 1:07.
+Before the fixes of 8a9ca34 the 8300's attached processor stayed in
+INITIALIZE (its console output never completed) and then got no clock
+interrupts: CPU processes did not count simulated time (known issue 239)
+and shared state was copied with a rounded size (known issue 240).
+After the fixes, repeated: T2 on 8200, 8840, 6460 exact; smp6p.ini 6240
+processes, 6460 processes, 6240 turns; s8840.ini processes: SHUTDOWN
+COMPLETE, all CPUs joined.
