@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v7, 2026-12-24 (v7: the VAX 6600 and step S4 (time window) done, section 19; v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
-# One host process per simulated CPU: design (v7)
+<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v8, 2026-12-24 (v8: debug time stamps (S5), the speed question answered, a proposal for MP=TURNS, section 20; v7: the VAX 6600 and step S4 (time window) done, section 19; v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
+# One host process per simulated CPU: design (v8)
 
 **Status (v2, 2026-12-23):** approved by Ulli and Kyle ("Please start
 implementing this for all MP VAX models").  Sections 1-11 are v1 as
@@ -663,3 +663,37 @@ CPUs join at once, SHUTDOWN COMPLETE); all other tests unchanged
 **Next:** the rest of S5 (debug time stamps, known issue 238), the speed
 question (section 18), T6 on Ulli's host (window sizes, a CPU process
 stopped with SIGSTOP), S9 (HELP, documentation, the default mode).
+
+## 20. Debug time stamps; the speed question (v8)
+
+Commit `mp-processes` a6177dc, `integration` f58f4f7; patch 44 v6.
+
+**Debug time stamps (S5, known issue 238, fixed):** a CPU process's
+simulated time now goes on from the primary's at the fork, so the time
+stamps of `<debug file>-cpuN` can be lined up with the primary's file
+(within one run; each run's CPU processes start again from the
+primary's time).
+
+**The speed question (section 18), answered:** the extra host CPU time
+of MP=TURNS is not slower instructions: with the same simulated time
+TURNS executed about twice as many instructions (gprof of a whole run:
+4.7 against 2.5 billion instruction fetches; a tight loop runs at the
+same speed in both modes).  The other CPUs execute too: VMS V5.5 does
+not halt a secondary at STOP/CPU (SHOW CPU MP after STOP/CPU/ALL: all
+three secondaries still running, at IPL 31), and an idle CPU runs VMS's
+idle loop.  With MP=TURNS one host thread runs all of them in turns of
+QUANTUM instructions, so a single busy job gets about 1/N of it; with
+MP=PROCESSES the busy CPU has a host core of its own.  This fits Ulli's
+8840 figures (TURNS 14 VUPs, TURNS with STOP/CPU/ALL 20, PROCESSES 45).
+Consequence for MP=PROCESSES: every secondary, idle or stopped, keeps a
+host core busy; more CPU processes than cores slow the busy ones down.
+
+**Proposal (for Ulli's decision, not done):** MP=TURNS could end the turn
+of a CPU at once when the idle detection (SET CPU IDLE=VMS) sees it in
+VMS's idle loop, and idle the host only when every running CPU is idle.
+A single job on an 8840 would then get nearly the whole host thread.
+It changes the reference mode's timing, so it waits for a decision.
+Stopped secondaries (IPL 31 loop) are not seen by the idle detection
+and would still take their turns.
+
+**Next:** the rest of S5 (breakpoints in CPU processes, T7/T8), S9.
