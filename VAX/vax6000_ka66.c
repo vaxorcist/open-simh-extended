@@ -25,6 +25,13 @@
 
    ka66         the KA66A's own registers (part of device KA)
 
+   24-Dec-2026  Ulli    MP=PROCESSES (vax_mp.c): ka66_mp_local (what a CPU
+                        process does itself in the private space),
+                        ka66_mp_setup (its NVAX IPRs, NCSR, ICR and P-cache
+                        tags go with its process; CEFADR/CEFSTS of a failed
+                        read the primary did come back with the machine
+                        check); the B-cache tags stay with each process for
+                        one run only
    22-Dec-2026  Ulli    First version (docs/VAX6000_plan.md section 19, phase 15)
 
    The KA66A (DEC: EK-660EA-TM-001, VAX 6000 Model 600 System Technical
@@ -503,6 +510,38 @@ Write (SP + 20, 0, L_LONG, WA);                         /* Q */
 Write (SP + 24, w6, L_LONG, WA);                        /* mode, opcode, VR */
 in_ie = 0;
 return cc;
+}
+
+/* MP=PROCESSES (vax_mp.c, docs/SIMH_MP_processes_design.md): in the
+   private space a CPU process does its NCSR, ROM, IPORT and IPR window
+   itself (an IPR the primary must do goes there through ReadIPR and
+   WriteIPR); the watch chip (one, the boot CPU's), OPORTs, UART, the RAMs,
+   the EEPROM and an address nobody answers are the primary's.
+   -1: not a KA66A address, 0: the primary's, 1: its own */
+
+int32 ka66_mp_local (uint32 pa, t_bool wr)
+{
+if ((pa >= K66_IPRSPC) && (pa < K66_IPRSPC_END))
+    return 1;
+if ((pa >= K66_NCSR) && (pa < K66_NCSR_END))
+    return 1;
+if (((pa >= K66_ROM) && (pa < K66_ROM_END)) ||
+    ((pa >= K66_ROM2) && (pa < K66_ROM2_END)))
+    return wr? 0: 1;                                    /* (a write times out) */
+if ((pa & ~3u) == K66_IPORT)
+    return 1;
+if ((pa >= K66_SSPACE) && (pa < K66_SSPACE_END))
+    return 0;
+return -1;
+}
+
+void ka66_mp_setup (void)
+{
+mp_register_state (ka66_ipr, sizeof (ka66_ipr[0]));
+mp_register_state_part (&ka66[0].ncsr, sizeof (KA66_CTX), sizeof (ka66[0].ncsr));
+mp_register_state_part (&ka66[0].icr_last, sizeof (KA66_CTX), sizeof (ka66[0].icr_last));
+mp_register_state_part (&ka66[0].pctag, sizeof (KA66_CTX), sizeof (ka66[0].pctag));
+mp_register_abort_state_cpu (&ka66_ipr[0][MT66_CEFADR], sizeof (ka66_ipr[0]), 2 * sizeof (uint32));
 }
 
 /* Reset of one CPU's KA66A registers (power-up values: all zero, the
