@@ -719,8 +719,10 @@ Commit `mp-processes` bc8082a, `integration` 31c70d5; patch 44 v7.
 - **T8:** a killed CPU process stops the run with a message (its
   progress in that run is lost); a killed primary takes its CPU
   processes with it, and the next simulator removes its shared segments.
-- **Single step:** STEP n counts the primary's instructions; the CPU
-  processes run meanwhile.  Not changed (design 7 proposed MP=TURNS for
+- **Single step:** STEP n counts the primary's instructions, as with
+  MP=TURNS; the CPU processes run meanwhile (tested: STEP 5 twice on a
+  6220 with CPU 1 running gives the same CPU 0 registers in both modes,
+  tests/vax_mp/t7/st.ini).  Not changed (design 7 proposed MP=TURNS for
   a step; MP=TURNS can simply be set for stepping).
 
 **Next:** S9: HELP and documentation, T5/T6/T10 on Ulli's host, and the
