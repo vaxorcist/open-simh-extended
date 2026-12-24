@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax_mp/README.txt  v6 (v6: T7/T8: t7/, results of mp-processes bc8082a; v5: VAX 6600 and the time window: smp66.ini, results of mp-processes e40ac46; v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
+open-simh-extended/tests/vax_mp/README.txt  v7 (v7: t7/bk.ini (known issue 244), v47/x83q*.ini v2 (DEPOSIT CPU QUANTUM), the case 243 analysis; v6: v6: T7/T8: t7/, results of mp-processes bc8082a; v5: VAX 6600 and the time window: smp66.ini, results of mp-processes e40ac46; v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
 
 Tests of SET CPU MP=PROCESSES (docs/SIMH_MP_processes_design.md, branch
 mp-processes).  Disk paths are workspace copies of Ulli's VMS V5.5 disk:
@@ -121,7 +121,9 @@ T7 and T8 (2026-12-24, mp-processes bc8082a), t7/:
 - bp.ini MODE (vax6000, 6220): a breakpoint only CPU 1 reaches.  TURNS:
   "stopped while KA1 was running: its PC=00030010", "Breakpoint";
   PROCESSES: "CPU 1 stopped: Breakpoint, PC=00030010", "Breakpoint"
-  (before the fix: "Error 2"); CONTINUE stops there again in both modes.
+  (before the fix: "Error 2"); CONTINUE stops there again in both modes
+  (in this loop that is right; but see bk.ini below: before mp-processes
+  1df8a90 it stopped again without CPU 1 moving at all, known issue 244).
 - k1.ini (the same without the breakpoint) with MP=PROCESSES, a CPU
   process killed with SIGKILL during the run: "%SIM-ERROR: the process of
   CPU 1 (pid) ended without handing over its state", "Internal error",
@@ -139,3 +141,17 @@ T7 and T8 (2026-12-24, mp-processes bc8082a), t7/:
   same.  sa83.ini / re83.ini (8300, VMS V4.7, KA1 started):
   PROCESSES->TURNS, TURNS->PROCESSES: SHOW CPU IDLE, STOP/CPU, START/CPU,
   SHOW CPU IDLE, SHUTDOWN COMPLETE.
+
+Known issues 243 and 244 (2026-12-24, mp-processes 1df8a90):
+- t7/bk.ini MODE (vax6000, 6220): CPU 1's breakpoint at 30002 with no
+  loop: the first stop is CPU 1's breakpoint, after CONTINUE the run ends
+  at CPU 0's HALT at 0001000B, in both modes (before the fix: the same
+  breakpoint again at every CONTINUE, CPU 1 never got past it).
+  bp.ini still stops again on the loop's next pass, both modes.
+- v47/x83c.ini (8300, two DCL loops, STOP/CPU) with MP=TURNS: the dead
+  process of case 243 in 4 of 10 runs with the default QUANTUM 100,
+  0 of 3 with DEPOSIT CPU QUANTUM 1 (both processes alive).  The cause
+  is in VMS V4.7's stop code (docs/SIMH_known_issues.md, case 243).
+  v47/x83q1.ini and x83q1000.ini v1 used SET CPU QUANTUM=n, which does
+  not exist: those runs had QUANTUM 100.  v2 uses DEPOSIT CPU QUANTUM.
+- T2 exact after the fix: 6460 (both modes), 8840, 8300.

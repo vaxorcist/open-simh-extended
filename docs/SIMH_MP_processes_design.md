@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v10, 2026-12-24 (v10: SET CPU MPIDLE for MP=TURNS, section 22; v9: S5 done: breakpoints, T7 SAVE/RESTORE, T8, section 21; v8: debug time stamps (S5), the speed question answered, a proposal for MP=TURNS, section 20; v7: the VAX 6600 and step S4 (time window) done, section 19; v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
+<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v11, 2026-12-24 (v11: section 23, a secondary's breakpoint and CONTINUE (known issue 244), VMS V4.7 STOP/CPU (known issue 243) and the question of prompt IPINTR delivery; v10: v10: SET CPU MPIDLE for MP=TURNS, section 22; v9: S5 done: breakpoints, T7 SAVE/RESTORE, T8, section 21; v8: debug time stamps (S5), the speed question answered, a proposal for MP=TURNS, section 20; v7: the VAX 6600 and step S4 (time window) done, section 19; v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
 # One host process per simulated CPU: design (v10)
 
 **Status (v2, 2026-12-23):** approved by Ulli and Kyle ("Please start
@@ -757,3 +757,35 @@ CPUs joined), VMS V4.7 8300 and 8800 (IDLE, EXECUTE, DEVOFFLINE,
 EXECUTE, SHUTDOWN COMPLETE; one 8800 run lost its place in the script
 and was repeated).  Known issue 243 (V4.7 STOP/CPU) also with MPIDLE,
 as without.
+
+## 23. A secondary's breakpoint; VMS V4.7 STOP/CPU (v11)
+
+Commit `mp-processes` 1df8a90; patch 44 v9.
+
+- **Breakpoints (known issue 244, fixed):** section 21 tested the stop at
+  a secondary's breakpoint, but not that CONTINUE gets past it.  It did
+  not: SCP passes a breakpoint only at the simulated time it fired at,
+  and that time runs with the primary, so the secondary stopped again at
+  once, in both modes.  A secondary that stopped the run at a breakpoint
+  now skips the test at its first instruction of the next run if it is
+  still at that PC (MP=PROCESSES: the primary records it from the CPU
+  process's stop reason and PC; the copies go with the next CPU
+  processes).  tests/vax_mp/t7/bk.ini.
+- **VMS V4.7 STOP/CPU (known issue 243, analysed):** the dead process is
+  a VMS V4.7 bug: its stop code does not wait for the attached processor
+  to save its process (the wait loop's test has the wrong sense) and
+  requeues a process whose saved context is stale.  The hardware nearly
+  always wins the race (the IPINTR arrives within about a microsecond);
+  MP=TURNS with 100-instruction turns loses it often (4 of 10 runs; with
+  QUANTUM 1: 0 of 3).
+- **Open question for Ulli and Kyle:** should an IPINTR reach its target
+  before the sender goes on?  MP=TURNS: end the sender's turn when it
+  writes an IPIR for another CPU, so the target runs next.  MP=PROCESSES:
+  the receiving CPU process looks at its IPINTR request at once (or the
+  sender waits, bounded, until the target has taken it).  Both would
+  bring the simulators closer to the hardware's timing for every guest;
+  the cost is extra turn switches (TURNS) or a shared-flag test per
+  instruction (PROCESSES), to be measured.
+
+**Next:** Ulli's decision on the IPINTR question; S9; T5/T6/T10 on
+Ulli's host; the default mode.
