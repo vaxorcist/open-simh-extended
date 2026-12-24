@@ -40,11 +40,20 @@
                         START came in different runs, the secondaries
                         started with SP 0); debug output of a CPU process
                         to a file of its own (<debug file>-cpuN)
+   24-Dec-2026  Ulli    Step S4, the time window: each process counts its
+                        instructions (icount); one that is more than
+                        MPWINDOW instructions ahead of the slowest CPU in
+                        the window waits, giving the host core to the one
+                        behind; halted CPUs and CPUs waiting for the
+                        primary are not in the window, and one that comes
+                        back starts at the slowest count; SET CPU
+                        MPWINDOW=0 switches it off; SHOW CPU MP gives the
+                        waits
    24-Dec-2026  Ulli    Shared state copied with its exact size (the size
                         rounded to 8 overwrote the next variable: the VAX
                         8300's KA1 ICCS was lost); MTPR/MFPR V and C bits of
                         an IPR the primary does are handed back (KA820
-                        RXCD); HELP: 8300 done
+                        RXCD); HELP: 8300 done; HELP: VAX 6600 done
    23-Dec-2026  Ulli    Step S3 and the shared part of S6-S8: the I/O
                         mailbox, shared interrupt flags (mp_share), timer
                         units of the secondaries (mp_register_unit), the
@@ -175,6 +184,11 @@ typedef struct {
     int32           note_pc[KA_NUM];
     int32           note_psl[KA_NUM];
     int32           unit_t[KA_NUM][MP_NUNIT];           /* timer units: time left */
+    volatile uint32 icount[KA_NUM];                     /* time window: instructions */
+    volatile int32  part[KA_NUM];                       /* in the window (running, */
+                                                        /* not waiting for the */
+                                                        /* primary) */
+    volatile uint32 wwaits[KA_NUM];                     /* waits at the window */
     uint8           pool[MP_POOL_SIZE];                 /* shared flags */
     uint8           st[KA_NUM][MP_STATE_SIZE];          /* the state */
     } MP_CTL;
@@ -581,8 +595,12 @@ for (n = 1; n < KA_NUM; n++) {
     if ((mp_mode == MP_PROCESSES) && (mp_ctl != NULL) && mp_ctl->pid[n])
         fprintf (st, ", last process %d (%s, %s)", (int) mp_ctl->pid[n],
                  stn[mp_ctl->state[n] & 3], sim_error_text (mp_ctl->reason[n]));
+    if ((mp_mode == MP_PROCESSES) && (mp_ctl != NULL))
+        fprintf (st, ", %u wait(s) at the time window", mp_ctl->wwaits[n]);
     fprintf (st, "\n");
     }
+if ((mp_mode == MP_PROCESSES) && (mp_ctl != NULL))
+    fprintf (st, "  CPU 0: %u wait(s) at the time window\n", mp_ctl->wwaits[0]);
 return SCPE_OK;
 }
 
@@ -609,9 +627,9 @@ fprintf (st, "RESTORE work as with MP=TURNS.  While CPU processes run this proce
 fprintf (st, "does not idle.  With SET DEBUG the debug output of CPU process n goes\n");
 fprintf (st, "to a file of its own: the debug file's name with -cpun added.  Done for\n");
 fprintf (st, "the VAX 8800 family (VMS V5.5 SMP, V4.7 multiprocessing), the VAX 8300\n");
-fprintf (st, "(VMS V4.7) and the VAX 6200-6500 (VMS V5.5 SMP); on the VAX 6600 a guest\n");
-fprintf (st, "that starts a secondary stops the simulator with a message.  Not yet:\n");
-fprintf (st, "the time window (MPWINDOW is kept, not used).\n");
+fprintf (st, "(VMS V4.7) and the VAX 6000 family (VMS V5.5 SMP).  The time window:\n");
+fprintf (st, "a CPU more than MPWINDOW instructions ahead of the slowest running CPU\n");
+fprintf (st, "waits for it (MPWINDOW=0: no window); SHOW CPU MP counts the waits.\n");
 fprintf (st, "More CPU processes than host cores work, but CPUs waiting for one\n");
 fprintf (st, "another then lose time (docs/SIMH_MP_processes_design.md).\n\n");
 }
@@ -665,6 +683,8 @@ __sync_lock_release (&mp_ctl->ilock);                   /* with a barrier */
 
 /* CPU process n: from the fork on it runs only CPU n */
 
+static void mp_win_join (int32 n);
+
 static void mp_child_init (int32 n)
 {
 mp_self = n;
@@ -702,6 +722,8 @@ if (sim_deb != NULL) {                                  /* debug output: to a fi
     }
 sim_log = NULL;
 mp_ctl->state[n] = cpu_mp_run[n]? MP_ST_RUN: MP_ST_HALT;
+if (cpu_mp_run[n])                                      /* in the time window */
+    mp_win_join (n);
 }
 
 #endif
@@ -764,6 +786,10 @@ if (sim_deb) {                                          /* debug output: each CP
                       KA_NUM - 1, nm);
         }
     }
+for (n = 0; n < KA_NUM; n++) {                          /* the time window */
+    mp_ctl->icount[n] = 0;
+    mp_ctl->part[n] = (n == 0);
+    }
 for (n = 1; n < KA_NUM; n++) {
     mp_ctl->state[n] = MP_ST_NONE;
     mp_ctl->reason[n] = 0;
@@ -790,6 +816,81 @@ return SCPE_OK;
 /* A stop request?  Primary: a CPU process stopped by itself (its reason),
    or ended without handing over.  CPU process: the primary asks. */
 
+/* Step S4, the time window (design section 6): no CPU gets more than
+   mp_window instructions ahead of the slowest CPU in the window.  A CPU
+   is in the window while it runs; it leaves it while it is halted, while
+   it waits for the primary's answer (its count stands still meanwhile,
+   through no fault of its own) and at the end of a run.  One that comes
+   back starts at the slowest count of the others, so the others do not
+   wait for it to make up what it missed. */
+
+extern int32 cpu_mp_quantum;
+
+static void mp_win_join (int32 n)
+{
+#if defined (MP_HAVE_PROCESSES)
+int32 i, found = 0;
+uint32 lo = 0;
+
+for (i = 0; i < KA_NUM; i++)
+    if ((i != n) && mp_ctl->part[i] &&
+        (!found || ((int32) (mp_ctl->icount[i] - lo) < 0))) {
+        lo = mp_ctl->icount[i];
+        found = 1;
+        }
+if (found && ((int32) (mp_ctl->icount[n] - lo) < 0))
+    mp_ctl->icount[n] = lo;
+__sync_synchronize ();
+mp_ctl->part[n] = 1;
+#endif
+}
+
+static void mp_win_wait (void)
+{
+#if defined (MP_HAVE_PROCESSES)
+int32 n = mp_self, i, spins = 0;
+t_bool counted = FALSE;
+
+if (mp_window <= 0)
+    return;
+for ( ;; ) {
+    int32 lag = 0;
+
+    for (i = 0; i < KA_NUM; i++)
+        if ((i != n) && mp_ctl->part[i]) {
+            int32 d = (int32) (mp_ctl->icount[n] - mp_ctl->icount[i]);
+            if (d > lag)
+                lag = d;
+            }
+    if (lag <= mp_window)
+        return;
+    if (!counted) {
+        mp_ctl->wwaits[n]++;
+        counted = TRUE;
+        }
+    if (n == 0) {                                       /* primary: still answer */
+        mp_serve ();                                    /* the mailboxes */
+        if (mp_ctl->any_stop)
+            return;
+        }
+    else {
+        if (mp_ctl->stop_req || mp_ctl->halt_req[n])    /* the end, a halt */
+            return;
+        }
+    if (++spins < 2000)                                 /* the core to the one */
+        sched_yield ();                                 /* behind */
+    else {
+        if ((n != 0) && (getppid () != (pid_t) mp_ctl->ppid))
+            _exit (0);
+        if (n == 0)                                     /* (now and then back to */
+            return;                                     /* the primary's checks) */
+        sim_os_ms_sleep (0);
+        spins = 1000;
+        }
+    }
+#endif
+}
+
 t_stat mp_poll (void)
 {
 #if defined (MP_HAVE_PROCESSES)
@@ -798,8 +899,13 @@ int32 n;
 
 if (!mp_atomic)
     return SCPE_OK;
-if (mp_self != 0)
+mp_ctl->icount[mp_self] += (uint32) cpu_mp_quantum;     /* the time window */
+if (mp_self != 0) {
+    if (mp_ctl->stop_req)
+        return SCPE_STOP;
+    mp_win_wait ();
     return mp_ctl->stop_req? SCPE_STOP: SCPE_OK;
+    }
 mp_serve ();                                            /* I/O of the CPU processes */
 for (n = 1; n < KA_NUM; n++)                            /* halts */
     mp_take_note (n);
@@ -831,6 +937,7 @@ if ((++cnt & 0x3FF) == 0) {                             /* now and then: a CPU *
                 }
         }
     }
+mp_win_wait ();                                         /* the time window */
 #endif
 return SCPE_OK;
 }
@@ -845,6 +952,7 @@ int32 n = mp_self, i;
 uint32 len = 0;
 
 MP_IUNLOCK;
+mp_ctl->part[n] = 0;                                    /* out of the time window */
 mp_ctl->stop_pc[n] = PC;
 for (i = 0; i < mp_nun; i++)                            /* its timer units: time left */
     if (mp_un[i].cpu == n)
@@ -876,12 +984,14 @@ void mp_child_halted (void)
 int32 n = mp_self, spins = 0;
 
 mp_ctl->state[n] = MP_ST_HALT;
+mp_ctl->part[n] = 0;                                    /* not in the time window */
 mp_ctl->halt_req[n] = 0;                                /* (already halted) */
 for ( ;; ) {
     if (mp_ctl->stop_req)
         mp_child_exit (SCPE_STOP);
     if (mp_ctl->start_req[n]) {                         /* the console starts it */
         mp_child_start_check ();
+        mp_win_join (n);                                /* (at the slowest count) */
         return;
         }
     if (++spins < 1000) {                               /* VMS waits for a started */
@@ -908,6 +1018,7 @@ int status;
 
 if ((mp_self != 0) || !mp_atomic)
     return reason;
+mp_ctl->part[0] = 0;                                    /* out of the time window */
 __sync_synchronize ();
 mp_ctl->stop_req = 1;
 for (waited = 0; ; waited++) {                          /* all handed over? */
@@ -1008,6 +1119,7 @@ mb->a = a;
 mb->val = val;
 mb->lnt = lnt;
 mb->ccvc = mxpr_cc_vc;                                  /* an IPR may set V (KA820 */
+mp_ctl->part[mp_self] = 0;                              /* out of the time window */
 __sync_synchronize ();                                  /* RXCD): both ways */
 mb->req = seq;
 while (mb->done != seq) {                               /* the primary serves it */
@@ -1019,6 +1131,7 @@ while (mb->done != seq) {                               /* the primary serves it
         }
     }
 __sync_synchronize ();
+mp_win_join (mp_self);                                  /* back in the window */
 if (mb->abortval) {                                     /* failed: abort here */
     int32 i;
     size_t off = 0;

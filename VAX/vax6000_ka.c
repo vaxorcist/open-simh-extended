@@ -70,7 +70,7 @@
                         secondary go to the primary; a secondary's SSC
                         timers, SSC, CSR1, CADR, MSER and KA64A/KA65A
                         registers stay with its process; the KA66A (6600)
-                        not yet
+                        too (24-Dec-2026, ka66_mp_local, ka66_mp_setup)
    22-Dec-2026  Ulli    VAX 6220-6240 (phase 5): up to four KA62As (VAX_MP,
                         one KA_CTX each, KA_CUR the running one), each with
                         its own interrupt requests, SSC timers and ICCS (CPUs
@@ -292,6 +292,8 @@ extern t_bool ka66_priv_wr (uint32 pa, int32 val, int32 lnt);
 extern void ka66_bus_err (uint32 pa, t_bool wr);
 extern int32 ka66_mchk (int32 p1, int32 p2, int32 opc, int32 cc, int32 delta);
 extern void ka66_reset (int32 c);
+extern int32 ka66_mp_local (uint32 pa, t_bool wr);
+extern void ka66_mp_setup (void);
 extern uint32 ka66_ipr[KA_NUM][256];                    /* vax6000_ka66.c */
 extern t_bool con_vmb_old_sid (void);                   /* vax6000_con.c */
 extern t_bool con_vmb_old_rcsr (void);
@@ -1781,6 +1783,15 @@ t_bool wr = (op >= MP_WIO);
 
 if ((pa < 0x20000000) || (pa >= PRIVEND))               /* XMI: the primary */
     return 0;
+if (sys_ka66a) {                                        /* KA66A: its own map */
+    int32 r = ka66_mp_local (pa, wr);
+
+    if (r >= 0)
+        return r;
+    if (wr && ((pa - IPIVBASE) < IVSIZE))               /* IP IVINTR: the shared */
+        return 1;                                       /* requests */
+    return 0;                                           /* EEPROM, WE IVINTR, a */
+    }                                                   /* timeout: the primary */
 if ((pa - CSR1BASE) < CSR1SIZE)                         /* CSR1 */
     return 1;
 if (((pa - ROMBASE) < ROMSIZE) || ((pa - ROMBASE2) < ROMSIZE))
@@ -1831,7 +1842,9 @@ static void ka_mp_setup (void)
 {
 int32 c;
 
-mp_model_ok = !sys_ka66a;                               /* (KA66A: not yet) */
+mp_model_ok = 1;
+if (sys_ka66a)                                          /* KA66A: NVAX IPRs, NCSR */
+    ka66_mp_setup ();
 mp_io_local = &ka_mp_local;
 mp_publish = &ka_mp_publish;
 mp_call = &ka_mp_call;
@@ -1929,10 +1942,10 @@ fprintf (st, "6420-6460 at XMI nodes 2-6;\n");
 fprintf (st, "VMS starts them through the console communications area:\n\n");
 fprintf (st, "   sim> SHOW KA CPUS                   each CPU: running or console mode\n");
 fprintf (st, "   sim> SHOW KA                        the model, and each unit's SSC timer\n\n");
-fprintf (st, "With SET CPU MP=PROCESSES (HELP CPU) each secondary of the 6200-6500\n");
+fprintf (st, "With SET CPU MP=PROCESSES (HELP CPU) each secondary of the 6200-6600\n");
 fprintf (st, "runs in a host process of its own, with its SSC timers, CADR, MSER, cache\n");
 fprintf (st, "and FV64A; the console, TODR, EEPROM, battery RAM and the XMI stay with\n");
-fprintf (st, "this process.  The 6600 (KA66A) does not do that yet.\n\n");
+fprintf (st, "this process; the 6600's watch chip, UART and RAMs too.\n\n");
 fprintf (st, "SYSTYPE (2004 0004) gives the system type (<31:24> 02, the KA62A/B), the\n");
 fprintf (st, "console revision (<23:16>), the series (<15:8>: 1 the 6000-200, 2 the\n");
 fprintf (st, "6000-300; SET CPU MODEL sets it) and the license ID (<7:0>: 1 VAX,\n");
