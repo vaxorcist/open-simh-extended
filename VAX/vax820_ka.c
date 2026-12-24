@@ -27,6 +27,16 @@
 
    ka0, ka1         KA820 CPU
 
+   24-Dec-26    Ulli    MP=PROCESSES (vax_mp.c, docs/SIMH_MP_processes_
+                        design.md, step S8): the KA1 runs in a host process
+                        of its own; the interrupt requests between the
+                        processors (clock, IPINTR, console output, serial
+                        lines) are shared and changed atomically; its
+                        control store patches, CADR, cache marks, machine
+                        check flag, console output registers and unit stay
+                        with its process; its BIIC, boot RAM, EEPROM, PCSR,
+                        serial lines, RXCD, TODR and the timer's ICR are the
+                        primary's (ka_mp_setup)
    02-Dec-26    Ulli    For the VAX Diagnostic Supervisor (EVSBA, EBKAX):
                         boot RAM (2009 0000) and EEPROM (2009 8000) of each
                         KA820 (before: machine check), EEPROM defaults from
@@ -134,7 +144,6 @@ uint32 ka_pcsr[KA_NUM];
 
 extern int32 rxcd_int;
 extern int32 fl_int;                                    /* RCX50 RX IRQ (vax820_stddev.c) */
-extern int32 ipir;
 #if defined (VAX_MP)
 extern int32 cur_cpu;
 #else
@@ -142,6 +151,7 @@ int32 cur_cpu;
 #endif
 
 t_stat ka_reset (DEVICE *dptr);
+void ka_mp_setup (void);
 t_stat ka_rdreg (int32 *val, int32 pa, int32 mode);
 t_stat ka_wrreg (int32 val, int32 pa, int32 mode);
 t_stat ka_svc (UNIT *uptr);
@@ -690,6 +700,7 @@ ka_pcsr[0] = PCSR_CONEN | PCSR_ENAPT | PCSR_STPASS | PCSR_RUN;
 ka_pcsr[1] = PCSR_RSTH | PCSR_LCON | PCSR_CONEN | PCSR_ENAPT | PCSR_STPASS | PCSR_RUN;
 sim_cancel (&ka0_unit);
 sim_cancel (&ka1_unit);
+ka_mp_setup ();                                         /* MP=PROCESSES */
 return SCPE_OK;
 }
 
@@ -849,7 +860,7 @@ ka_cache_upd ();                                        /* (WWPE, WWPO) */
 if (val & PCSR_CONCLR)
     rxcd_int = 0;
 if (val & PCSR_IPCLR)
-    ipir &= ~(1u << cur_cpu);
+    MP_BCLR (ipir, 1u << cur_cpu);
 if ((val & PCSR_RXCLR) && (cur_cpu == 0))               /* clear RX IRQ */
     fl_int = 0;
 if (val & PCSR_CRDCLR) {                                /* clear CRD interrupt */
@@ -1111,9 +1122,11 @@ typedef struct {
     } SLU_LINE;
 
 SLU_LINE slu_ln[KA_NUM][SLU_LINES];
-int32 slu_int[KA_NUM] = { 0 };                          /* requests: bit 2n
+int32 slu_int_h[KA_NUM] = { 0 };                        /* requests: bit 2n
                                                            rx of unit n+1,
                                                            bit 2n+1 its tx */
+int32 *slu_int_p = slu_int_h;                           /* (used as slu_int: */
+                                                        /* vax820_defs.h) */
 
 t_stat slu_svc (UNIT *uptr);
 t_stat slu_poll_svc (UNIT *uptr);
@@ -1140,8 +1153,8 @@ UNIT slu_unit[1 + KA_NUM * SLU_LINES] = {
 
 REG slu_reg[] = {
     { BRDATAD (RXCS, &slu_ln[0][0].rxcs, 16, 16, sizeof (slu_ln) / sizeof (int32), "line state (8 words per line)"), REG_HRO },
-    { HRDATAD (INT0, slu_int[0], 6, "interrupt requests of KA0's lines") },
-    { HRDATAD (INT1, slu_int[1], 6, "interrupt requests of KA1's lines") },
+    { HRDATAD (INT0, slu_int_h[0], 6, "interrupt requests of KA0's lines") },
+    { HRDATAD (INT1, slu_int_h[1], 6, "interrupt requests of KA1's lines") },
     { NULL }
     };
 
@@ -1603,7 +1616,7 @@ for (c = 0; c < KA_NUM; c++) {
         continue;
         }
     ka_biic[c].isrc |= 1u << (16 + src);                /* source */
-    ipir |= (1 << c);
+    MP_BSET (ipir, 1 << c);
     }
 }
 
@@ -1639,6 +1652,42 @@ static struct {
     uint32      bytes;                                  /* bytes with bad parity */
     } ka_cbad[KA_NUM][KA_CBAD_MAX];
 static int32 ka_ncbad[KA_NUM] = { 0 };
+
+/* MP=PROCESSES (vax_mp.c): what the KA1's process keeps, what both
+   processes share, and what the primary does for it */
+
+static int32 ka_mp_call (int32 a, int32 b)              /* primary: the vector of */
+{                                                       /* a KA1 serial-line unit */
+return slu_vector ();                                   /* (cur_cpu = 1) */
+}
+
+void ka_mp_setup (void)
+{
+extern int32 slu_int_h[KA_NUM], tmr_int_h, tto_int_h, ipir_h, tmr1_iccs_h;
+extern uint32 tmr1_nicr_h;
+extern int32 tto_csr[KA_NUM], mchk_flag[KA_NUM];
+extern UNIT tto_unit[];
+
+mp_model_ok = 1;
+mp_call = &ka_mp_call;
+mp_share ((void **) &slu_int_p, slu_int_h, sizeof (slu_int_h));
+mp_share ((void **) &tmr_int_p, &tmr_int_h, sizeof (tmr_int_h));
+mp_share ((void **) &tto_int_p, &tto_int_h, sizeof (tto_int_h));
+mp_share ((void **) &ipir_p, &ipir_h, sizeof (ipir_h));
+mp_share ((void **) &tmr1_iccs_p, &tmr1_iccs_h, sizeof (tmr1_iccs_h));
+mp_share ((void **) &tmr1_nicr_p, &tmr1_nicr_h, sizeof (tmr1_nicr_h));
+mp_register_unit (&tto_unit[1], 1);                     /* its console output */
+mp_register_state (tto_csr, sizeof (tto_csr[0]));
+mp_register_state (mchk_flag, sizeof (mchk_flag[0]));
+mp_register_state (ka_cadr, sizeof (ka_cadr[0]));
+mp_register_state (ka_cbad, sizeof (ka_cbad[0]));
+mp_register_state (ka_ncbad, sizeof (ka_ncbad[0]));
+mp_register_state (wcs_ram, sizeof (wcs_ram[0]));
+mp_register_state (wcs_cam, sizeof (wcs_cam[0]));
+mp_register_state (wcs_wcsa, sizeof (wcs_wcsa[0]));
+mp_register_state (wcs_hi, sizeof (wcs_hi[0]));
+mp_register_abort_state_cpu (&ka_pcsr[0], sizeof (ka_pcsr[0]), sizeof (ka_pcsr[0]));
+}
 
 extern int32 mctl_ecc_diag;
 

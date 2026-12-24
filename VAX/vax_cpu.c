@@ -25,6 +25,12 @@
 
    cpu          VAX central processor
 
+   24-Dec-26    Ulli    MP=PROCESSES: a CPU process counts its own
+                        instructions as simulated time (before: only CPU 0
+                        did, so the timer units of a secondary never ran in
+                        its process: no interval timer interrupts on the
+                        8800's and 6000's secondaries, the 8300's KA1 waited
+                        for its console output forever)
    23-Dec-26    Ulli    VAX_MP: SET CPU MP=TURNS|PROCESSES, MPWINDOW, MPSTART,
                         SHOW CPU MP (vax_mp.c); with MP=PROCESSES the
                         secondaries run in host processes of their own:
@@ -982,9 +988,12 @@ for ( ;; ) {
         }
 
 #if defined (VAX_MP)
-    if (cur_cpu == 0)                                   /* simulated time runs with */
+    if ((cur_cpu == 0) || (mp_self != 0))               /* simulated time runs with */
 #endif                                                  /* the primary's instructions */
     sim_interval = sim_interval - (1 + (extra_bytes>>cpu_str_shift));/* count instr */
+                                                        /* (MP=PROCESSES: a CPU */
+                                                        /* process's with its own, */
+                                                        /* for its timer units) */
     extra_bytes = 0;                                    /* digest string count */
     GET_ISTR (opc, L_BYTE);                             /* get opcode */
     if (opc == 0xFD) {                                  /* 2 byte op? */
