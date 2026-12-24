@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax_mp/README.txt  v8 (v8: v47/x83cs.ini, the results of mp-processes 2e1bc68 (IPIs at once, known issues 243, 245, 246); v7: t7/bk.ini (known issue 244), v47/x83q*.ini v2 (DEPOSIT CPU QUANTUM), the case 243 analysis; v6: v6: T7/T8: t7/, results of mp-processes bc8082a; v5: VAX 6600 and the time window: smp66.ini, results of mp-processes e40ac46; v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
+open-simh-extended/tests/vax_mp/README.txt  v9 (v9: mpvups/ (MPVUPS.COM, aggregate VUPs of a multiprocessor VAX); v8: v47/x83cs.ini, the results of mp-processes 2e1bc68 (IPIs at once, known issues 243, 245, 246); v7: t7/bk.ini (known issue 244), v47/x83q*.ini v2 (DEPOSIT CPU QUANTUM), the case 243 analysis; v6: v6: T7/T8: t7/, results of mp-processes bc8082a; v5: VAX 6600 and the time window: smp66.ini, results of mp-processes e40ac46; v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
 
 Tests of SET CPU MP=PROCESSES (docs/SIMH_MP_processes_design.md, branch
 mp-processes).  Disk paths are workspace copies of Ulli's VMS V5.5 disk:
@@ -175,3 +175,7 @@ known issues 243, 245, 246):
 - T2 exact (6460 both modes, 8840, 8300); t7/bk.ini both modes.
 - vup8.ini turns|processes all 20000 nompidle, build before and after:
   see known issue 243 (no difference beyond the host's noise).
+
+mpvups/ (2026-12-24): MPVUPS.COM, the aggregate integer CPU power of a
+multiprocessor VAX in VUPs (VUPOMETER's loop in one subprocess per CPU),
+its test scripts and results: mpvups/README.txt.
