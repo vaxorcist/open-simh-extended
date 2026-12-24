@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v6, 2026-12-24 (v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
-# One host process per simulated CPU: design (v6)
+<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v7, 2026-12-24 (v7: the VAX 6600 and step S4 (time window) done, section 19; v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
+# One host process per simulated CPU: design (v7)
 
 **Status (v2, 2026-12-23):** approved by Ulli and Kyle ("Please start
 implementing this for all MP VAX models").  Sections 1-11 are v1 as
@@ -617,3 +617,49 @@ is not the raw instruction speed (a tight loop takes the same time).
 
 **Next:** the KA66A (VAX 6600), the time window (S4), the rest of S5,
 the speed question.
+
+## 19. The VAX 6600 and the time window (v7)
+
+Commit `mp-processes` e40ac46, `integration` 6605c94 (README v30); patch
+44 v5.
+
+**VAX 6600 (KA66A), decided by Claude:** in the private space a CPU
+process does its NCSR, ROM, IPORT and IPR window itself (IPRs the
+primary must do go there through ReadIPR/WriteIPR as on the other
+models); the watch chip (one, the boot CPU's), the OPORTs, UART, the
+RAMs of the system support space, the EEPROM and an address nobody
+answers are the primary's.  The NVAX IPRs, NCSR, ICR base and P-cache
+tags go with the CPU process; CEFADR/CEFSTS, which a failed read the
+primary did sets, come back as abort state.  The B-cache tags (256 KB per
+CPU, too big for the hand-over area) stay with the CPU process for one
+run only: VMS writes them to initialize the caches.
+
+**The time window (step S4, section 6 as designed, with these
+decisions):**
+1. The counts are kept at the turn ends (every QUANTUM instructions, in
+   `mp_poll`), in the control block, one per CPU, wrapping 32-bit
+   numbers compared by their difference.
+2. A CPU is in the window while it runs.  It is out of it while halted,
+   while it waits for the primary's answer to an I/O access (its count
+   stands still through no fault of its own), and at the end of a run.
+   One that comes back starts at the slowest count of the others, so no
+   one waits for it to make up time it could not run.
+3. A CPU more than MPWINDOW instructions ahead of the slowest CPU in the
+   window yields its host core (sched_yield, then 0 ms sleeps) until the
+   slowest one is within the window.  The primary goes on serving the
+   mailboxes while it waits, and returns to its own checks now and then;
+   a CPU process stops waiting at a stop or halt request.
+4. Idle CPUs are not treated specially: VMS's idle loop runs in a CPU
+   process (the primary does not idle while CPU processes run), so an
+   idle CPU's count goes on.
+5. Default 100000 (section 14, M-4); MPWINDOW=0 switches it off; SHOW CPU
+   MP counts the waits per CPU.
+
+**Result:** the 6660 with six CPU processes on two host cores
+bug-checked with CPUSPINWAIT without the window and runs with it (all
+CPUs join at once, SHUTDOWN COMPLETE); all other tests unchanged
+(tests/vax_mp/README.txt v5).
+
+**Next:** the rest of S5 (debug time stamps, known issue 238), the speed
+question (section 18), T6 on Ulli's host (window sizes, a CPU process
+stopped with SIGSTOP), S9 (HELP, documentation, the default mode).

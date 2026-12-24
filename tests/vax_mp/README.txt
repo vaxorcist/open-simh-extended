@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax_mp/README.txt  v4 (v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
+open-simh-extended/tests/vax_mp/README.txt  v5 (v5: VAX 6600 and the time window: smp66.ini, results of mp-processes e40ac46; v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
 
 Tests of SET CPU MP=PROCESSES (docs/SIMH_MP_processes_design.md, branch
 mp-processes).  Disk paths are workspace copies of Ulli's VMS V5.5 disk:
@@ -100,3 +100,19 @@ and shared state was copied with a rounded size (known issue 240).
 After the fixes, repeated: T2 on 8200, 8840, 6460 exact; smp6p.ini 6240
 processes, 6460 processes, 6240 turns; s8840.ini processes: SHUTDOWN
 COMPLETE, all CPUs joined.
+
+VAX 6600 and the time window (2026-12-24, mp-processes e40ac46; host here:
+2 cores):
+smp66.ini MODEL DISK LAST VMB MODE (tests/vax6000_500_600/smp.ini with
+"set cpu mp=%5"; the 6600 needs VMS's VMB.EXE).
+- Before the window (KA66A done, no window): 6620 processes and 6660
+  turns: SHUTDOWN COMPLETE; 6660 processes: FATAL BUG CHECK CPUSPINWAIT
+  on CPU 02 during the wait after STOP/START CPU 6 (six CPU processes on
+  two host cores: a CPU spun until its spinwait limit while the lock
+  holder's process was descheduled).
+- With the window (MPWINDOW=100000): 6660 processes, 6640 processes: all
+  CPUs joined (on the 6660 all six before the first SHOW CPU), SHUTDOWN
+  COMPLETE; smp6p.ini 6460 processes, s8840.ini processes: SHUTDOWN
+  COMPLETE; v47/m83.ini and m88.ini processes: IDLE, EXECUTE, DEVOFFLINE,
+  then IDLE (8300) / EXECUTE (8800), SHUTDOWN COMPLETE; T2 6460 exact
+  (SHOW CPU MP: 91-315 waits per CPU process, 15 for CPU 0).
