@@ -469,8 +469,22 @@ extern int32 (*cpu_int_rp)[IPL_HLVL];                   /* (used through this po
                                                         /* (VMS spin wait counts) */
 #define STD_NO_DIB_VEC                                  /* the KA62A returns the console */
                                                         /* and clock vectors itself */
-#define STD_SET_INT(dv) cpu_int_rp[0][IPL_##dv] = cpu_int_rp[0][IPL_##dv] | (INT_##dv)
-#define STD_CLR_INT(dv) cpu_int_rp[0][IPL_##dv] = cpu_int_rp[0][IPL_##dv] & ~(INT_##dv)
+/* A CPU's request word of a level is changed by several processes with
+   MP=PROCESSES (an IP IVINTR from another CPU, CPU 0's clock tick for a
+   secondary, the CPU itself taking a request): atomically then (known
+   issue 245) */
+
+#if defined (__GCC_HAVE_SYNC_COMPARE_AND_SWAP_4)
+#define KA_ISET(c,l,b)  do { if (mp_atomic) __sync_fetch_and_or (&cpu_int_rp[c][l], (b)); \
+                             else cpu_int_rp[c][l] = cpu_int_rp[c][l] | (b); } while (0)
+#define KA_ICLR(c,l,b)  do { if (mp_atomic) __sync_fetch_and_and (&cpu_int_rp[c][l], ~(b)); \
+                             else cpu_int_rp[c][l] = cpu_int_rp[c][l] & ~(b); } while (0)
+#else
+#define KA_ISET(c,l,b)  cpu_int_rp[c][l] = cpu_int_rp[c][l] | (b)
+#define KA_ICLR(c,l,b)  cpu_int_rp[c][l] = cpu_int_rp[c][l] & ~(b)
+#endif
+#define STD_SET_INT(dv) KA_ISET (0, IPL_##dv, INT_##dv)
+#define STD_CLR_INT(dv) KA_ICLR (0, IPL_##dv, INT_##dv)
 #define STD_CLK_TICK()  ka_clk_tick ()                  /* the other CPUs' interval */
 void ka_clk_tick (void);                                /* timers, the consoles' poll */
 

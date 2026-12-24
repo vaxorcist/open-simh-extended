@@ -1645,8 +1645,9 @@ for (c = 0; c < KA_NUM; c++) {
         }
     ka_biic[c].isrc |= 1u << (16 + src);                /* source */
     MP_BSET (ipir, 1 << c);
-    }
-}
+    cpu_mp_ipi (c);                                     /* delivered at once */
+    }                                                   /* (vax_cpu.c, known */
+}                                                       /* issue 243) */
 
 /* The KA820 cache as software sees it (KA820 TM appendix F: CADR, CACHEX;
    appendix E: PCntl CSR WWPE <23>, WWPO <15>).  SIMH keeps no cache

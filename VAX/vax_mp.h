@@ -67,6 +67,22 @@ extern int32 mp_ilock_held;                             /* this process holds th
                                                            interlock of the
                                                            interlocked instructions */
 
+#define MP_IPI_STRIDE   16                              /* uint32s per CPU in mp_ipi_seq */
+#define MP_IPI_GRACE    20                              /* instructions of the target
+                                                           before it acknowledges */
+#define MP_IPI_WAIT     10                              /* ms a sender waits at most */
+extern volatile uint32 *mp_ipi_seq;                     /* IPIs sent to CPU n (a count,
+                                                           [n * MP_IPI_STRIDE]) */
+extern uint32 mp_ipi_seen;                              /* this process: the last seen */
+extern int32 mp_ipi_grace;                              /* instructions until its ack */
+extern uint32 mp_ipi_timeouts;                          /* sender waits that timed out */
+void mp_ipi_post (int32 n);                             /* count an IPI to CPU n, wait
+                                                           for its acknowledgement */
+void mp_ipi_ack (void);                                 /* acknowledge what was seen */
+void cpu_mp_ipi (int32 target);                         /* a model: this CPU sent an
+                                                           IPI to CPU target
+                                                           (vax_cpu.c) */
+
 t_stat mp_set_mode (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 t_stat mp_set_window (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 t_stat mp_set_start (UNIT *uptr, int32 val, CONST char *cptr, void *desc);

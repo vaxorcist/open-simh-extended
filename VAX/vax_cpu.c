@@ -377,6 +377,32 @@ t_bool cpu_mp_idlef[KA_NUM] = { FALSE };                /* its last turn ended i
    at once at the same breakpoint.  The CPU's first instruction of the
    next run is not tested when it is at that PC. */
 
+/* Prompt interprocessor interrupts (known issue 243, Ulli 2026-12-24):
+   on the hardware an IPI reaches its target within about a microsecond.
+   A model calls cpu_mp_ipi when the running CPU sends one to another CPU
+   (KA820 IPIR, VAX 8800 INOP/NBW, VAX 6000 IP IVINTR).  MP=TURNS: the
+   sender's turn ends after the instruction and the target runs next, so
+   it takes the interrupt before the sender goes on.  MP=PROCESSES: the
+   target's process sees the count change at its next instruction
+   (mp_ipi_post, vax_mp.c) and re-evaluates its interrupts. */
+
+int32 cpu_mp_want = -1;                                 /* MP=TURNS: the next turn's */
+                                                        /* CPU (-1: the usual order) */
+
+void cpu_mp_ipi (int32 target)
+{
+if ((target < 0) || (target >= KA_NUM))
+    return;
+if (mp_atomic) {                                        /* MP=PROCESSES */
+    mp_ipi_post (target);
+    return;
+    }
+if ((target == cur_cpu) || !cpu_mp_run[target])         /* MP=TURNS: itself, or a */
+    return;                                             /* halted CPU: nothing */
+cpu_mp_want = target;                                   /* its turn next, after */
+cpu_mp_qleft = 0;                                       /* this instruction */
+}
+
 int32 cpu_mp_bkany = 0;                                 /* any CPU below set */
 t_bool cpu_mp_bkskip[KA_NUM] = { FALSE };               /* stopped at a breakpoint */
 uint32 cpu_mp_bkpc[KA_NUM] = { 0 };                     /* at this PC */
@@ -433,6 +459,12 @@ int32 i, n;
 
 if (mp_atomic)                                          /* MP=PROCESSES: each process */
     return cur_cpu;                                     /* runs its own CPU */
+if (cpu_mp_want >= 0) {                                 /* an IPI's target first */
+    n = cpu_mp_want;
+    cpu_mp_want = -1;
+    if (cpu_mp_run[n])
+        return n;
+    }
 for (i = 1; i <= KA_NUM; i++) {
     n = (cur_cpu + i) % KA_NUM;
     if (cpu_mp_run[n])
@@ -920,6 +952,17 @@ for ( ;; ) {
         }
 
 #if defined (VAX_MP)
+    if (mp_atomic) {                                    /* MP=PROCESSES: */
+        uint32 s = mp_ipi_seq[mp_self * MP_IPI_STRIDE];
+
+        if (s != mp_ipi_seen) {                         /* an IPI for this CPU: */
+            mp_ipi_seen = s;                            /* its interrupts now, */
+            mp_ipi_grace = MP_IPI_GRACE;                /* the sender waits for */
+            SET_IRQL;                                   /* MP_IPI_GRACE of its */
+            }                                           /* instructions (vax_mp.c) */
+        else if ((mp_ipi_grace > 0) && (--mp_ipi_grace == 0))
+            mp_ipi_ack ();
+        }
     if ((--cpu_mp_qleft <= 0) && mp_atomic) {           /* MP=PROCESSES turn end */
         cpu_mp_qleft = cpu_mp_quantum;
         if ((temp = mp_poll ()) != SCPE_OK)             /* a stop request, the */

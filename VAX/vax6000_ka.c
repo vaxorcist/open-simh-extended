@@ -664,27 +664,27 @@ if (lvl == IPL_MEMERR) {                                /* hard error */
 if ((lvl > IPL_HMAX) || (lvl < IPL_HMIN))               /* error req lvl? */
     ABORT (STOP_UIPL);                                  /* unknown intr */
 if ((l == IPL_IPINT) && (CIR[l] & INT_IPINT)) {     /* IP IVINTR */
-    CIR[l] = CIR[l] & ~INT_IPINT;
+    KA_ICLR (cur_cpu, l, INT_IPINT);
     return SCB_IPINT;
     }
 if ((l == IPL_CLK) && (CIR[l] & INT_CLK)) {         /* interval timer */
-    CIR[l] = CIR[l] & ~INT_CLK;
+    KA_ICLR (cur_cpu, l, INT_CLK);
     return SCB_INTTIM;
     }
 if ((l == IPL_TTI) && (CIR[l] & INT_TTI)) {         /* console input */
-    CIR[l] = CIR[l] & ~INT_TTI;
+    KA_ICLR (cur_cpu, l, INT_TTI);
     return SCB_TTI;
     }
 if ((l == IPL_TTO) && (CIR[l] & INT_TTO)) {         /* console output */
-    CIR[l] = CIR[l] & ~INT_TTO;
+    KA_ICLR (cur_cpu, l, INT_TTO);
     return SCB_TTO;
     }
 if ((l == IPL_TMR0) && (CIR[l] & INT_TMR0)) {       /* SSC timer 0 */
-    CIR[l] = CIR[l] & ~INT_TMR0;
+    KA_ICLR (cur_cpu, l, INT_TMR0);
     return tmr0_inta ();
     }
 if ((l == IPL_TMR1) && (CIR[l] & INT_TMR1)) {       /* SSC timer 1 */
-    CIR[l] = CIR[l] & ~INT_TMR1;
+    KA_ICLR (cur_cpu, l, INT_TMR1);
     return tmr1_inta ();
     }
 if (mp_self != 0)                                       /* a CPU process: the IDENT */
@@ -873,7 +873,7 @@ sim_debug (KADEB_IPR, &ka_dev, "MTPR %02X <- %08X, PC %08X\n", rg, val, fault_PC
 if (cur_cpu != 0) {                                     /* CPUs 1-3 */
     if (rg == MT_ICCS) {                                /* interval timer: IE */
         if ((val & CSR_IE) == 0)
-            CIR[IPL_CLK] = CIR[IPL_CLK] & ~INT_CLK;
+            KA_ICLR (cur_cpu, IPL_CLK, INT_CLK);
         KA_ICCS (cur_cpu) = val & CSR_IE;
         return;
         }
@@ -991,8 +991,8 @@ int32 c = (int32) (((char *) ssc - (char *) &ka62a[0].ssc) / sizeof (KA_CTX));
 int32 bit = tmr ? INT_TMR1 : INT_TMR0;                  /* the SSC's CPU */
 
 if (set)
-    cpu_int_rp[c][IPL_TMR0] = cpu_int_rp[c][IPL_TMR0] | bit;
-else cpu_int_rp[c][IPL_TMR0] = cpu_int_rp[c][IPL_TMR0] & ~bit;
+    KA_ISET (c, IPL_TMR0, bit);
+else KA_ICLR (c, IPL_TMR0, bit);
 }
 
 int32 tmr0_inta (void)
@@ -1206,7 +1206,7 @@ int32 c;
 
 for (c = 1; c < KA_NCPU; c++) {
     if (cpu_mp_run[c] && (KA_ICCS (c) & CSR_IE))
-        cpu_int_rp[c][IPL_CLK] = cpu_int_rp[c][IPL_CLK] | INT_CLK;
+        KA_ISET (c, IPL_CLK, INT_CLK);
     }
 con_poll ();
 }
@@ -1234,8 +1234,10 @@ for (c = 0; c < KA_NUM; c++) {
         ka->xn.xber = ka->xn.xber | XBER_WEI;
         KA_MEMERR (c) = 1;
         }
-    else cpu_int_rp[c][IPL_IPINT] =                     /* IPL 16 on that CPU */
-        cpu_int_rp[c][IPL_IPINT] | INT_IPINT;
+    else {
+        KA_ISET (c, IPL_IPINT, INT_IPINT);              /* IPL 16 on that CPU */
+        cpu_mp_ipi (c);                                 /* delivered at once */
+        }                                               /* (known issue 243) */
     }
 }
 
@@ -1972,7 +1974,7 @@ for (c = 0; c < KA_NUM; c++) {                          /* SSC timers */
     KA_MEMERR (c) = 0;
     }
 for (c = 0; c < KA_NUM; c++)                            /* IP IVINTRs */
-    cpu_int_rp[c][IPL_IPINT] = cpu_int_rp[c][IPL_IPINT] & ~INT_IPINT;
+    KA_ICLR (c, IPL_IPINT, INT_IPINT);
 ka_mp_setup ();                                         /* MP=PROCESSES */
 sim_vm_cmd = vax6000_cmd;                               /* BOOT (vax6000_con.c) */
 sim_vm_post = &ka_vm_post;                              /* (after RESTORE) */

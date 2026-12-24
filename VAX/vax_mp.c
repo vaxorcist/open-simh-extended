@@ -175,6 +175,19 @@ typedef struct {                                        /* one per CPU process *
     uint8           abst[MP_ABST_SIZE];                 /* model abort state */
     } MP_MBOX;
 
+/* Interprocessor interrupts to one CPU (mp_ipi_post): seq counts the IPIs
+   sent to it, ack is the count it has taken notice of (MP_IPI_GRACE of its
+   instructions after it saw it, or at once while it waits).  One cache
+   line per CPU: the target reads seq at every instruction. */
+
+typedef struct {
+    volatile uint32 seq;
+    volatile uint32 ack;
+    volatile uint32 waits;                              /* sent by this CPU: waits */
+    volatile uint32 tmo;                                /* and of them timed out */
+    uint32          pad[12];
+    } MP_IPI;
+
 typedef struct {
     uint32          magic;
     int32           ppid;                               /* the primary process */
@@ -200,6 +213,8 @@ typedef struct {
                                                         /* not waiting for the */
                                                         /* primary) */
     volatile uint32 wwaits[KA_NUM];                     /* waits at the window */
+    MP_IPI          ipi[KA_NUM];                        /* interprocessor interrupts */
+                                                        /* to CPU n (mp_ipi_post) */
     uint8           pool[MP_POOL_SIZE];                 /* shared flags */
     uint8           st[KA_NUM][MP_STATE_SIZE];          /* the state */
     } MP_CTL;
@@ -213,6 +228,82 @@ int32 mp_model_ok = 0;                                  /* set by the models tha
                                                            ready (VAX 8800 family) */
 
 static MP_CTL *mp_ctl = NULL;                           /* control block */
+
+/* Prompt interprocessor interrupts (known issue 243, Ulli 2026-12-24): a
+   CPU that sends an IPI to another CPU calls cpu_mp_ipi (vax_cpu.c); with
+   CPU processes running that counts it here, and the target's process
+   compares the count with the last one it saw at every instruction
+   (vax_cpu.c), so it re-evaluates its interrupts at once instead of at the
+   end of its turn.  mp_ipi_seq points to the control block's counts while
+   it exists, else to a dummy. */
+
+static volatile uint32 mp_ipi_dummy[KA_NUM];
+volatile uint32 *mp_ipi_seq = mp_ipi_dummy;             /* &ipi[0].seq (or the dummy); */
+                                                        /* stride MP_IPI_STRIDE */
+uint32 mp_ipi_seen = 0;                                 /* this process's CPU: the */
+                                                        /* last count it saw */
+int32 mp_ipi_grace = 0;                                 /* its instructions until it */
+                                                        /* acknowledges it */
+uint32 mp_ipi_timeouts = 0;                             /* this process: waits for an */
+                                                        /* acknowledgement that timed */
+                                                        /* out (SHOW CPU MP: primary) */
+
+/* The target: acknowledge what it has seen (at the end of the grace, or at
+   once in a wait loop of its own) */
+
+void mp_ipi_ack (void)
+{
+#if defined (MP_HAVE_PROCESSES)
+if (mp_ctl == NULL)
+    return;
+mp_ipi_seen = mp_ctl->ipi[mp_self].seq;
+mp_ipi_grace = 0;
+__sync_synchronize ();
+mp_ctl->ipi[mp_self].ack = mp_ipi_seen;
+#endif
+}
+
+/* The sender (with CPU processes running): count the IPI for CPU n; unless
+   the sender is the primary answering a CPU process's request (cur_cpu is
+   that CPU then) or n is the primary, wait until n has acknowledged it, at
+   most MP_IPI_WAIT ms: a CPU process does not see an IPI before the host
+   runs it, while on the hardware the target takes it within about a
+   microsecond and both go on at the same speed (known issue 243: VMS
+   V4.7's STOP/CPU relies on this). */
+
+void mp_ipi_post (int32 n)
+{
+#if defined (MP_HAVE_PROCESSES)
+uint32 v;
+int32 spins = 0;
+uint32 t0;
+
+if ((n < 0) || (n >= KA_NUM) || (mp_ctl == NULL))
+    return;
+v = __sync_add_and_fetch (&mp_ctl->ipi[n].seq, 1);     /* (a full barrier: the */
+                                                        /* request is set before) */
+if ((n == 0) || (n == mp_self) || (cur_cpu != mp_self) || /* no wait: the primary is */
+    (mp_ctl->pid[n] <= 0))                              /* the target, or answers a */
+    return;                                             /* request; no process */
+t0 = sim_os_msec ();
+mp_ctl->ipi[mp_self].waits++;
+while ((int32) (mp_ctl->ipi[n].ack - v) < 0) {
+    if (mp_ctl->stop_req || mp_ctl->any_stop ||         /* the end of the run, */
+        (mp_ctl->state[n] != MP_ST_RUN))                /* the target not running */
+        return;
+    if (mp_ctl->ipi[mp_self].seq != mp_ipi_seen)        /* one for this CPU meanwhile: */
+        mp_ipi_ack ();                                  /* (two that IPI each other) */
+    if ((++spins & 0x3F) == 0) {
+        sched_yield ();
+        if ((sim_os_msec () - t0) >= MP_IPI_WAIT) {
+            mp_ipi_timeouts++;
+            mp_ctl->ipi[mp_self].tmo++;
+            return;
+            }
+        }
+    }
+#endif
+}
 static SHMEM *mp_ctl_shm = NULL;
 static SHMEM *mp_mem_shm = NULL;                        /* guest memory segment */
 static uint32 *mp_mem_base = NULL;
@@ -425,6 +516,7 @@ if (mp_mem_shm != NULL) {
 sim_shmem_close (mp_ctl_shm);
 mp_ctl_shm = NULL;
 mp_ctl = NULL;
+mp_ipi_seq = mp_ipi_dummy;
 }
 
 /* Segments a simulator left behind that was killed (SIGKILL: no atexit
@@ -471,6 +563,7 @@ if ((r = sim_shmem_open (name, sizeof (MP_CTL), &mp_ctl_shm, &addr)) != SCPE_OK)
     return r;
 mp_ctl = (MP_CTL *) addr;
 memset (mp_ctl, 0, sizeof (MP_CTL));
+mp_ipi_seq = &mp_ctl->ipi[0].seq;
 mp_ctl->magic = MP_MAGIC;
 mp_ctl->ppid = (int32) getpid ();
 if (!mp_cleanup_set) {
@@ -653,11 +746,13 @@ for (n = 1; n < KA_NUM; n++) {
         fprintf (st, ", last process %d (%s, %s)", (int) mp_ctl->pid[n],
                  stn[mp_ctl->state[n] & 3], mp_reason_text (mp_ctl->reason[n]));
     if ((mp_mode == MP_PROCESSES) && (mp_ctl != NULL))
-        fprintf (st, ", %u wait(s) at the time window", mp_ctl->wwaits[n]);
+        fprintf (st, ", %u wait(s) at the time window, %u IPI(s) waited for (%u timed out)",
+                 mp_ctl->wwaits[n], mp_ctl->ipi[n].waits, mp_ctl->ipi[n].tmo);
     fprintf (st, "\n");
     }
 if ((mp_mode == MP_PROCESSES) && (mp_ctl != NULL))
-    fprintf (st, "  CPU 0: %u wait(s) at the time window\n", mp_ctl->wwaits[0]);
+    fprintf (st, "  CPU 0: %u wait(s) at the time window, %u IPI(s) waited for (%u timed out)\n",
+             mp_ctl->wwaits[0], mp_ctl->ipi[0].waits, mp_ctl->ipi[0].tmo);
 return SCPE_OK;
 }
 
@@ -695,6 +790,12 @@ fprintf (st, "a CPU more than MPWINDOW instructions ahead of the slowest running
 fprintf (st, "waits for it (MPWINDOW=0: no window); SHOW CPU MP counts the waits.\n");
 fprintf (st, "More CPU processes than host cores work, but CPUs waiting for one\n");
 fprintf (st, "another then lose time (docs/SIMH_MP_processes_design.md).\n\n");
+fprintf (st, "Interprocessor interrupts (KA820 IPINTR, VAX 8800 INOP and NBW, VAX\n");
+fprintf (st, "6000 IP IVINTR) reach their target before the sender goes on, as on\n");
+fprintf (st, "the hardware: with MP=TURNS the sender's turn ends and the target runs\n");
+fprintf (st, "next; with MP=PROCESSES the target sees it at its next instruction and\n");
+fprintf (st, "the sender waits (at most 10 ms) until the target has run 20 more\n");
+fprintf (st, "instructions.  SHOW CPU MP counts these waits per sending CPU.\n\n");
 }
 
 /* Atomic merge of (val & mask) into the longword at p */
@@ -723,6 +824,10 @@ int32 spins = 0;
 if (mp_ilock_held)
     return;
 while (!__sync_bool_compare_and_swap (&mp_ctl->ilock, 0, mp_self + 1)) {
+    if ((mp_self == 0) && (cur_cpu == 0))               /* primary: the holder may */
+        mp_serve ();                                    /* wait for an I/O access of */
+                                                        /* its interlocked instruction */
+                                                        /* (known issue 246) */
     if (++spins > 1000) {                               /* the holder may be */
         sched_yield ();                                 /* descheduled */
         spins = 0;
@@ -794,6 +899,7 @@ if (sim_deb != NULL) {                                  /* debug output: to a fi
     }
 sim_log = NULL;
 mp_ctl->state[n] = cpu_mp_run[n]? MP_ST_RUN: MP_ST_HALT;
+mp_ipi_ack ();                                          /* IPIs of earlier runs */
 if (cpu_mp_run[n])                                      /* in the time window */
     mp_win_join (n);
 }
@@ -939,6 +1045,8 @@ for ( ;; ) {
             }
     if (lag <= mp_window)
         return;
+    if (mp_ctl->ipi[n].seq != mp_ipi_seen)              /* an IPI meanwhile: its */
+        mp_ipi_ack ();                                  /* sender need not wait */
     if (!counted) {
         mp_ctl->wwaits[n]++;
         counted = TRUE;
@@ -1064,6 +1172,8 @@ mp_ctl->halt_req[n] = 0;                                /* (already halted) */
 for ( ;; ) {
     if (mp_ctl->stop_req)
         mp_child_exit (SCPE_STOP);
+    if (mp_ctl->ipi[n].seq != mp_ipi_seen)              /* halted: an IPI is */
+        mp_ipi_ack ();                                  /* not waited for */
     if (mp_ctl->start_req[n]) {                         /* the console starts it */
         mp_child_start_check ();
         mp_win_join (n);                                /* (at the slowest count) */
@@ -1203,6 +1313,8 @@ mp_ctl->part[mp_self] = 0;                              /* out of the time windo
 __sync_synchronize ();                                  /* RXCD): both ways */
 mb->req = seq;
 while (mb->done != seq) {                               /* the primary serves it */
+    if (mp_ctl->ipi[mp_self].seq != mp_ipi_seen)        /* an IPI meanwhile: */
+        mp_ipi_ack ();                                  /* acknowledged */
     if ((++spins & 0xFF) == 0)
         sched_yield ();
     if ((spins & 0xFFFFF) == 0) {
