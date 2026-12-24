@@ -165,7 +165,26 @@ extern int32 bi_ident_node, bi_ident_level;             /* IDENT being answered 
 
 /* Serial-line units 1-3 of the KA820 (vax820_ka.c) */
 
-extern int32 slu_int[KA_NUM];                           /* interrupt requests */
+extern int32 slu_int_h[KA_NUM];                         /* interrupt requests */
+
+/* MP=PROCESSES (vax_mp.c, 2026-12-24, Ulli): the interrupt requests that
+   one CPU process sets for the other are used through pointers; at sim>
+   they point to the home variables (the registers show those), during a
+   run to copies the CPU processes share (mp_share).  MP_BSET/MP_BCLR
+   change bits atomically while CPU processes run. */
+
+extern int32 *slu_int_p, *tmr_int_p, *tto_int_p, *ipir_p, *tmr1_iccs_p;
+#define slu_int         slu_int_p                       /* [KA_NUM] */
+#define tmr_int         (*tmr_int_p)                    /* bit per CPU: clock */
+#define tto_int         (*tto_int_p)                    /* bit per CPU: console out */
+#define ipir            (*ipir_p)                       /* bit per CPU: IPINTR */
+#define tmr1_iccs       (*tmr1_iccs_p)                  /* KA1's ICCS */
+extern uint32 *tmr1_nicr_p;
+#define tmr1_nicr       (*tmr1_nicr_p)                  /* KA1's NICR */
+#define MP_BSET(x,b)    do { if (mp_atomic) __sync_fetch_and_or (&(x), (b)); \
+                             else (x) = (x) | (b); } while (0)
+#define MP_BCLR(x,b)    do { if (mp_atomic) __sync_fetch_and_and (&(x), ~(b)); \
+                             else (x) = (x) & ~(b); } while (0)
 int32 slu_rd (int32 rg);                                /* MFPR RXCSn/RXDBn/TXCSn */
 void slu_wr (int32 rg, int32 val);                      /* MTPR RXCSn/TXCSn/TXDBn */
 int32 slu_vector (void);                                /* vector of a request */

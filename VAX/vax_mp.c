@@ -40,6 +40,11 @@
                         START came in different runs, the secondaries
                         started with SP 0); debug output of a CPU process
                         to a file of its own (<debug file>-cpuN)
+   24-Dec-2026  Ulli    Shared state copied with its exact size (the size
+                        rounded to 8 overwrote the next variable: the VAX
+                        8300's KA1 ICCS was lost); MTPR/MFPR V and C bits of
+                        an IPR the primary does are handed back (KA820
+                        RXCD); HELP: 8300 done
    23-Dec-2026  Ulli    Step S3 and the shared part of S6-S8: the I/O
                         mailbox, shared interrupt flags (mp_share), timer
                         units of the secondaries (mp_register_unit), the
@@ -146,6 +151,7 @@ typedef struct {                                        /* one per CPU process *
     int32           res;                                /* read result */
     int32           abortval;                           /* abort in the access */
     int32           p1, p2, mva, mref;                  /* its parameters */
+    int32           ccvc;                               /* MTPR/MFPR V and C bits */
     uint8           abst[MP_ABST_SIZE];                 /* model abort state */
     } MP_MBOX;
 
@@ -297,16 +303,16 @@ int32 i;
 for (i = 0; i < mp_nsh; i++)
     if (mp_sh[i].pptr == pptr)                          /* already there */
         return;
-size = (size + 7) & ~((size_t) 7);
 if ((mp_nsh >= MP_NSHARE) || ((mp_pool_used + size) > MP_POOL_SIZE)) {
     sim_printf ("%%SIM-ERROR: MP: no room for shared state of %u bytes\n", (uint32) size);
     return;
     }
 mp_sh[mp_nsh].pptr = pptr;
 mp_sh[mp_nsh].home = home;
-mp_sh[mp_nsh].size = size;
-mp_sh[mp_nsh].off = mp_pool_used;
-mp_pool_used = mp_pool_used + size;
+mp_sh[mp_nsh].size = size;                              /* copied: exactly this (a */
+mp_sh[mp_nsh].off = mp_pool_used;                       /* rounded size overwrote */
+mp_pool_used = mp_pool_used + ((size + 7) & ~((size_t) 7)); /* the next variable, */
+                                                        /* 2026-12-24) */
 mp_nsh++;
 }
 
@@ -602,9 +608,10 @@ fprintf (st, "sim> this process holds every CPU again, so EXAMINE, DEPOSIT, SAVE
 fprintf (st, "RESTORE work as with MP=TURNS.  While CPU processes run this process\n");
 fprintf (st, "does not idle.  With SET DEBUG the debug output of CPU process n goes\n");
 fprintf (st, "to a file of its own: the debug file's name with -cpun added.  Done for\n");
-fprintf (st, "the VAX 8800 family and the VAX 6200-6500 (VMS V5.5 SMP); on the VAX\n");
-fprintf (st, "8300 and VAX 6600 a guest that starts a secondary stops the simulator\n");
-fprintf (st, "with a message.  Not yet: the time window (MPWINDOW is kept, not used).\n");
+fprintf (st, "the VAX 8800 family (VMS V5.5 SMP, V4.7 multiprocessing), the VAX 8300\n");
+fprintf (st, "(VMS V4.7) and the VAX 6200-6500 (VMS V5.5 SMP); on the VAX 6600 a guest\n");
+fprintf (st, "that starts a secondary stops the simulator with a message.  Not yet:\n");
+fprintf (st, "the time window (MPWINDOW is kept, not used).\n");
 fprintf (st, "More CPU processes than host cores work, but CPUs waiting for one\n");
 fprintf (st, "another then lose time (docs/SIMH_MP_processes_design.md).\n\n");
 }
@@ -1000,7 +1007,8 @@ mb->op = op;
 mb->a = a;
 mb->val = val;
 mb->lnt = lnt;
-__sync_synchronize ();
+mb->ccvc = mxpr_cc_vc;                                  /* an IPR may set V (KA820 */
+__sync_synchronize ();                                  /* RXCD): both ways */
 mb->req = seq;
 while (mb->done != seq) {                               /* the primary serves it */
     if ((++spins & 0xFF) == 0)
@@ -1025,6 +1033,8 @@ if (mb->abortval) {                                     /* failed: abort here */
     mchk_ref = mb->mref;
     ABORT (mb->abortval);
     }
+if ((op == MP_RIPR) || (op == MP_WIPR))
+    mxpr_cc_vc = mb->ccvc;
 return mb->res;
 #else
 return 0;
@@ -1042,11 +1052,13 @@ jmp_buf save;
 volatile int32 ab;
 volatile int32 res = 0;
 int32 sv_p1 = p1, sv_p2 = p2, sv_mva = mchk_va, sv_mref = mchk_ref;
+int32 sv_ccvc = mxpr_cc_vc;
 int32 op = mb->op, a = mb->a, val = mb->val, lnt = mb->lnt;
 
 __sync_synchronize ();
 memcpy (&save, &save_env, sizeof (jmp_buf));
 cur_cpu = n;                                            /* the asking CPU's view */
+mxpr_cc_vc = mb->ccvc;
 ab = setjmp (save_env);
 if (ab == 0) {
     switch (op) {
@@ -1085,6 +1097,8 @@ p1 = sv_p1;
 p2 = sv_p2;
 mchk_va = sv_mva;
 mchk_ref = sv_mref;
+mb->ccvc = mxpr_cc_vc;                                  /* (the asking CPU's) */
+mxpr_cc_vc = sv_ccvc;
 mb->res = res;
 SET_IRQL;                                               /* the primary's own again */
 __sync_synchronize ();

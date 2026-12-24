@@ -214,15 +214,19 @@ int32 tti_buf = 0;                                      /* buffer */
 int32 tti_int = 0;                                      /* interrupt */
 int32 tto_csr[KA_NUM] = { 0 };                          /* control/status */
 int32 tto_buf = 0;                                      /* buffer */
-int32 tto_int = 0;                                      /* interrupt */
+int32 tto_int_h = 0;                                    /* interrupt (tto_int: */
+int32 *tto_int_p = &tto_int_h;                          /* vax820_defs.h) */
 
 int32 tmr_iccs = 0;                                     /* interval timer csr */
 uint32 tmr_icr = 0;                                     /* curr interval */
 uint32 tmr_nicr = 0;                                    /* next interval */
 uint32 tmr_inc = 0;                                     /* timer increment */
-int32 tmr_int = 0;                                      /* interrupt, bit per processor */
-int32 tmr1_iccs = 0;                                    /* KA1's interval timer csr */
-uint32 tmr1_nicr = 0;                                   /* KA1's next interval */
+int32 tmr_int_h = 0;                                    /* interrupt, bit per processor */
+int32 *tmr_int_p = &tmr_int_h;                          /* (tmr_int: vax820_defs.h) */
+int32 tmr1_iccs_h = 0;                                  /* KA1's interval timer csr */
+int32 *tmr1_iccs_p = &tmr1_iccs_h;                      /* (tmr1_iccs: vax820_defs.h) */
+uint32 tmr1_nicr_h = 0;                                 /* KA1's next interval */
+uint32 *tmr1_nicr_p = &tmr1_nicr_h;                     /* (tmr1_nicr: vax820_defs.h) */
 extern int32 cur_cpu;
 int32 clk_tps = 100;                                    /* ticks/second */
 int32 tmxr_poll = CLK_DELAY * TMXR_MULT;                /* term mux poll */
@@ -366,7 +370,7 @@ UNIT tto_unit[] = {
 REG tto_reg[] = {
     { HRDATAD (TXDB,       tto_buf,         16, "last data item processed") },
     { HRDATAD (TXCS,       tto_csr,         16, "control/status register") },
-    { FLDATAD (INT,        tto_int,          0, "interrupt pending flag") },
+    { FLDATAD (INT,        tto_int_h,        0, "interrupt pending flag") },
     { FLDATAD (DONE,       tto_csr, CSR_V_DONE, "device done flag (CSR<7>)") },
     { FLDATAD (IE,         tto_csr,   CSR_V_IE, "interrupt enable flag (CSR<6>)") },
     { DRDATAD (POS,  tto_unit[0].pos, T_ADDR_W, "number of characters output"), PV_LEFT },
@@ -427,9 +431,9 @@ REG tmr_reg[] = {
     { HRDATADF (ICCS,         tmr_iccs, 32, "interval timer control and status", tmr_iccs_bits) },
     { HRDATAD  (ICR,           tmr_icr, 32, "interval count register") },
     { HRDATAD  (NICR,         tmr_nicr, 32, "next interval count register") },
-    { HRDATAD  (INT,           tmr_int,  2, "interrupt request (bit per processor)") },
-    { HRDATAD  (ICCS1,       tmr1_iccs, 32, "KA1's interval timer control and status") },
-    { HRDATAD  (NICR1,       tmr1_nicr, 32, "KA1's next interval count") },
+    { HRDATAD  (INT,           tmr_int_h,  2, "interrupt request (bit per processor)") },
+    { HRDATAD  (ICCS1,       tmr1_iccs_h, 32, "KA1's interval timer control and status") },
+    { HRDATAD  (NICR1,       tmr1_nicr_h, 32, "KA1's next interval count") },
     { DRDATAD  (TPS,           clk_tps,  8, "ticks per second"), REG_NZ + PV_LEFT },
     { HRDATA   (INCR,          tmr_inc, 32), REG_HIDDEN },
     { NULL }
@@ -587,10 +591,10 @@ return (tto_csr[cur_cpu] & TXCS_RD);
 void txcs_wr (int32 data)
 {
 if ((data & CSR_IE) == 0)
-    tto_int &= ~(1u << cur_cpu);
+    MP_BCLR (tto_int, 1u << cur_cpu);
 else {
     if ((tto_csr[cur_cpu] & (CSR_DONE + CSR_IE)) == CSR_DONE)
-        tto_int |= (1u << cur_cpu);
+        MP_BSET (tto_int, 1u << cur_cpu);
     }
 tto_csr[cur_cpu] = (tto_csr[cur_cpu] & ~TXCS_WR) | (data & TXCS_WR);
 }
@@ -600,7 +604,7 @@ void txdb_wr (int32 data)
 if (cur_cpu == 0)
     tto_buf = data & WMASK;                             /* save data */
 tto_csr[cur_cpu] = tto_csr[cur_cpu] & ~CSR_DONE;        /* clear flag */
-tto_int &= ~(1u << cur_cpu);                            /* clear int */
+MP_BCLR (tto_int, 1u << cur_cpu);                       /* clear int */
 sim_activate (&tto_unit[cur_cpu], tto_unit[cur_cpu].wait);
 }
 
@@ -678,7 +682,7 @@ if (cpu == 0) {
     }
 tto_csr[cpu] = tto_csr[cpu] | CSR_DONE;
 if (tto_csr[cpu] & CSR_IE)
-    tto_int |= (1u << cpu);
+    MP_BSET (tto_int, 1u << cpu);
 return SCPE_OK;
 }
 
@@ -738,10 +742,17 @@ if (cur_cpu != 0) {                                     /* attached processor: *
     /* KA1's interval timer.  It ticks with the primary's calibrated
        timer (tmr_svc); VMS programs both for the same 10 ms interval.
        Single step and ICR are taken from the primary's timer. */
-    tmr1_iccs = tmr1_iccs & ~(val & TMR_CSR_W1C);       /* W1C csr */
-    tmr1_iccs = (tmr1_iccs & ~TMR_CSR_WR) | (val & TMR_CSR_WR);
-    if ((tmr1_iccs & (TMR_CSR_DON | TMR_CSR_IE)) != (TMR_CSR_DON | TMR_CSR_IE))
-        tmr_int = tmr_int & ~2;                         /* no int req */
+    int32 o, n;                                         /* (the primary sets DON */
+                                                        /* and ERR meanwhile: one */
+    do {                                                /* atomic update) */
+        o = tmr1_iccs;
+        n = o & ~(val & TMR_CSR_W1C);                   /* W1C csr */
+        n = (n & ~TMR_CSR_WR) | (val & TMR_CSR_WR);
+        } while (mp_atomic && !__sync_bool_compare_and_swap (&tmr1_iccs, o, n));
+    if (!mp_atomic)
+        tmr1_iccs = n;
+    if ((n & (TMR_CSR_DON | TMR_CSR_IE)) != (TMR_CSR_DON | TMR_CSR_IE))
+        MP_BCLR (tmr_int, 2);                           /* no int req */
     return;
     }
 sim_debug_bits_hdr (TMR_DB_REG, &tmr_dev, "iccs_wr()", tmr_iccs_bits, tmr_iccs, val, TRUE);
@@ -775,7 +786,7 @@ else {
             else
                 tmr_iccs = tmr_iccs | TMR_CSR_DON;      /* set done */
             if (tmr_iccs & TMR_CSR_IE) {                /* ie? */
-                tmr_int = tmr_int | 1;                  /* set int req */
+                MP_BSET (tmr_int, 1);                   /* set int req */
                 sim_debug (TMR_DB_INT, &tmr_dev, "tmr_incr() - INT=1\n");
                 }
             tmr_icr = tmr_nicr;                         /* reload tir */
@@ -785,7 +796,7 @@ else {
 if ((tmr_iccs & (TMR_CSR_DON | TMR_CSR_IE)) !=          /* update int */
     (TMR_CSR_DON | TMR_CSR_IE)) {
     if (tmr_int & 1) {
-        tmr_int = tmr_int & ~1;
+        MP_BCLR (tmr_int, 1);
         sim_debug (TMR_DB_INT, &tmr_dev, "iccs_wr() - INT=0\n");
         }
     }
@@ -837,18 +848,18 @@ else
 if (tmr_iccs & TMR_CSR_RUN)                         /* run? */
     tmr_sched (tmr_nicr);                           /* reactivate */
 if (tmr_iccs & TMR_CSR_IE) {                        /* ie? set int req */
-    tmr_int = tmr_int | 1;
+    MP_BSET (tmr_int, 1);
     sim_debug (TMR_DB_INT, &tmr_dev, "tmr_svc() - INT=1\n");
     }
 else
-    tmr_int = tmr_int & ~1;
+    MP_BCLR (tmr_int, 1);
 if (tmr1_iccs & TMR_CSR_RUN) {                          /* KA1's timer runs: */
     if (tmr1_iccs & TMR_CSR_DON)                        /* it ticks with ours */
-        tmr1_iccs = tmr1_iccs | TMR_CSR_ERR;
+        MP_BSET (tmr1_iccs, TMR_CSR_ERR);
     else
-        tmr1_iccs = tmr1_iccs | TMR_CSR_DON;
+        MP_BSET (tmr1_iccs, TMR_CSR_DON);
     if (tmr1_iccs & TMR_CSR_IE)
-        tmr_int = tmr_int | 2;
+        MP_BSET (tmr_int, 2);
     }
 AIO_SET_INTERRUPT_LATENCY(tmr_poll*clk_tps);            /* set interrrupt latency */
 return SCPE_OK;
