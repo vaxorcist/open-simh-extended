@@ -28,6 +28,8 @@
 
    nmi          NMI bus (the CPU's view of the system: IPRs, NMI errors)
 
+   24-Dec-2026  Ulli    SAVE/RESTORE: MCSTS, NICTRL, COR and the halt code of
+                        every CPU (hidden C_ registers)
    23-Dec-2026  Ulli    MP=PROCESSES (vax_mp.c): INOP requests through
                         inop_rp (shared between the CPU processes); a CPU
                         process routes its console IPRs and the NMI fault
@@ -185,6 +187,10 @@ REG nmi_reg[] = {
     { FLDATAD (NMIFLT, nmi_fault_int, 0, "NMI fault interrupt request") },
     { FLDATAD (COR,    cpu_cor[0],  0, "cache on, CPU 0 (stored only, no cache model)") },
     { FLDATAD (COR1,   cpu_cor[1],  0, "cache on, CPU 1") },
+    { BRDATA (C_MCSTS, cpu_mcsts, 16, 32, KA_NUM), REG_HRO }, /* SAVE/RESTORE: every */
+    { BRDATA (C_NICTRL, cpu_nictrl, 16, 32, KA_NUM), REG_HRO }, /* CPU (2026-12-24) */
+    { BRDATA (C_COR, cpu_cor, 16, 32, KA_NUM), REG_HRO },
+    { BRDATA (C_HALT, cpu_halt_code, 16, 32, KA_NUM), REG_HRO },
     { HRDATAD (REVR1,       revr1, 32, "revision register 1") },
     { HRDATAD (REVR2,       revr2, 32, "revision register 2") },
     { DRDATAD (PRIMARY, sys_pri_sel, 2, "SET CPU PRIMARY, relative to the model's default (Polarstar: the primary's number; 8800: 0 left, 1 right)"), REG_HRO },

@@ -27,6 +27,10 @@
 
    ka0, ka1         KA820 CPU
 
+   24-Dec-26    Ulli    SAVE/RESTORE of both KA820s: BIICs, PCSRs, RXCD,
+                        CADR, machine check flags, the control store
+                        patches, the KA1's console output (hidden C_
+                        registers of KA0)
    24-Dec-26    Ulli    MP=PROCESSES (vax_mp.c, docs/SIMH_MP_processes_
                         design.md, step S8): the KA1 runs in a host process
                         of its own; the interrupt requests between the
@@ -196,9 +200,33 @@ DIB ka0_dib[] = { { TR_KA0_DEF, 0, &ka_rdreg, &ka_wrreg, 0 } };
 UNIT ka0_unit = { UDATA (&ka_svc, UNIT_ATTABLE+UNIT_ROABLE, 0) };
 
 extern int32 wcs_wcsa[KA_NUM];
+extern t_uint64 wcs_ram[KA_NUM][1024];                  /* (WCS_RAM_SIZE) */
+extern int32 wcs_cam[KA_NUM][160];                      /* (WCS_CAM_SIZE) */
+extern int32 wcs_hi[KA_NUM];
+extern int32 tto_csr[KA_NUM], mchk_flag[KA_NUM], rxcd_int;
+static int32 ka_cadr[KA_NUM];
 
 REG ka0_reg[] = {
     { HRDATAD (WCSA, wcs_wcsa[0], 22, "control store address register (WCSA)") },
+    /* SAVE/RESTORE of both KA820s (2026-12-24; before: their BIICs, PCSRs,
+       RXCD, cache and control store state, the KA1's console output were
+       not saved): hidden */
+    { BRDATA (C_BIIC, (uint32 *) ka_biic, 16, 32, KA_NUM * (sizeof (BIIC) / sizeof (uint32))), REG_HRO },
+    { BRDATA (C_PCSR, ka_pcsr, 16, 32, KA_NUM), REG_HRO },
+    { BRDATA (C_RXCD, ka_rxcd, 16, 32, KA_NUM), REG_HRO },
+    { DRDATA (C_RXCNT, rxcd_count, 32), REG_HRO },
+    { DRDATA (C_RXIP, rxcd_iptr, 32), REG_HRO },
+    { DRDATA (C_RXOP, rxcd_optr, 32), REG_HRO },
+    { BRDATA (C_RXIB, rxcd_ibuf, 16, 8, sizeof (rxcd_ibuf)), REG_HRO },
+    { BRDATA (C_RXOB, rxcd_obuf, 16, 8, sizeof (rxcd_obuf)), REG_HRO },
+    { FLDATA (C_RXINT, rxcd_int, 0), REG_HRO },
+    { BRDATA (C_CADR, ka_cadr, 16, 32, KA_NUM), REG_HRO },
+    { BRDATA (C_MCHK, mchk_flag, 16, 32, KA_NUM), REG_HRO },
+    { BRDATA (C_TTOCSR, tto_csr, 16, 32, KA_NUM), REG_HRO },
+    { BRDATA (C_WCSA, wcs_wcsa, 16, 32, KA_NUM), REG_HRO },
+    { BRDATA (C_WCSHI, wcs_hi, 16, 32, KA_NUM), REG_HRO },
+    { BRDATA (C_WCSRAM, (t_uint64 *) wcs_ram, 16, 40, KA_NUM * 1024), REG_HRO },
+    { BRDATA (C_WCSCAM, (int32 *) wcs_cam, 16, 32, KA_NUM * 160), REG_HRO },
     { NULL }
     };
 
@@ -1646,7 +1674,7 @@ for (c = 0; c < KA_NUM; c++) {
 #define KA_CBAD_MAX     64                              /* marked longwords */
 
 int32 ka_cache_ctl = 0;
-static int32 ka_cadr[KA_NUM] = { 0 };
+static int32 ka_cadr[KA_NUM] = { 0 };                   /* (declared above: SAVE) */
 static struct {
     uint32      lw;                                     /* longword address */
     uint32      bytes;                                  /* bytes with bad parity */

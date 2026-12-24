@@ -25,6 +25,9 @@
 
    cpu          VAX central processor
 
+   24-Dec-26    Ulli    SAVE/RESTORE: the other CPUs' registers (cpu_ctx)
+                        and which of them run (cpu_mp_run), hidden MPCTX,
+                        MPRUN (before: a restored SMP guest lost them)
    24-Dec-26    Ulli    MP=PROCESSES: a CPU process counts its own
                         instructions as simulated time (before: only CPU 0
                         did, so the timer units of a secondary never ran in
@@ -608,6 +611,11 @@ REG cpu_reg[] = {
     { DRDATAD (QUANTUM, cpu_mp_quantum, 16, "multiprocessor: instructions per turn") },
     { DRDATA (MPTEST, cpu_mp_test, 1), REG_HIDDEN },
     { DRDATAD (MPWINDOW, mp_window, 32, "multiprocessor: time window of the CPU processes (instructions)") },
+    { BRDATA (MPCTX, (int32 *) cpu_ctx, 16, 32, sizeof (cpu_ctx) / sizeof (int32)), REG_HRO },
+    { BRDATA (MPRUN, cpu_mp_run, 2, 32, KA_NUM), REG_HRO }, /* the other CPUs' registers */
+                                                        /* (all int32) and which of */
+                                                        /* them run (SAVEDATA keeps */
+                                                        /* only one byte) */
 #endif
     { NULL }
     };
