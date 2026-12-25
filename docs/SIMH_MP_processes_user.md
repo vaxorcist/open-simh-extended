@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/SIMH_MP_processes_user.md  v1, 2026-12-25 (v1: user guide for SET CPU MP=PROCESSES and MP=TURNS: commands, hosts, quick starts, measuring with MPVUPS, SHOW CPU MP, limits, troubleshooting; step S9 of docs/SIMH_MP_processes_design.md) -->
-# Multiprocessor VAXen on host cores: user guide (v1)
+<!-- open-simh-extended/docs/SIMH_MP_processes_user.md  v2, 2026-12-25 (v2: MPVUPS.COM v2 (many workers, the job's quotas), T4.COM; v1: user guide for SET CPU MP=PROCESSES and MP=TURNS: commands, hosts, quick starts, measuring with MPVUPS, SHOW CPU MP, limits, troubleshooting; step S9 of docs/SIMH_MP_processes_design.md) -->
+# Multiprocessor VAXen on host cores: user guide (v2)
 
 This guide is for using the multiprocessing modes of `vax8200`, `vax8800`
 and `vax6000` in open-simh-extended. How they work inside, and why, is in
@@ -99,10 +99,19 @@ The mode can also be changed at a `sim>` stop in a running system
 integer CPU power in VUPs: Ulli's VUPOMETER loop in one subprocess per
 CPU, all started together. `@MPVUPS` uses the active CPUs (VMS V5; on V4
 give the number, `@MPVUPS 2`); `@MPVUPS 4 50000` gives each of four
-workers 50000 passes. The throughput line is the result. It needs
-subprocess and timer queue entry quotas for the workers (it checks them
-first). `tools/ansitape.py` puts it on a tape image for the guest
-(`tests/vax_mp/mpvups/README.txt`).
+workers 50000 passes; `@MPVUPS 100 500 600` runs 100 workers and gives
+them up to 600 s to get ready (default 120). The throughput line is the
+result. Each worker is a subprocess with its own DCL, charged to the
+job's quotas: PRCLM, TQELM, and the pooled PGFLQUOTA (about 1000
+pagelets per worker on VMS V5.5), BYTLM, FILLM and ASTLM. MPVUPS checks
+them before it spawns too many and names the quota and the value to set;
+the SYSTEM account of a VMS V5.5 disk has room for about 10 workers, 24
+with PRCLM raised (`tests/vax_mp/mpvups/README.txt` has the AUTHORIZE
+line for 100). `tools/ansitape.py` puts it on a tape image for the guest.
+
+`tests/vax_mp/t4/T4.COM` is test T4 (and the load for T6): DCL loops on
+every CPU and a BACKUP/VERIFY loop for a given time, with a report
+(`@T4 DUB1:[T4] 20`: 20 minutes; `tests/vax_mp/t4/README.txt`).
 
 ## 6. Interprocessor interrupts
 
@@ -130,7 +139,8 @@ timed out (the host did not run the target in time).
 ## 8. Not yet done or measured
 
 T5 (an ARM64 host: MP=PROCESSES is x86-64 only for now) and T6 (time
-window sizes and a stopped CPU process) are for a real host; T10 (speed
+window sizes and a stopped CPU process, with T4.COM as the load) are for
+a real host; T10 (speed
 on Ulli's 4-core host) is done (section 4). With MP=PROCESSES about 1% of
 the primary's interrupt waits timed out in T10 (cause not known yet). The
 default mode stays MP=TURNS until Ulli and Kyle decide otherwise.

@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax_mp/README.txt  v10 (v10: t2_vax8200.ini v2 (SET KA1 ENABLE, known issue 248), T10 results of Ulli; v9: mpvups/ (MPVUPS.COM, aggregate VUPs of a multiprocessor VAX); v8: v47/x83cs.ini, the results of mp-processes 2e1bc68 (IPIs at once, known issues 243, 245, 246); v7: t7/bk.ini (known issue 244), v47/x83q*.ini v2 (DEPOSIT CPU QUANTUM), the case 243 analysis; v6: v6: T7/T8: t7/, results of mp-processes bc8082a; v5: VAX 6600 and the time window: smp66.ini, results of mp-processes e40ac46; v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
+open-simh-extended/tests/vax_mp/README.txt  v11 (v11: t4/ (T4.COM: test T4, also the load for T6), MPVUPS.COM v2 (mpvups/README.txt v2); v10: t2_vax8200.ini v2 (SET KA1 ENABLE, known issue 248), T10 results of Ulli; v9: mpvups/ (MPVUPS.COM, aggregate VUPs of a multiprocessor VAX); v8: v47/x83cs.ini, the results of mp-processes 2e1bc68 (IPIs at once, known issues 243, 245, 246); v7: t7/bk.ini (known issue 244), v47/x83q*.ini v2 (DEPOSIT CPU QUANTUM), the case 243 analysis; v6: v6: T7/T8: t7/, results of mp-processes bc8082a; v5: VAX 6600 and the time window: smp66.ini, results of mp-processes e40ac46; v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
 
 Tests of SET CPU MP=PROCESSES (docs/SIMH_MP_processes_design.md, branch
 mp-processes).  Disk paths are workspace copies of Ulli's VMS V5.5 disk:
@@ -193,3 +193,12 @@ Step S9 (2026-12-25, mp-processes 6842f22):
   MP=PROCESSES 228.01, 229.67, 205.61 VUPs; MP=TURNS 60.78, 57.25, 58.89.
   SHOW CPU MP: CPU 0 waited for 2401/2533/2705 IPIs (cumulative), 28/30/32
   timed out; the secondaries waited for none.
+
+T4 and MPVUPS v2 (2026-12-25, mp-processes 6842f22):
+- t4/: T4.COM, test T4 of the design (CPU loops and a BACKUP/VERIFY loop
+  for a given time, with a report), also the load for T6 on Ulli's host;
+  t4/README.txt.  VAX 8840 VMS V5.5 MP=PROCESSES 3 minutes and VAX 8300
+  VMS V4.7 MP=TURNS 2 minutes: no bug check, no BACKUP error.
+- mpvups/: MPVUPS.COM v2 (up to 999 workers, the ready time-out P3, the
+  job's quotas checked); 100 workers on the 8840; v1 hung with 16
+  (mpvups/README.txt v2).
