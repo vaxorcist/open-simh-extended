@@ -33,6 +33,10 @@
                         table without the "Overwrite last track?" question,
                         which ATTACH -N answered No (known issue 52):
                         sim_disk_pdp11_bad_block_new
+   25-Dec-26    Ulli    The bad block table fills the whole last track: its
+                        sectors after the factory table hold the table of the
+                        bad sectors found by the user, and zeros there mean
+                        "block 0 is bad" (known issue 249)
 
 Public routines:
 
@@ -3673,8 +3677,10 @@ return SCPE_OK;
    This routine writes a DEC standard 144 compliant bad block table on the
    last track of the specified unit as described in:
       EL-00144_B_DEC_STD_144_Disk_Standard_for_Recording_and_Handling_Bad_Sectors_Nov76.pdf
-   The bad block table consists of 10 repetitions of the same table,
-   formatted as follows:
+   The first 10 blocks of the track are repetitions of the factory table,
+   the rest of the track is the table of the bad sectors found by the user.
+   Both lists are empty here, so all sectors get the same table, formatted
+   as follows:
 
         words 0-1       pack id number
         words 2-3       cylinder/sector/surface specifications
@@ -3742,7 +3748,10 @@ buf[2] = buf[3] = 0;
 for (i = 4; i < wds; i++)
     buf[i] = 0177777u;
 da = (uptr->capac*((dptr->flags & DEV_SECTORS) ? 512 : 1)) - (sec * wds);
-for (i = 0; (stat == SCPE_OK) && (i < sec) && (i < 10); i++, da += wds)
+/* The whole track: the first 10 blocks are the factory table, the others the
+   table of the bad sectors found later, by the user.  Both are empty here.
+   Left as zeros, the second one marks block 0 as bad (VMS V1 DSC reads it) */
+for (i = 0; (stat == SCPE_OK) && (i < sec); i++, da += wds)
     if (ctx)
         stat = sim_disk_wrsect (uptr, (t_lba)(da/wds), (uint8 *)buf, NULL, 1);
     else {                                      /* a unit without sim_disk (VAX 8600 */

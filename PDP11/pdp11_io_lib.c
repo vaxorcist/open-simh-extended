@@ -1010,8 +1010,10 @@ return SCPE_OK;
    This routine writes a DEC standard 144 compliant bad block table on the
    last track of the specified unit as described in: 
       EL-00144_B_DEC_STD_144_Disk_Standard_for_Recording_and_Handling_Bad_Sectors_Nov76.pdf
-   The bad block table consists of 10 repetitions of the same table, 
-   formatted as follows:
+   The first 10 blocks of the track are repetitions of the factory table,
+   the rest of the track is the table of the bad sectors found by the user.
+   Both lists are empty here, so all sectors get the same table, formatted
+   as follows:
 
         words 0-1       pack id number
         words 2-3       cylinder/sector/surface specifications
