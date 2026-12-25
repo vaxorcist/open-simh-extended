@@ -1,4 +1,4 @@
-<!-- open-simh-extended/README.md  v31 (v31: SET CPU MPIDLE for MP=TURNS; v30: MP=PROCESSES on the VAX 6600 too, the time window (MPWINDOW); v29: MP=PROCESSES on the VAX 8300 (VMS V4.7 multiprocessing) and with VMS V4.7 on the 8800; v28: MP=PROCESSES runs VMS V5.5 SMP on the VAX 6200-6500 too (with the FV64A), debug file per CPU process; v27: MP=PROCESSES runs VMS V5.5 SMP on the VAX 8800 family; v26: multiprocessor VAXen: SET CPU MP=PROCESSES (experimental, first steps), branch mp-processes; v25: vax6000: a DWMBA/DWMBB only with VAXBI devices, SET XBI DISABLED; v24: up to six DEMNAs (EX, EXB-EXF); v23: vax6000: DEMNA XMI Ethernet adapter (EX); v22: vax6000: tapes on the KDM70 (KDMT-KDMDT, TA81/TA90); v21: new simulator vax6000 (VAX 6200, 6300, 6400, 6500, 6600; FV64A vector processors; MS62A/MS65A memory; DWMBA/DWMBB with the VAXBI devices; KDM70; native console; VMS V5.5 SMP); shared SSC module; branches ssc-shared, vax6000; v20: SET CPU PRIMARY: another CPU of a VAX 8800/8820-8840 as the primary; v19: the two generations Nautilus and Polarstar, VAX 8810, 8820N/8810N; v18: VAX 8820/8830/8840 models of vax8800; v17: VAX 8800 with two NBIs and four VAXBIs; v16: new simulator vax8800 (VAX 8500/8550/8700/8800, two CPUs, NBI, VAXBI devices, console storage); branches bi-shared, vax8800; v15: VAX 8200/8300 battery-backed watch chip, no date prompt at every boot; branch ka820-toy; v14: VMS SHUTDOWN from the KDB50 no longer hangs at OPCCRASH (crash dump of physical page 0); branch rq-map0; v13: a saved KA820 EEPROM image (DEC's EBUCA EEPROM.IMA) attaches as it is, the console RCX50 as the diagnostics check it; v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
+<!-- open-simh-extended/README.md  v32 (v32: the multiprocessing paragraph brought up to date (step S9): hosts, interprocessor interrupts, breakpoints, user guide; v31: SET CPU MPIDLE for MP=TURNS; v30: MP=PROCESSES on the VAX 6600 too, the time window (MPWINDOW); v29: MP=PROCESSES on the VAX 8300 (VMS V4.7 multiprocessing) and with VMS V4.7 on the 8800; v28: MP=PROCESSES runs VMS V5.5 SMP on the VAX 6200-6500 too (with the FV64A), debug file per CPU process; v27: MP=PROCESSES runs VMS V5.5 SMP on the VAX 8800 family; v26: multiprocessor VAXen: SET CPU MP=PROCESSES (experimental, first steps), branch mp-processes; v25: vax6000: a DWMBA/DWMBB only with VAXBI devices, SET XBI DISABLED; v24: up to six DEMNAs (EX, EXB-EXF); v23: vax6000: DEMNA XMI Ethernet adapter (EX); v22: vax6000: tapes on the KDM70 (KDMT-KDMDT, TA81/TA90); v21: new simulator vax6000 (VAX 6200, 6300, 6400, 6500, 6600; FV64A vector processors; MS62A/MS65A memory; DWMBA/DWMBB with the VAXBI devices; KDM70; native console; VMS V5.5 SMP); shared SSC module; branches ssc-shared, vax6000; v20: SET CPU PRIMARY: another CPU of a VAX 8800/8820-8840 as the primary; v19: the two generations Nautilus and Polarstar, VAX 8810, 8820N/8810N; v18: VAX 8820/8830/8840 models of vax8800; v17: VAX 8800 with two NBIs and four VAXBIs; v16: new simulator vax8800 (VAX 8500/8550/8700/8800, two CPUs, NBI, VAXBI devices, console storage); branches bi-shared, vax8800; v15: VAX 8200/8300 battery-backed watch chip, no date prompt at every boot; branch ka820-toy; v14: VMS SHUTDOWN from the KDB50 no longer hangs at OPCCRASH (crash dump of physical page 0); branch rq-map0; v13: a saved KA820 EEPROM image (DEC's EBUCA EEPROM.IMA) attaches as it is, the console RCX50 as the diagnostics check it; v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
 # open-simh-extended
 
 **A fork of [Open SIMH](https://github.com/open-simh/simh) with new devices and
@@ -120,22 +120,24 @@ The work is by Ulli (vaxorcist), developed with Claude (Anthropic).
   ROMs are not used. The CVAX SSC is now a shared module (`vax_ssc.c`),
   also used by the MicroVAX 3900, as are the XMI bus (`vax_xmi.c`) and the
   vector processor (`vax_vector.c`).
-- **Multiprocessor VAXen on host cores** (`vax8200`, `vax8800`, `vax6000`;
-  experimental, in progress): `SET CPU MP=PROCESSES` runs every secondary
-  CPU in a host process of its own (Linux, macOS), with guest memory in
-  shared memory and atomic byte/word stores and interlocked instructions;
-  `MP=TURNS` (the CPUs take turns in one process) stays the default; a
-  secondary's device register accesses and console go through the primary
-  process. VMS V5.5 SMP runs this way on the VAX 8800 family (8820-8840:
-  two loops on an 8820 ran in 42 s each instead of 79 s) and on the VAX
-  6200-6500, vector processors included; with `SET DEBUG` each CPU process
-  writes to a file of its own (`<file>-cpuN`); VMS V4.7 multiprocessing
-  on the VAX 8800 and 8300 runs in both modes too, and the VAX 6600 is
-  done as well; `SET CPU MPWINDOW=n` keeps the CPU processes within n
-  instructions of each other (default 100000). With MP=TURNS,
-  `SET CPU MPIDLE` (experimental, default off) ends an idle CPU's turn at
-  once, so a busy CPU gets the host thread. Design:
-  `docs/SIMH_MP_processes_design.md` on the `notes` branch.
+- **Multiprocessor VAXen on host cores** (`vax8200`, `vax8800`, `vax6000`):
+  `SET CPU MP=PROCESSES` (experimental) runs every secondary CPU in a host
+  process of its own, with guest memory in shared memory and atomic
+  byte/word stores and interlocked instructions; the primary keeps the
+  devices and the console. `MP=TURNS` (all CPUs in turns in one host
+  thread, exact and repeatable) stays the default. Runs VMS V5.5 SMP on
+  the VAX 8800 family and the VAX 6200-6600 (vector processors included)
+  and VMS V4.7 multiprocessing on the VAX 8800 and 8300, in both modes.
+  `SET CPU MPWINDOW=n` keeps the CPU processes within n instructions of
+  each other; interprocessor interrupts reach their target before the
+  sender goes on, as on the hardware; breakpoints, SAVE/RESTORE (across
+  the modes) and debug files per CPU process work. With MP=TURNS,
+  `SET CPU MPIDLE` ends an idle CPU's turn at once. Needs a POSIX host
+  with `shm_open`; tested on Linux x86-64. On a 2-core host an 8840 with
+  VMS V5.5 gave 188 VUPs over four CPUs with MP=PROCESSES against 83 with
+  MP=TURNS (`MPVUPS.COM`). User guide: `docs/SIMH_MP_processes_user.md`,
+  design: `docs/SIMH_MP_processes_design.md` (both on the `notes`
+  branch); `HELP CPU`.
 - **VAX-11/730 RB730**: disk images in DEC logical block order (an RB02
   cartridge is interchangeable with an RL02 on the RL11), the SIMH disk
   library (VHD, autosizing), and status, seek and range fixes.
