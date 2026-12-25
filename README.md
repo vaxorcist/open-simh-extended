@@ -1,4 +1,4 @@
-<!-- open-simh-extended/README.md  v6 (branch notes, 2026-11-07; v6: patch 6 v2 (one RB80), patch 5 v15; v5: patch 1 v11, DMV11 on the MicroVAX I; v4: patch 5 v14; v3: patch 5 v13; v2: RC25, patch 5 v12) -->
+<!-- open-simh-extended/README.md  v7 (branch notes, 2026-12-25; v7: tests/bad_block; v6: patch 6 v2 (one RB80), patch 5 v15; v5: patch 1 v11, DMV11 on the MicroVAX I; v4: patch 5 v14; v3: patch 5 v13; v2: RC25, patch 5 v12) -->
 # open-simh-extended: notes, tools and tests
 
 This is the `notes` branch of **vaxorcist/open-simh-extended**, a fork of
@@ -91,6 +91,7 @@ make vax780              # or any other simulator; SDL2 development files for so
 | `rb730/rbtest.py` | RB730 regression: VMS V3.5 on the VAX-11/730 (RB80 and RB02), then the RB02 cartridge on the VAX-11/750 RL11. The VMS disk images are not included; give their paths in `RBTEST_RB80` and `RBTEST_RP06` |
 | `rb730/mkvhd.ini`, `rb730/mkvhd31.ini` | copy an RB80 image into a VHD container (for the VHD test runs) |
 | `rb730/realism.ini` | realism mode on the VAX-11/730: RB80 and RB02 with RUN/STOP, mount verification and seek sounds |
+| `bad_block/` | bad block table on the last track of new disk images (known issue 249): `lasttrack.py`; see `bad_block/README.txt` |
 | `rc25/` | RC25 realism tests on the MicroVAX 3900 console (`c1`–`c9b`); see `rc25/README.txt` |
 
 ### patches/
