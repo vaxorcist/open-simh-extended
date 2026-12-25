@@ -126,6 +126,13 @@ extern void (*mp_publish)(void);                        /* model: primary, at it
                                                            the CPU processes) */
 extern int32 (*mp_call)(int32 a, int32 b);              /* model: an MP_CALL request
                                                            (e.g. an IDENT), primary */
+extern int32 (*mp_cpu_num)(int32 n);                    /* model: the CPU number the
+                                                           guest knows for context n
+                                                           (VAX 8800: the primary need
+                                                           not be CPU 0); NULL: n */
+extern int32 (*mp_cpu_count)(void);                     /* model: the CPUs of the
+                                                           model; NULL: KA_NUM */
+int32 mp_cpu_name (int32 n);                            /* mp_cpu_num, or n */
 
 /* The I/O mailbox: in a CPU process every access to I/O space and to the
    IPRs the model names (MP_IPR_REMOTE) is carried out by the primary,

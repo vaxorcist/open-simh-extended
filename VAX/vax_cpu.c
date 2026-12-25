@@ -798,8 +798,9 @@ if (abortval > 0) {                                     /* sim stop? */
             cpu_mp_bkpc[cur_cpu] = (uint32) PC;         /* instruction of the */
             cpu_mp_bkany = cpu_mp_bkany + 1;            /* next run */
             }
-        sim_printf ("\r\n%%SIM-INFO: stopped while KA%d was running: its PC=%08X, PSL=%08X\r\n",
-                    cur_cpu, PC, PSL);                  /* (SCP shows the primary) */
+        sim_printf ("\r\n%%SIM-INFO: stopped while CPU %d was running: its PC=%08X, PSL=%08X\r\n",
+                    mp_cpu_name (cur_cpu), PC, PSL);    /* (SCP shows the primary; */
+                                                        /* the guest's CPU number) */
         cpu_mp_switch (0);
         set_map_reg ();
         }

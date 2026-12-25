@@ -1690,6 +1690,11 @@ static int32 ka_mp_call (int32 a, int32 b)              /* primary: the vector o
 return slu_vector ();                                   /* (cur_cpu = 1) */
 }
 
+static int32 ka_mp_ncpu (void)                          /* the CPUs: KA0, and KA1 if */
+{                                                       /* enabled */
+return (ka_dev[1].flags & DEV_DIS)? 1: 2;
+}
+
 void ka_mp_setup (void)
 {
 extern int32 slu_int_h[KA_NUM], tmr_int_h, tto_int_h, ipir_h, tmr1_iccs_h;
@@ -1699,6 +1704,7 @@ extern UNIT tto_unit[];
 
 mp_model_ok = 1;
 mp_call = &ka_mp_call;
+mp_cpu_count = &ka_mp_ncpu;                             /* KA1 enabled: 2 */
 mp_share ((void **) &slu_int_p, slu_int_h, sizeof (slu_int_h));
 mp_share ((void **) &tmr_int_p, &tmr_int_h, sizeof (tmr_int_h));
 mp_share ((void **) &tto_int_p, &tto_int_h, sizeof (tto_int_h));
