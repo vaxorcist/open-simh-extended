@@ -1,4 +1,4 @@
-open-simh-extended/tests/vax_mp/README.txt  v9 (v9: mpvups/ (MPVUPS.COM, aggregate VUPs of a multiprocessor VAX); v8: v47/x83cs.ini, the results of mp-processes 2e1bc68 (IPIs at once, known issues 243, 245, 246); v7: t7/bk.ini (known issue 244), v47/x83q*.ini v2 (DEPOSIT CPU QUANTUM), the case 243 analysis; v6: v6: T7/T8: t7/, results of mp-processes bc8082a; v5: VAX 6600 and the time window: smp66.ini, results of mp-processes e40ac46; v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
+open-simh-extended/tests/vax_mp/README.txt  v10 (v10: t2_vax8200.ini v2 (SET KA1 ENABLE, known issue 248), T10 results of Ulli; v9: mpvups/ (MPVUPS.COM, aggregate VUPs of a multiprocessor VAX); v8: v47/x83cs.ini, the results of mp-processes 2e1bc68 (IPIs at once, known issues 243, 245, 246); v7: t7/bk.ini (known issue 244), v47/x83q*.ini v2 (DEPOSIT CPU QUANTUM), the case 243 analysis; v6: v6: T7/T8: t7/, results of mp-processes bc8082a; v5: VAX 6600 and the time window: smp66.ini, results of mp-processes e40ac46; v4: VMS V4.7 multiprocessing on the VAX 8800 and 8300, v47/; results of mp-processes 8a9ca34; v3: VAX 6200-6500 with MP=PROCESSES: smp6p.ini, dbgfiles.ini, results of mp-processes 7f067e9; v2: VAX 8800 family with MP=PROCESSES: s8800.ini, load8820.ini, results of mp-processes 07dc457)
 
 Tests of SET CPU MP=PROCESSES (docs/SIMH_MP_processes_design.md, branch
 mp-processes).  Disk paths are workspace copies of Ulli's VMS V5.5 disk:
@@ -179,3 +179,17 @@ known issues 243, 245, 246):
 mpvups/ (2026-12-24): MPVUPS.COM, the aggregate integer CPU power of a
 multiprocessor VAX in VUPs (VUPOMETER's loop in one subprocess per CPU),
 its test scripts and results: mpvups/README.txt.
+
+Step S9 (2026-12-25, mp-processes 6842f22):
+- t2_vax8200.ini v2: SET KA1 ENABLE (MPSTART no longer starts a disabled
+  KA1, known issue 248).  T2 exact on 6460 (both modes), 8840, 8300;
+  t7/bk.ini both modes; dbgfiles.ini: one debug file (t2.dbg-cpu1) for the
+  6220's one secondary.
+- VMS: v47/m88.ini (8800) MP=PROCESSES and TURNS, v47/m83.ini (8300)
+  MP=PROCESSES: no error, DEVOFFLINE after STOP/CPU, SHUTDOWN COMPLETE;
+  s8840.ini and smp6p.ini 6240 with MP=PROCESSES: SHUTDOWN COMPLETE, no
+  bug check.
+- T10 (Ulli, 4-core host, 8840, VMS V5.5, @MPVUPS 4 workers x 10000):
+  MP=PROCESSES 228.01, 229.67, 205.61 VUPs; MP=TURNS 60.78, 57.25, 58.89.
+  SHOW CPU MP: CPU 0 waited for 2401/2533/2705 IPIs (cumulative), 28/30/32
+  timed out; the secondaries waited for none.

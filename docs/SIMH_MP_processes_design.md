@@ -1,5 +1,5 @@
-<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v12, 2026-12-24 (v12: section 24, interprocessor interrupts delivered at once in both modes (Ulli's decision on section 23), known issues 245 and 246; v11: section 23, a secondary's breakpoint and CONTINUE (known issue 244), VMS V4.7 STOP/CPU (known issue 243) and the question of prompt IPINTR delivery; v10: SET CPU MPIDLE for MP=TURNS, section 22; v9: S5 done: breakpoints, T7 SAVE/RESTORE, T8, section 21; v8: debug time stamps (S5), the speed question answered, a proposal for MP=TURNS, section 20; v7: the VAX 6600 and step S4 (time window) done, section 19; v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
-# One host process per simulated CPU: design (v12)
+<!-- open-simh-extended/docs/SIMH_MP_processes_design.md  v13, 2026-12-25 (v13: section 25, step S9 (HELP, SHOW CPU MP, user guide, README) and T10 on Ulli's host; v12: section 24, interprocessor interrupts delivered at once in both modes (Ulli's decision on section 23), known issues 245 and 246; v11: section 23, a secondary's breakpoint and CONTINUE (known issue 244), VMS V4.7 STOP/CPU (known issue 243) and the question of prompt IPINTR delivery; v10: SET CPU MPIDLE for MP=TURNS, section 22; v9: S5 done: breakpoints, T7 SAVE/RESTORE, T8, section 21; v8: debug time stamps (S5), the speed question answered, a proposal for MP=TURNS, section 20; v7: the VAX 6600 and step S4 (time window) done, section 19; v6: step S8 (VAX 8300) done, VMS V4.7 tests, two core fixes, section 18; v5: the VAX 6200-6500 part of S7 done, debug files per CPU process (part of S5), section 17; v4: step S3 and the VAX 8800 part of S6 done, section 16; v3: Ulli's answers to M-1..M-12 (section 14); implementation decisions of steps S1 and S2 (section 15); v2: approved by Ulli and Kyle; scope widened to every multiprocessor VAX model (VAX 6000 added, section 12), implementation steps (section 13), questions to settle before the work starts (section 14); v1: first design: one host process per simulated CPU for the multiprocessor VAX simulators (vax8800, vax8200), with shared memory, a cross-process protocol, time synchronisation and a test plan; for Ulli and Kyle to review; nothing implemented) -->
+# One host process per simulated CPU: design (v13)
 
 **Status (v2, 2026-12-23):** approved by Ulli and Kyle ("Please start
 implementing this for all MP VAX models").  Sections 1-11 are v1 as
@@ -824,3 +824,33 @@ Ulli's decision on section 23: both modes.  Commit `mp-processes`
 
 **Next:** S9; T5/T6/T10 on Ulli's host (with SHOW CPU MP: IPI waits and
 time-outs on a 4-core host); the default mode.
+
+## 25. Step S9; T10 on Ulli's host (v13)
+
+Commit `mp-processes` 6842f22, `integration` aa18147 (README v33); patch
+44 v11.
+
+- **HELP CPU** (multiprocessing part) rewritten: QUANTUM, the hosts (POSIX
+  with `shm_open` and GCC atomics; tested on Linux x86-64 only: the earlier
+  "Linux, macOS" was never tested on macOS), the modes, the window, the
+  interprocessor interrupts, `sim>` behaviour, debug files, CPU numbers,
+  errors, known issue 247.
+- **SHOW CPU MP:** QUANTUM; only the model's CPUs, the primary first, by
+  the guest's CPU numbers; waits on a line of their own.
+- **Models tell the core** their CPU count (`mp_cpu_count`) and, on the VAX
+  8800, the guest's CPU numbers (`mp_cpu_num`); CPU processes, messages,
+  debug file names and MPSTART follow them (known issue 248).
+- **User guide:** `docs/SIMH_MP_processes_user.md` v1. README v32/v33.
+- **T10 (Ulli, 4-core host, VAX 8840, VMS V5.5, MPVUPS.COM 4 workers x
+  10000):** MP=PROCESSES 228.0, 229.7, 205.6 VUPs; MP=TURNS 60.8, 57.3,
+  58.9 VUPs: about 3.7 to 3.9 times.  SHOW CPU MP: the secondaries waited
+  for no IPI; CPU 0 waited for 2401, 2533, 2705 (counts since MP=PROCESSES
+  was set, so mostly from boot and startup; about 130-170 per MPVUPS run),
+  of which 28, 30, 32 timed out (about 1.2%, each costing the primary up
+  to 10 ms).  Why a target did not acknowledge within 10 ms on a host with
+  a core per CPU process is not known yet (host scheduling of four busy
+  processes plus the host's own work is the likely cause; not checked).
+
+**Open:** T6 (window sizes, a stopped CPU process) and T5 (ARM64) on a
+host; the decisions on the default mode, MPIDLE, and known issue 247;
+the IPI time-outs above.
