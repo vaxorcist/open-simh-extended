@@ -882,6 +882,8 @@ nmi_fault_int = 0;
 mchk_upc = 0;
 sim_vm_cmd = vax8800_cmd;
 mp_model_ok = 1;                                        /* MP=PROCESSES: ready */
+mp_cpu_num = &cpu_phys;                                 /* CPU numbers as the guest's */
+mp_cpu_count = &cpu_count;                              /* the model's CPUs */
 mp_share ((void **) &inop_rp, inop_req, sizeof (inop_req));
 mp_register_state (cpu_mcsts, sizeof (cpu_mcsts[0]));
 mp_register_state (cpu_nictrl, sizeof (cpu_nictrl[0]));

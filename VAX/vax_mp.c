@@ -322,8 +322,8 @@ static void mp_deb_name (char *nm, int32 n)
 {
 if ((mp_deb_last[0] == 0) || !strcmp (mp_deb_last, "STDOUT") ||
     !strcmp (mp_deb_last, "STDERR") || !strcmp (mp_deb_last, "LOG"))
-    sprintf (nm, "simh-cpu%d.dbg", n);
-else sprintf (nm, "%s-cpu%d", mp_deb_last, n);
+    sprintf (nm, "simh-cpu%d.dbg", mp_cpu_name (n));
+else sprintf (nm, "%s-cpu%d", mp_deb_last, mp_cpu_name (n));
 }
 static t_bool mp_cleanup_set = FALSE;
 
@@ -358,6 +358,21 @@ static struct {                                         /* abort state */
     } mp_ab[MP_NABST];
 static int32 mp_nab = 0;
 
+int32 (*mp_cpu_num)(int32 n) = NULL;                    /* model: context -> the guest's */
+int32 (*mp_cpu_count)(void) = NULL;                     /* CPU number; its CPUs */
+
+int32 mp_cpu_name (int32 n)                             /* what messages call CPU n */
+{
+return mp_cpu_num? mp_cpu_num (n): n;
+}
+
+static int32 mp_ncpu (void)                             /* the model's CPUs */
+{
+int32 c = mp_cpu_count? mp_cpu_count (): KA_NUM;
+
+return ((c < 1) || (c > KA_NUM))? KA_NUM: c;
+}
+
 int32 (*mp_io_local)(int32 op, uint32 pa) = NULL;       /* model: done in the CPU
                                                            process itself */
 void (*mp_publish)(void) = NULL;                        /* model: primary, turn end */
@@ -366,6 +381,7 @@ int32 (*mp_call)(int32 a, int32 b) = NULL;              /* model: MP_CALL in the
 
 extern CPU_CTX cpu_ctx[];
 extern t_bool cpu_mp_run[];
+extern int32 cpu_mp_quantum;                            /* instructions per turn */
 extern int32 cpu_mp_bkany;                              /* breakpoint passes of the */
 extern t_bool cpu_mp_bkskip[];                          /* CPUs (vax_cpu.c, known */
 extern uint32 cpu_mp_bkpc[];                            /* issue 244) */
@@ -691,30 +707,37 @@ mp_window = w;
 return SCPE_OK;
 }
 
-/* SET CPU MPSTART=n:address: start halted secondary n at address (kernel
-   mode, interrupt stack, IPL 31, memory management off), as its console
-   would.  A test aid for both modes; the guest starts its secondaries
-   through the models' consoles. */
+/* SET CPU MPSTART=n:address: start halted secondary CPU n at address
+   (kernel mode, interrupt stack, IPL 31, memory management off), as its
+   console would.  n is the CPU number the guest knows (VAX 8800: not
+   always the context number).  A test aid for both modes; the guest
+   starts its secondaries through the models' consoles. */
 
 t_stat mp_set_start (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
 char gbuf[CBUFSIZE];
 t_stat r;
-int32 n;
+int32 n, c;
 uint32 a;
 
 if (cptr == NULL)
     return sim_messagef (SCPE_ARG, "SET CPU MPSTART=n:address\n");
 cptr = get_glyph (cptr, gbuf, ':');
 n = (int32) get_uint (gbuf, 10, KA_NUM - 1, &r);
-if ((r != SCPE_OK) || (n < 1) || (*cptr == 0))
-    return sim_messagef (SCPE_ARG, "SET CPU MPSTART=n:address (n = 1 to %d)\n", KA_NUM - 1);
+if ((r != SCPE_OK) || (*cptr == 0))
+    return sim_messagef (SCPE_ARG, "SET CPU MPSTART=n:address\n");
+for (c = 1; c < mp_ncpu (); c++) {                      /* the secondary with that */
+    if (mp_cpu_name (c) == n)                           /* number */
+        break;
+    }
+if (c >= mp_ncpu ())
+    return sim_messagef (SCPE_ARG, "MPSTART: CPU %d is not a secondary CPU of this configuration\n", n);
 a = (uint32) get_uint (cptr, 16, 0xFFFFFFFF, &r);
 if (r != SCPE_OK)
     return sim_messagef (SCPE_ARG, "MPSTART: bad address %s\n", cptr);
-if (cpu_mp_run[n])
+if (cpu_mp_run[c])
     return sim_messagef (SCPE_NOFNC, "MPSTART: CPU %d is running\n", n);
-cpu_start (n, a);
+cpu_start (c, a);
 return SCPE_OK;
 }
 
@@ -735,67 +758,95 @@ t_stat mp_show (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 static const char *stn[] = { "-", "running", "halted", "ended" };
 int32 n;
 
-fprintf (st, "MP=%s, MPWINDOW=%d, %s", (mp_mode == MP_PROCESSES)? "PROCESSES": "TURNS", mp_window,
-         cpu_mp_idle? "MPIDLE": "NOMPIDLE");
+t_bool pr = (mp_mode == MP_PROCESSES) && (mp_ctl != NULL);
+
+fprintf (st, "MP=%s, QUANTUM=%d, MPWINDOW=%d, %s", (mp_mode == MP_PROCESSES)? "PROCESSES": "TURNS",
+         cpu_mp_quantum, mp_window, cpu_mp_idle? "MPIDLE": "NOMPIDLE");
 if (mp_mode == MP_PROCESSES)
     fprintf (st, ", %d run(s) with CPU processes", mp_nruns);
 fprintf (st, "\n");
-for (n = 1; n < KA_NUM; n++) {
-    fprintf (st, "  CPU %d: %s", n, cpu_mp_run[n]? "running": "halted");
-    if ((mp_mode == MP_PROCESSES) && (mp_ctl != NULL) && mp_ctl->pid[n])
+for (n = 0; n < mp_ncpu (); n++) {                      /* the model's CPUs, by the */
+    fprintf (st, "  CPU %d: ", mp_cpu_name (n));        /* numbers the guest knows */
+    if (n == 0)
+        fprintf (st, "primary%s", pr? " (this process)": "");
+    else fprintf (st, "%s", cpu_mp_run[n]? "running": "halted");
+    if (pr && (n != 0) && mp_ctl->pid[n])
         fprintf (st, ", last process %d (%s, %s)", (int) mp_ctl->pid[n],
                  stn[mp_ctl->state[n] & 3], mp_reason_text (mp_ctl->reason[n]));
-    if ((mp_mode == MP_PROCESSES) && (mp_ctl != NULL))
-        fprintf (st, ", %u wait(s) at the time window, %u IPI(s) waited for (%u timed out)",
-                 mp_ctl->wwaits[n], mp_ctl->ipi[n].waits, mp_ctl->ipi[n].tmo);
     fprintf (st, "\n");
+    if (pr)
+        fprintf (st, "         %u wait(s) at the time window, %u IPI(s) waited for (%u timed out)\n",
+                 mp_ctl->wwaits[n], mp_ctl->ipi[n].waits, mp_ctl->ipi[n].tmo);
     }
-if ((mp_mode == MP_PROCESSES) && (mp_ctl != NULL))
-    fprintf (st, "  CPU 0: %u wait(s) at the time window, %u IPI(s) waited for (%u timed out)\n",
-             mp_ctl->wwaits[0], mp_ctl->ipi[0].waits, mp_ctl->ipi[0].tmo);
 return SCPE_OK;
 }
 
 void mp_help (FILE *st)
 {
-fprintf (st, "Multiprocessing on the host (experimental)\n\n");
-fprintf (st, "   sim> SET CPU MP=TURNS                the CPUs take turns in this\n");
-fprintf (st, "                                        process (default)\n");
+fprintf (st, "Multiprocessing on the host\n");
+fprintf (st, "\n");
+fprintf (st, "   sim> SET CPU MP=TURNS                the CPUs take turns in one host\n");
+fprintf (st, "                                        thread (default)\n");
 fprintf (st, "   sim> SET CPU MP=PROCESSES            every secondary CPU runs in a host\n");
-fprintf (st, "                                        process of its own (Linux, macOS)\n");
-fprintf (st, "   sim> SET CPU MPWINDOW=n              most instructions a CPU process may\n");
-fprintf (st, "                                        run ahead of the slowest (default\n");
-fprintf (st, "                                        100000)\n");
-fprintf (st, "   sim> SET CPU MPSTART=n:address       start halted secondary n at address\n");
-fprintf (st, "                                        (kernel, IPL 31, memory management\n");
-fprintf (st, "                                        off; for tests)\n");
+fprintf (st, "                                        process of its own (experimental)\n");
+fprintf (st, "   sim> DEPOSIT CPU QUANTUM n           instructions per turn (default 100)\n");
+fprintf (st, "   sim> SET CPU MPWINDOW=n              MP=PROCESSES: most instructions a\n");
+fprintf (st, "                                        CPU may run ahead of the slowest\n");
+fprintf (st, "                                        (default 100000; 0: no limit)\n");
 fprintf (st, "   sim> SET CPU MPIDLE                  MP=TURNS: an idle CPU's turn ends at\n");
-fprintf (st, "                                        once (SET CPU IDLE=... sees its idle\n");
-fprintf (st, "                                        loop); the host sleeps when all are\n");
-fprintf (st, "                                        idle (experimental)\n");
+fprintf (st, "                                        once; the host sleeps when all are\n");
+fprintf (st, "                                        idle (needs SET CPU IDLE=...)\n");
 fprintf (st, "   sim> SET CPU NOMPIDLE                every CPU takes its whole turn\n");
 fprintf (st, "                                        (default)\n");
-fprintf (st, "   sim> SHOW CPU MP                     mode, window and the CPU processes\n\n");
-fprintf (st, "With MP=PROCESSES guest memory is shared between the processes; byte\n");
-fprintf (st, "and word stores and the interlocked instructions are atomic.  A\n");
-fprintf (st, "secondary's device register accesses and console are carried out by\n");
-fprintf (st, "this process.  The CPU processes exist while the simulator runs; at\n");
-fprintf (st, "sim> this process holds every CPU again, so EXAMINE, DEPOSIT, SAVE and\n");
-fprintf (st, "RESTORE work as with MP=TURNS.  While CPU processes run this process\n");
-fprintf (st, "does not idle.  With SET DEBUG the debug output of CPU process n goes\n");
-fprintf (st, "to a file of its own: the debug file's name with -cpun added.  Done for\n");
-fprintf (st, "the VAX 8800 family (VMS V5.5 SMP, V4.7 multiprocessing), the VAX 8300\n");
-fprintf (st, "(VMS V4.7) and the VAX 6000 family (VMS V5.5 SMP).  The time window:\n");
-fprintf (st, "a CPU more than MPWINDOW instructions ahead of the slowest running CPU\n");
-fprintf (st, "waits for it (MPWINDOW=0: no window); SHOW CPU MP counts the waits.\n");
-fprintf (st, "More CPU processes than host cores work, but CPUs waiting for one\n");
-fprintf (st, "another then lose time (docs/SIMH_MP_processes_design.md).\n\n");
-fprintf (st, "Interprocessor interrupts (KA820 IPINTR, VAX 8800 INOP and NBW, VAX\n");
-fprintf (st, "6000 IP IVINTR) reach their target before the sender goes on, as on\n");
-fprintf (st, "the hardware: with MP=TURNS the sender's turn ends and the target runs\n");
-fprintf (st, "next; with MP=PROCESSES the target sees it at its next instruction and\n");
-fprintf (st, "the sender waits (at most 10 ms) until the target has run 20 more\n");
-fprintf (st, "instructions.  SHOW CPU MP counts these waits per sending CPU.\n\n");
+fprintf (st, "   sim> SET CPU MPSTART=n:address       start halted secondary CPU n at\n");
+fprintf (st, "                                        address (kernel, IPL 31, memory\n");
+fprintf (st, "                                        management off; for tests)\n");
+fprintf (st, "   sim> SHOW CPU MP                     the settings, and per CPU its\n");
+fprintf (st, "                                        state, its last process and waits\n");
+fprintf (st, "\n");
+fprintf (st, "MP=TURNS is exact and repeatable.  An idle CPU (its guest's idle loop) and\n");
+fprintf (st, "a secondary stopped by VMS V5's STOP/CPU (it spins at IPL 31) still take\n");
+fprintf (st, "their turns, so a single busy job gets about 1/n of the host thread;\n");
+fprintf (st, "SET CPU MPIDLE gives an idle CPU's turns to the others.\n");
+fprintf (st, "\n");
+fprintf (st, "MP=PROCESSES needs a POSIX host with shm_open and GCC's atomic built-ins;\n");
+fprintf (st, "it is tested on Linux x86-64 only.  The CPU processes exist while the\n");
+fprintf (st, "simulator runs (from BOOT or CONTINUE to the next stop); guest memory is\n");
+fprintf (st, "shared and byte and word stores and the interlocked instructions are\n");
+fprintf (st, "atomic.  This process (the primary, the guest's CPU 0 or primary CPU)\n");
+fprintf (st, "keeps every device and the console and carries out the secondaries'\n");
+fprintf (st, "device register accesses.  Runs are not repeatable.  Every running CPU\n");
+fprintf (st, "process keeps a host core busy, also in the guest's idle loop: more CPUs\n");
+fprintf (st, "than host cores work, but the CPUs then lose time waiting for one another.\n");
+fprintf (st, "The time window: a CPU more than MPWINDOW instructions ahead of the\n");
+fprintf (st, "slowest running CPU waits for it.\n");
+fprintf (st, "\n");
+fprintf (st, "Interprocessor interrupts (KA820 IPINTR, VAX 8800 INOP and NBW, VAX 6000\n");
+fprintf (st, "IP IVINTR) reach their target before the sender goes on, as on the\n");
+fprintf (st, "hardware: with MP=TURNS the sender's turn ends and the target runs next;\n");
+fprintf (st, "with MP=PROCESSES the target sees it at its next instruction and the\n");
+fprintf (st, "sender waits (at most 10 ms) until the target has run 20 more\n");
+fprintf (st, "instructions.  SHOW CPU MP counts these waits and time-outs per sending\n");
+fprintf (st, "CPU.\n");
+fprintf (st, "\n");
+fprintf (st, "At sim> this process holds every CPU in both modes: EXAMINE, DEPOSIT,\n");
+fprintf (st, "SAVE and RESTORE work as with MP=TURNS, and a SAVE file can be restored\n");
+fprintf (st, "in either mode.  Ctrl-E and a breakpoint hit by any CPU stop all CPUs\n");
+fprintf (st, "(\"CPU n stopped: Breakpoint\"); CONTINUE goes on past the breakpoint.\n");
+fprintf (st, "STEP n counts the primary's instructions; with MP=PROCESSES the other\n");
+fprintf (st, "CPUs run meanwhile.  With SET DEBUG the debug output of CPU process n\n");
+fprintf (st, "goes to a file of its own: the debug file's name with -cpun added\n");
+fprintf (st, "(simh-cpun.dbg when the debug output goes to the console).  Messages and\n");
+fprintf (st, "SHOW CPU MP use the CPU numbers the guest knows (VAX 8800: the primary\n");
+fprintf (st, "need not be CPU 0).  A CPU process that ends unexpectedly stops the run\n");
+fprintf (st, "with an error; the shared memory of a simulator that was killed is\n");
+fprintf (st, "removed by the next one that starts (Linux).  With MP=PROCESSES the guest\n");
+fprintf (st, "may count more CPU time than elapsed time for a process on a secondary.\n");
+fprintf (st, "\n");
+fprintf (st, "Done for the VAX 8800 family (VMS V5.5 SMP, V4.7 multiprocessing), the\n");
+fprintf (st, "VAX 8300 (VMS V4.7) and the VAX 6000 family (VMS V5.5 SMP).  Details:\n");
+fprintf (st, "docs/SIMH_MP_processes_user.md and docs/SIMH_MP_processes_design.md.\n");
+fprintf (st, "\n");
 }
 
 /* Atomic merge of (val & mask) into the longword at p */
@@ -960,8 +1011,8 @@ if (sim_deb) {                                          /* debug output: each CP
         strlcpy (mp_deb_last, dn, sizeof (mp_deb_last));
         mp_deb_fresh = TRUE;
         mp_deb_name (nm, 1);
-        sim_messagef (SCPE_OK, "MP: debug output of CPU n (1-%d) to %s (n for 1)\n",
-                      KA_NUM - 1, nm);
+        sim_messagef (SCPE_OK, "MP: debug output of each secondary CPU to a file of its own, e.g. %s\n",
+                      nm);
         }
     }
 for (n = 0; n < KA_NUM; n++) {                          /* the time window */
@@ -972,6 +1023,10 @@ for (n = 1; n < KA_NUM; n++) {
     mp_ctl->state[n] = MP_ST_NONE;
     mp_ctl->reason[n] = 0;
     mp_ctl->st_len[n] = 0;
+    if (n >= mp_ncpu ()) {                              /* a CPU the model (or this */
+        mp_ctl->pid[n] = 0;                             /* configuration) does not */
+        continue;                                       /* have: no process */
+        }
     pid = fork ();
     if (pid == 0) {                                     /* CPU process n */
         mp_child_init (n);
@@ -982,7 +1037,7 @@ for (n = 1; n < KA_NUM; n++) {
 
         mp_ctl->pid[n] = 0;
         mp_run_end (SCPE_OK);
-        return sim_messagef (SCPE_IERR, "MP: no host process for CPU %d: %s\n", n, strerror (err));
+        return sim_messagef (SCPE_IERR, "MP: no host process for CPU %d: %s\n", mp_cpu_name (n), strerror (err));
         }
     mp_ctl->pid[n] = (int32) pid;
     }
@@ -1005,7 +1060,6 @@ return SCPE_OK;
    back starts at the slowest count of the others, so the others do not
    wait for it to make up what it missed. */
 
-extern int32 cpu_mp_quantum;
 
 static void mp_win_join (int32 n)
 {
@@ -1097,7 +1151,7 @@ if (mp_publish != NULL)                                 /* the model's view for 
 if (mp_ctl->any_stop) {
     for (n = 1; n < KA_NUM; n++)
         if ((mp_ctl->state[n] == MP_ST_DONE) && (mp_ctl->reason[n] != SCPE_STOP)) {
-            sim_printf ("\r\n%%SIM-INFO: CPU %d stopped: %s, PC=%08X\r\n", n,
+            sim_printf ("\r\n%%SIM-INFO: CPU %d stopped: %s, PC=%08X\r\n", mp_cpu_name (n),
                         mp_reason_text (mp_ctl->reason[n]), mp_ctl->stop_pc[n]);
             return mp_ctl->reason[n];
             }
@@ -1113,7 +1167,7 @@ if ((++cnt & 0x3FF) == 0) {                             /* now and then: a CPU *
                 if (mp_ctl->state[n] != MP_ST_DONE) {
                     mp_ctl->pid[n] = 0;                 /* reaped */
                     sim_printf ("\r\n%%SIM-ERROR: the process of CPU %d (%d) ended without handing over its state\r\n",
-                                n, (int) pid);
+                                mp_cpu_name (n), (int) pid);
                     return SCPE_IERR;
                     }
                 mp_ctl->pid[n] = -mp_ctl->pid[n];       /* reaped, done */
@@ -1237,7 +1291,7 @@ for (n = 1; n < KA_NUM; n++) {
         if (mp_ctl->pid[n] > 0)
             kill ((pid_t) mp_ctl->pid[n], SIGKILL);
         sim_printf ("\r\n%%SIM-ERROR: the process of CPU %d did not hand over its state; CPU %d keeps its state of the start of the run\r\n",
-                    n, n);
+                    mp_cpu_name (n), mp_cpu_name (n));
         if (reason == SCPE_OK)
             reason = SCPE_IERR;
         }
@@ -1552,7 +1606,7 @@ if (!mp_atomic || (mp_self != 0) || (cpu == 0))
     return FALSE;
 if (!mp_told) {
     sim_printf ("\r\n%%SIM-INFO: MP=PROCESSES: %s of CPU %d is not yet done in its own process; stopping (SET CPU MP=TURNS to run this guest)\r\n",
-                what, cpu);
+                what, mp_cpu_name (cpu));
     mp_told = 1;
     }
 cpu_astop = 1;

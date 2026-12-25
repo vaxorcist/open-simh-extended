@@ -1926,11 +1926,17 @@ if (ex_int_levels (node) & (1 << l))
 return 0;                                               /* passive release */
 }
 
+static int32 ka_mp_ncpu (void)                          /* the model's CPUs */
+{
+return KA_NCPU;
+}
+
 static void ka_mp_setup (void)
 {
 int32 c;
 
 mp_model_ok = 1;
+mp_cpu_count = &ka_mp_ncpu;                             /* (CPU n is KA n) */
 if (sys_ka66a)                                          /* KA66A: NVAX IPRs, NCSR */
     ka66_mp_setup ();
 mp_io_local = &ka_mp_local;
