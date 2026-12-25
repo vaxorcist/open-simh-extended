@@ -129,7 +129,8 @@ timed out (the host did not run the target in time).
 
 ## 8. Not yet done or measured
 
-T5 (an ARM64 host: MP=PROCESSES is x86-64 only for now), T6 (time window
-sizes and a stopped CPU process) and T10 (speed on a 4-core host) are for
-Ulli's host. The default mode stays MP=TURNS until Ulli and Kyle decide
-otherwise.
+T5 (an ARM64 host: MP=PROCESSES is x86-64 only for now) and T6 (time
+window sizes and a stopped CPU process) are for a real host; T10 (speed
+on Ulli's 4-core host) is done (section 4). With MP=PROCESSES about 1% of
+the primary's interrupt waits timed out in T10 (cause not known yet). The
+default mode stays MP=TURNS until Ulli and Kyle decide otherwise.
