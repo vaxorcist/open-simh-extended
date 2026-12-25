@@ -958,6 +958,10 @@ fprintf (st, "images can still be used with SET RBn LAYOUT=OLD before the ATTACH
 fprintf (st, "temporary option); converting them once is better.\n");
 fprintf (st, "The RB80 has 31 sectors per track as DEC's drivers use it (242,606 blocks,\n");
 fprintf (st, "like the RM80, which has the same R80 drive); the old layout has 32.\n");
+fprintf (st, "\nA new image gets a DEC standard 144 bad block table on the whole last track\n");
+fprintf (st, "(the factory's and the user's part, no bad blocks) at ATTACH.  SET RBn\n");
+fprintf (st, "BADBLOCK writes it again, e.g. to an image made by an older version, which\n");
+fprintf (st, "left the user's part empty; it overwrites the last track.\n");
 fprintf (st, "\nSET RBn ONLINE (or LOAD) and SET RBn OFFLINE (or UNLOAD) are the LOAD button\n");
 fprintf (st, "of an RB02: OFFLINE spins the drive down (the cartridge stays attached),\n");
 fprintf (st, "ONLINE spins it up.  SHOW RBn SPINDLE shows the spindle state.  The RB80 is\n");

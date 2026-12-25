@@ -1535,6 +1535,10 @@ fprint_set_help (st, dptr);
 fprint_show_help (st, dptr);
 fprintf (st, "\nThe type options can be used only when a unit is not attached to a file.\n");
 fprintf (st, "The bad block option can be used only when a unit is attached to a file.\n");
+fprintf (st, "A new image gets the table at ATTACH.  The table fills the whole last\n");
+fprintf (st, "track (the factory's and the user's part) and lists no bad blocks.  SET RLn\n");
+fprintf (st, "BADBLOCK writes it again, e.g. to an image made by an older version, which\n");
+fprintf (st, "left the user's part empty; it overwrites the last track.\n");
 #if defined (VM_PDP11)
 fprintf (st, "The RL device supports the BOOT command.\n");
 #endif
