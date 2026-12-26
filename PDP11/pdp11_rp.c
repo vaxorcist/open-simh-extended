@@ -25,6 +25,11 @@
 
    rp           RH/RP/RM moving head disks
 
+   26-Dec-26    Ulli    A transfer cancelled by a reset (MBA INIT), a spin
+                        down or a detach no longer leaves its completion flag
+                        set: the next transfer took it for its own and gave
+                        the old buffer to the guest without reading the disk
+                        (known issue 252: HALT in the VMS V1.5 bugcheck)
    07-Nov-26    Ulli    Help: seek sounds fall back to sound/default_disk
    03-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): SET RPn ONLINE
                         and OFFLINE are the RUN/STOP button of the removable-
@@ -1256,6 +1261,7 @@ fnc = GET_FNC (rpcs1[drv]);                             /* get function */
 sim_debug(DBG_TRC, dptr, "rp_svc(rp%d(%s), %s, da=0x%X, fnc=%s)\n", drv, drv_tab[dtype].name, uptr->io_complete ? "Bottom" : "Top", da, rp_fname[fnc]);
 
 if (!rp_ready (uptr)) {                                 /* not attached/spun up? */
+    uptr->io_complete = 0;                              /* (a finished part is lost) */
     rp_set_er (ER1_UNS, drv);                           /* set drive error */
     if (fnc >= FNC_XFER)                                /* xfr? set done */
         mba_set_don (dibp->ba);
@@ -1459,6 +1465,7 @@ rp_spindles_init ();                                    /* (once) */
 for (i = 0; i < RP_NUMDR; i++) {
     uptr = dptr->units + i;
     sim_cancel (uptr);                                  /* (not the spindle) */
+    uptr->io_complete = 0;                              /* a cancelled transfer is lost */
     uptr->CYL = 0;
     if (rp_ready (uptr))                                /* attached, spun up? */
         rpds[i] = (rpds[i] & DS_VV) | DS_DPR | DS_RDY | DS_MOL |
@@ -1595,6 +1602,7 @@ if ((st == SND_SPIN_STOPPED) || (st == SND_SPIN_DOWN))
 sim_debug (DBG_REQ, &rp_dev, ">>RP%d spin down\n", drv);
 if (sim_is_active (uptr)) {                             /* operation in progress */
     sim_cancel (uptr);
+    uptr->io_complete = 0;                              /* (its result is lost) */
     rp_set_er (ER1_UNS, drv);
     if (GET_FNC (rpcs1[drv]) >= FNC_XFER)               /* transfer: done */
         mba_set_don (rp_dib.ba);
