@@ -27,6 +27,10 @@
    tb           KLESI-B TMSCP port (VAX 8200, VAXBI; adapter in vax820_klesib.c)
    kdmt         KDM70 tape side (VAX 6000, XMI; port in pdp11_rq.c)
 
+   26-Dec-26    Ulli    A command cancelled by a controller reset or by the
+                        TMSCP ABORT command no longer leaves its completion
+                        flag set: the unit's next command ended at once with
+                        the old result (known issue 252)
    23-Dec-26    Ulli    VAX 6000: the KDM70's tape side (devices KDMT,
                         KDMBT, KDMCT, KDMDT; TA81 and TA90 drives): a
                         hosted context without rings, whose commands and
@@ -1241,6 +1245,7 @@ if ((uptr = tq_getucb (lu))) {                          /* get unit */
         tpkt = uptr->cpkt;                              /* save match */
         uptr->cpkt = 0;                                 /* gonzo */
         sim_cancel (uptr);                              /* cancel unit */
+        ((struct tq_req_results *)uptr->results)->io_complete = 0; /* (its result is lost) */
         sim_activate (&tq_unit[TQ_QUEUE], tq_qtime);
         }
     else if (uptr->pktq &&                              /* head of q? */
@@ -2702,6 +2707,7 @@ for (i = 0; i < TQ_NUMDR + 2; i++) {                    /* init units */
         uptr->results = calloc (1, sizeof (struct tq_req_results));
     if (uptr->results == NULL)
         return SCPE_MEM;
+    ((struct tq_req_results *)uptr->results)->io_complete = 0; /* a cancelled command is lost */
     }
 if (tqc->hput)                                          /* hosted: attention messages */
     sim_activate_after (&tq_unit[TQ_TIMER], 1000000);   /* need the timer */

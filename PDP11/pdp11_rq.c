@@ -26,6 +26,11 @@
 
    rq           MSCP disk controller
 
+   26-Dec-26    Ulli    A transfer cancelled by a controller reset or by the
+                        MSCP ABORT command, or ended by a write protection
+                        set meanwhile, no longer leaves its completion flag
+                        set: the unit's next transfer ended at once with the
+                        old buffer (known issue 252)
    23-Dec-26    Ulli    VAX 6000: the KDM70's tape side: TMSCP packets go to
                         the tape server in pdp11_tq.c (devices KDMT-KDMDT)
                         and its responses come back through this port with
@@ -2614,6 +2619,7 @@ if ((uptr = rq_getucb (cp, lu))) {                      /* get unit */
         tpkt = uptr->cpkt;                              /* save match */
         uptr->cpkt = 0;                                 /* gonzo */
         sim_cancel (uptr);                              /* cancel unit */
+        uptr->io_complete = 0;                          /* (its result is lost) */
         sim_activate (dptr->units + RQ_QUEUE, rq_qtime);
         }
     else if (uptr->pktq &&                              /* head of q? */
@@ -3147,10 +3153,12 @@ if (bc == 0) {                                          /* no xfer? */
 
 if ((cmd == OP_ERS) || (cmd == OP_WR)) {                /* write op? */
     if (RQ_WPH (uptr)) {
+        uptr->io_complete = 0;                          /* (locked meanwhile) */
         rq_rw_end (cp, uptr, 0, ST_WPR | SB_WPR_HW);
         return SCPE_OK;
         }
     if (uptr->uf & UF_WPS) {
+        uptr->io_complete = 0;
         rq_rw_end (cp, uptr, 0, ST_WPR | SB_WPR_SW);
         return SCPE_OK;
         }
@@ -4123,6 +4131,7 @@ rq_clrint (cp);                                         /* clr intr req */
 for (i = 0; i < dptr->numunits; i++) {                  /* init units */
     uptr = &dptr->units[i];
     sim_cancel (uptr);                                  /* clr activity */
+    uptr->io_complete = 0;                              /* a cancelled transfer is lost */
     sim_disk_reset (uptr);
     uptr->cnum = cidx;                                  /* set ctrl index */
     uptr->flags = uptr->flags & ~(UNIT_ONL | UNIT_ATP);
