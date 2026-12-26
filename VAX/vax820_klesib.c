@@ -263,10 +263,19 @@ if (ublk >= KB_NMAPR)
 umap = kb_map[ublk];
 if (umap == 0xFFFFFFFF)
     return FALSE;
+if ((umap & KBMAP_DP) && (umap & KBMAP_ODD)) {          /* buffered dp, byte offset: */
+    ua = ua + 1;                                        /* the last byte of a page is */
+    if (VA_GETOFF (ua) == 0) {                          /* in the next mapped page */
+        ublk = ublk + 1;                                /* (known issue 254) */
+        if (ublk >= KB_NMAPR)
+            return FALSE;
+        umap = kb_map[ublk];
+        if (umap == 0xFFFFFFFF)
+            return FALSE;
+        }
+    }
 if (umap & KBMAP_VLD) {
     *ma = ((umap & KBMAP_PAG) << VA_V_VPN) + VA_GETOFF (ua);
-    if ((umap & KBMAP_DP) && (umap & KBMAP_ODD))        /* buffered dp, odd */
-        *ma = *ma + 1;
     if (ADDR_IS_MEM (*ma))
         return TRUE;
     if ((kb_biic.ber & BIBER_BTO) == 0) {
