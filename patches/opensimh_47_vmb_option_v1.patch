@@ -1,0 +1,501 @@
+From 34ae85ac013ebf07c5d8ebe7f27d87dd75085f7c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 09:07:03 +0100
+Subject: [PATCH] VAX: SET CPU VMB={file|BUILTIN} on every VAX whose BOOT
+ starts VMB (known issue 250)
+
+The 730, 750, 780, 8200 and 8600 always booted with SIMH's built-in VMB.
+VMS V2.0 maps 4 pages for the boot driver VMB gives it; the console TU58
+driver of the built-in VMB is larger, so BOOT TD of V2.0 stand-alone DSC on
+the 750 ended in a HALT at 80002BD3.  With V2.0's own VMB.EXE it boots.
+The 8800 and 6000 had the option already, each with its own copy: now one
+implementation in vax_cpu.c, with its HELP CPU text for all seven.
+---
+ VAX/vax6000_con.c    | 44 +++++----------------------------
+ VAX/vax6000_defs.h   |  6 ++---
+ VAX/vax730_defs.h    |  4 ++-
+ VAX/vax730_sys.c     |  2 +-
+ VAX/vax750_cmi.c     |  2 +-
+ VAX/vax750_defs.h    |  4 ++-
+ VAX/vax780_defs.h    |  4 ++-
+ VAX/vax780_sbi.c     |  2 +-
+ VAX/vax820_bi.c      |  2 +-
+ VAX/vax820_defs.h    |  4 ++-
+ VAX/vax860_abus.c    |  2 +-
+ VAX/vax860_defs.h    |  4 ++-
+ VAX/vax8800_defs.h   |  6 ++---
+ VAX/vax8800_sysdev.c | 35 ++------------------------
+ VAX/vax_cpu.c        | 58 ++++++++++++++++++++++++++++++++++++++++++++
+ VAX/vax_defs.h       | 16 ++++++++++++
+ 16 files changed, 106 insertions(+), 89 deletions(-)
+
+diff --git a/VAX/vax6000_con.c b/VAX/vax6000_con.c
+index d44d3dfa..efa72eae 100644
+--- a/VAX/vax6000_con.c
++++ b/VAX/vax6000_con.c
+@@ -144,7 +144,6 @@ static struct boot_dev boot_tab[] = {
+     };
+ 
+ char cpu_boot_cmd[CBUFSIZE] = { 0 };                    /* last BOOT command */
+-static char vmb_file[CBUFSIZE] = { 0 };                 /* SET CPU VMB= */
+ uint32 con_cca = 0;                                     /* CCA address, 0 = none */
+ uint32 sys_serial = 0;                                  /* SET CPU SERIAL= */
+ 
+@@ -436,19 +435,16 @@ t_stat cpu_boot (int32 unitno, DEVICE *dptr)
+ t_stat r;
+ int32 node;
+ 
+-if ((R[0] == BOOT_KDM70) && (vmb_file[0] == 0))         /* built-in VMB: no KDM70 */
++if ((R[0] == BOOT_KDM70) && (cpu_vmb_file[0] == 0))     /* built-in VMB: no KDM70 */
+     return sim_messagef (SCPE_NOFNC, "SIMH's built-in VMB has no KDM70 boot code: SET CPU VMB=file with the\n"
+                          "VMB.EXE of a VMS disk (VMS V5.5 or later; [SYSEXE]VMB.EXE) first\n");
+-if (sys_ka66a && (vmb_file[0] == 0))                    /* built-in VMB: no KA66A */
++if (sys_ka66a && (cpu_vmb_file[0] == 0))                /* built-in VMB: no KA66A */
+     return sim_messagef (SCPE_NOFNC, "SIMH's built-in VMB does not know the KA66A: SET CPU VMB=file with the\n"
+                          "VMB.EXE of a VMS disk (VMS V5.5 or later; [SYSEXE]VMB.EXE) first\n");
+ con_build_cca ();
+ node = ka_cur_node ();
+ WriteB (con_cca + CCA_HFLAG, ReadB (con_cca + CCA_HFLAG) | HF_BOOTIP);
+-if (vmb_file[0])                                        /* SET CPU VMB=file */
+-    r = cpu_load_bootcode (vmb_file, NULL, 0, FALSE, 0x200);
+-else
+-    r = cpu_load_bootcode (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE, FALSE, 0x200);
++r = cpu_load_vmb (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE); /* SET CPU VMB= or built-in */
+ if (r != SCPE_OK)
+     return r;
+ R[6] = 0;
+@@ -478,37 +474,12 @@ return SCPE_OK;
+ 
+ t_bool con_vmb_old_sid (void)                           /* fake SID now? */
+ {
+-return sys_ka65a && (vmb_file[0] == 0) && !mapen && (fault_PC == CON_VMB_SID_PC);
++return sys_ka65a && (cpu_vmb_file[0] == 0) && !mapen && (fault_PC == CON_VMB_SID_PC);
+ }
+ 
+ t_bool con_vmb_old_rcsr (void)                          /* answer RCSR now? */
+ {
+-return sys_ka65a && (vmb_file[0] == 0) && !mapen;
+-}
+-
+-/* SET CPU VMB=file / VMB=BUILTIN */
+-
+-t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+-{
+-if ((cptr == NULL) || (*cptr == 0))
+-    return SCPE_ARG;
+-if (strcasecmp (cptr, "BUILTIN") == 0)
+-    vmb_file[0] = 0;
+-else {
+-    FILE *f = sim_fopen (cptr, "rb");
+-
+-    if (f == NULL)
+-        return sim_messagef (SCPE_OPENERR, "VMB file %s not found\n", cptr);
+-    fclose (f);
+-    strlcpy (vmb_file, cptr, sizeof (vmb_file));
+-    }
+-return SCPE_OK;
+-}
+-
+-t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+-{
+-fprintf (st, "VMB=%s", vmb_file[0]? vmb_file: "built-in");
+-return SCPE_OK;
++return sys_ka65a && (cpu_vmb_file[0] == 0) && !mapen;
+ }
+ 
+ /* SET CPU SERIAL=n (CCA$Q_SERIALNUM) */
+@@ -690,10 +661,7 @@ fprintf (st, "   sim> BOOT RQ0                       a UDA50 disk behind the DWB
+ fprintf (st, "   sim> BOOT KDM0                      a KDM70's unit 0 (needs SET CPU VMB=file)\n\n");
+ fprintf (st, "BOOT builds the console communications area (CCA) and the memory\n");
+ fprintf (st, "bitmap at the top of memory, sets R0-R5 and R7 (the CCA) as the console\n");
+-fprintf (st, "does, and starts VMB at 200: SIMH's built-in VMB, or a VMB.EXE copied\n");
+-fprintf (st, "from a VMS disk:\n\n");
+-fprintf (st, "   sim> SET CPU VMB=file               boot with this VMB.EXE\n");
+-fprintf (st, "   sim> SET CPU VMB=BUILTIN            boot with SIMH's built-in VMB\n\n");
++fprintf (st, "does, and starts VMB at 200 (SET CPU VMB=, see below).\n\n");
+ fprintf (st, "Halts: with SET CPU CONHALT a HALT instruction enters the console, which\n");
+ fprintf (st, "restarts VMS through its restart parameter block, or boots again with\n");
+ fprintf (st, "the last BOOT command when the restart fails or VMS asked for a reboot.\n");
+diff --git a/VAX/vax6000_defs.h b/VAX/vax6000_defs.h
+index 2d9e3fa0..c817ed1a 100644
+--- a/VAX/vax6000_defs.h
++++ b/VAX/vax6000_defs.h
+@@ -198,18 +198,16 @@ extern t_stat ka_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ extern t_stat cpu_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ extern int32 mem_slots (int32 ncpu, int32 nvec);        /* MS62A slots beside the */
+                                                         /* processors */
++#define CPU_VMB_OPTION                                  /* SET CPU VMB= (vax_defs.h) */
+ #define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={62n0|63n0|64n0|65n0|66n0}",               \
+                               &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
+-                            { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \
+-                              &cpu_set_vmb, &cpu_show_vmb, NULL, "Set/Display the VMB used by BOOT" }, \
++                            CPU_VMB_MODIFIER                                                        \
+                             { MTAB_XTD|MTAB_VDV, 0, "SERIAL", "SERIAL=n",                           \
+                               &cpu_set_serial, &cpu_show_serial, NULL, "Set/Display the system serial number (CCA)" }, \
+                             { MTAB_XTD|MTAB_VDV, 0, "VECTOR", "VECTOR={0|1|2}",                     \
+                               &cpu_set_vector, &cpu_show_vector, NULL, "Set/Display the FV64A vector processors (VAX 6400)" },
+ extern t_stat cpu_set_vector (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ extern t_stat cpu_show_vector (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+-extern t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+-extern t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ extern t_stat cpu_set_serial (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ extern t_stat cpu_show_serial (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ 
+diff --git a/VAX/vax730_defs.h b/VAX/vax730_defs.h
+index 094199c2..174c13a8 100644
+--- a/VAX/vax730_defs.h
++++ b/VAX/vax730_defs.h
+@@ -140,9 +140,11 @@
+                         { UNIT_MSIZE, (5u << 20), NULL, "5M", &cpu_set_size, NULL, NULL, "Set Memory to 5M bytes" }, \
+                         { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
+ extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
++#define CPU_VMB_OPTION                                  /* SET CPU VMB= (vax_defs.h) */
+ #define CPU_MODEL_MODIFIERS                                                                     \
+                         { MTAB_XTD|MTAB_VDV, 0, "MODEL", NULL,                                  \
+-                              NULL, &cpu_show_model, NULL, "Display the simulator CPU Model" },
++                              NULL, &cpu_show_model, NULL, "Display the simulator CPU Model" },  \
++                        CPU_VMB_MODIFIER
+ 
+ /* Unibus I/O registers */
+ 
+diff --git a/VAX/vax730_sys.c b/VAX/vax730_sys.c
+index 17d98fb8..5e1974b0 100644
+--- a/VAX/vax730_sys.c
++++ b/VAX/vax730_sys.c
+@@ -559,7 +559,7 @@ t_stat cpu_boot (int32 unitno, DEVICE *dptr)
+ t_stat r;
+ 
+ 
+-r = cpu_load_bootcode (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE, FALSE, 0x200);
++r = cpu_load_vmb (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE);
+ if (r != SCPE_OK)
+     return r;
+ SP = PC = 512;
+diff --git a/VAX/vax750_cmi.c b/VAX/vax750_cmi.c
+index 64f99b3b..86a80a9d 100644
+--- a/VAX/vax750_cmi.c
++++ b/VAX/vax750_cmi.c
+@@ -757,7 +757,7 @@ t_stat cpu_boot (int32 unitno, DEVICE *dptr)
+ t_stat r;
+ 
+ if (PC == 0x200) {    /* Use VMB directly to boot */
+-    r = cpu_load_bootcode (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE, FALSE, 0x200);
++    r = cpu_load_vmb (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE);
+     if (r != SCPE_OK)
+         return r;
+     }
+diff --git a/VAX/vax750_defs.h b/VAX/vax750_defs.h
+index fb838fa1..a7f35ab9 100644
+--- a/VAX/vax750_defs.h
++++ b/VAX/vax750_defs.h
+@@ -165,10 +165,12 @@
+                         { UNIT_MSIZE, (1u << 23) + (7u << 20), NULL, "15M", &cpu_set_size, NULL, NULL, "Set Memory to 15M bytes" }, \
+                         { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
+ extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
++#define CPU_VMB_OPTION                                  /* SET CPU VMB= (vax_defs.h) */
+ #define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL",     NULL,                                      \
+                               NULL, &cpu_show_model, NULL, "Display the simulator CPU Model" },              \
+                             { MTAB_XTD|MTAB_VDV, 0, "BOOTDEV",   "BOOTDEV={A|B|C|D}",                       \
+-                              &vax750_set_bootdev, &vax750_show_bootdev, NULL, "Set Boot Device" },
++                              &vax750_set_bootdev, &vax750_show_bootdev, NULL, "Set Boot Device" }, \
++                            CPU_VMB_MODIFIER
+ extern t_stat vax750_set_bootdev (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ extern t_stat vax750_show_bootdev (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ 
+diff --git a/VAX/vax780_defs.h b/VAX/vax780_defs.h
+index 86f66e03..60cb482b 100644
+--- a/VAX/vax780_defs.h
++++ b/VAX/vax780_defs.h
+@@ -184,9 +184,11 @@
+                         { UNIT_MSIZE, (1u << 27), NULL, "128M", &cpu_set_size, NULL, NULL, "Set Memory to 128M bytes" },            \
+                         { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
+ extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
++#define CPU_VMB_OPTION                                  /* SET CPU VMB= (vax_defs.h) */
+ #define CPU_MODEL_MODIFIERS                                                                     \
+                         { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={780|785}",                     \
+-                          &cpu_set_model, &cpu_show_model, NULL, "Set/Show the simulator CPU Model" },
++                          &cpu_set_model, &cpu_show_model, NULL, "Set/Show the simulator CPU Model" }, \
++                        CPU_VMB_MODIFIER
+ 
+ /* Unibus I/O registers */
+ 
+diff --git a/VAX/vax780_sbi.c b/VAX/vax780_sbi.c
+index 931e6387..0fdeafe9 100644
+--- a/VAX/vax780_sbi.c
++++ b/VAX/vax780_sbi.c
+@@ -718,7 +718,7 @@ t_stat cpu_boot (int32 unitno, DEVICE *dptr)
+ {
+ t_stat r;
+ 
+-r = cpu_load_bootcode (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE, FALSE, 0x200);
++r = cpu_load_vmb (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE);
+ if (r != SCPE_OK)
+     return r;
+ SP = PC = 512;
+diff --git a/VAX/vax820_bi.c b/VAX/vax820_bi.c
+index 13a6a06e..6da7552f 100644
+--- a/VAX/vax820_bi.c
++++ b/VAX/vax820_bi.c
+@@ -797,7 +797,7 @@ t_stat cpu_boot (int32 unitno, DEVICE *dptr)
+ {
+ t_stat r;
+ 
+-r = cpu_load_bootcode (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE, FALSE, 0x200);
++r = cpu_load_vmb (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE);
+ if (r != SCPE_OK)
+     return r;
+ SP = PC = 512;
+diff --git a/VAX/vax820_defs.h b/VAX/vax820_defs.h
+index 3cfd6ad4..4a20612b 100644
+--- a/VAX/vax820_defs.h
++++ b/VAX/vax820_defs.h
+@@ -210,9 +210,11 @@ void wcs_load (int32 pa);                               /* MTPR WCSL */
+ 
+ /* CPU */
+ 
++#define CPU_VMB_OPTION                                  /* SET CPU VMB= (vax_defs.h) */
+ #define CPU_MODEL_MODIFIERS                                                                     \
+                         { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={8200|8250}",                   \
+-                              &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" },
++                              &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
++                        CPU_VMB_MODIFIER
+ 
+ /* Memory */
+ 
+diff --git a/VAX/vax860_abus.c b/VAX/vax860_abus.c
+index 500f13b1..d8363956 100644
+--- a/VAX/vax860_abus.c
++++ b/VAX/vax860_abus.c
+@@ -776,7 +776,7 @@ t_stat cpu_boot (int32 unitno, DEVICE *dptr)
+ {
+ t_stat r;
+ 
+-r = cpu_load_bootcode (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE, FALSE, 0x200);
++r = cpu_load_vmb (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE);
+ if (r != SCPE_OK)
+     return r;
+ SP = PC = 512;
+diff --git a/VAX/vax860_defs.h b/VAX/vax860_defs.h
+index 4680708a..aa4f8f99 100644
+--- a/VAX/vax860_defs.h
++++ b/VAX/vax860_defs.h
+@@ -204,9 +204,11 @@
+                         { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
+ extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
+ 
++#define CPU_VMB_OPTION                                  /* SET CPU VMB= (vax_defs.h) */
+ #define CPU_MODEL_MODIFIERS                                                                     \
+                         { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={8600|8650}",                   \
+-                              &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" },
++                              &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
++                        CPU_VMB_MODIFIER
+ 
+ /* Unibus I/O registers */
+ 
+diff --git a/VAX/vax8800_defs.h b/VAX/vax8800_defs.h
+index 225e6f82..a88879aa 100644
+--- a/VAX/vax8800_defs.h
++++ b/VAX/vax8800_defs.h
+@@ -266,6 +266,7 @@ int32 cpu_ctx_of (int32 p);                             /* context of CPU number
+ 
+ /* CPU */
+ 
++#define CPU_VMB_OPTION                                  /* SET CPU VMB= (vax_defs.h) */
+ #define CPU_MODEL_MODIFIERS                                                                     \
+                         { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={8800|8820N|8700|8810N|8550|8500|8810|8820|8830|8840}",         \
+                               &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
+@@ -273,14 +274,11 @@ int32 cpu_ctx_of (int32 p);                             /* context of CPU number
+                               &cpu_set_primary, &cpu_show_primary, NULL, "Set/Display the primary CPU (8810-8840: 0-3; 8800: LEFT or RIGHT)" }, \
+                         { MTAB_XTD|MTAB_VDV, 0, "SERIAL", "SERIAL=n",                           \
+                               &cpu_set_serial, &cpu_show_serial, NULL, "Set/Display the system serial number (SID<15:0>)" }, \
+-                        { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \
+-                              &cpu_set_vmb, &cpu_show_vmb, NULL, "Set/Display the VMB used by BOOT" },
++                        CPU_VMB_MODIFIER
+ extern t_stat cpu_set_primary (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ extern t_stat cpu_show_primary (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ extern t_stat cpu_set_serial (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+ extern t_stat cpu_show_serial (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+-extern t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+-extern t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ 
+ /* Memory: MS88 arrays of 4 MB (MAR4) on one memory controller; the
+    address space allows 512 MB */
+diff --git a/VAX/vax8800_sysdev.c b/VAX/vax8800_sysdev.c
+index 276e24ae..9bda2552 100644
+--- a/VAX/vax8800_sysdev.c
++++ b/VAX/vax8800_sysdev.c
+@@ -118,7 +118,6 @@ int32 revr1 = 0;                                        /* revision registers */
+ int32 revr2 = 0;
+ static int32 mchk_upc = 0;                              /* this mchk's code */
+ char cpu_boot_cmd[CBUFSIZE]  = { 0 };                   /* boot command */
+-static char vmb_file[CBUFSIZE] = { 0 };                 /* SET CPU VMB= */
+ 
+ #define NMIDEB_ERR      0x01                            /* debug: NMI errors */
+ #define NMIDEB_IPR      0x02                            /* debug: model IPRs */
+@@ -832,41 +831,13 @@ t_stat r;
+ 
+ mctl_reset_csrs ();                                     /* CSR0/2/4/5 cleanup */
+ nmi_fault_int = 0;
+-if (vmb_file[0])                                        /* SET CPU VMB=file */
+-    r = cpu_load_bootcode (vmb_file, NULL, 0, FALSE, 0x200);
+-else
+-    r = cpu_load_bootcode (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE, FALSE, 0x200);
++r = cpu_load_vmb (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE); /* SET CPU VMB= or built-in */
+ if (r != SCPE_OK)
+     return r;
+ SP = PC = 512;
+ return SCPE_OK;
+ }
+ 
+-/* SET CPU VMB=file / VMB=BUILTIN */
+-
+-t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+-{
+-if ((cptr == NULL) || (*cptr == 0))
+-    return SCPE_ARG;
+-if (strcasecmp (cptr, "BUILTIN") == 0)
+-    vmb_file[0] = 0;
+-else {
+-    FILE *f = sim_fopen (cptr, "rb");
+-
+-    if (f == NULL)
+-        return sim_messagef (SCPE_OPENERR, "VMB file %s not found\n", cptr);
+-    fclose (f);
+-    strlcpy (vmb_file, cptr, sizeof (vmb_file));
+-    }
+-return SCPE_OK;
+-}
+-
+-t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+-{
+-fprintf (st, "VMB=%s", vmb_file[0]? vmb_file: "built-in");
+-return SCPE_OK;
+-}
+-
+ /* NMI reset */
+ 
+ t_stat nmi_reset (DEVICE *dptr)
+@@ -1244,9 +1215,7 @@ fprintf (st, "                                        (before BOOT, after SET CP
+ fprintf (st, "                                        which sets the default again)\n");
+ fprintf (st, "   sim> SET CPU SERIAL=n                system serial number in the SID\n");
+ fprintf (st, "                                        (decimal 0-65535)\n");
+-fprintf (st, "   sim> SET CPU VMB=file                boot with this VMB.EXE (e.g. the\n");
+-fprintf (st, "                                        console's copy)\n");
+-fprintf (st, "   sim> SET CPU VMB=BUILTIN             boot with SIMH's built-in VMB\n\n");
++fprintf (st, "\n");
+ fprintf (st, "The simulator supports a BOOT command that sets R0-R5 as the console's\n");
+ fprintf (st, "boot command files do and starts VMB at address 200:\n\n");
+ fprintf (st, "   sim> BOOT KDBn{/R5:flags}            boot from disk n of the KDB50\n");
+diff --git a/VAX/vax_cpu.c b/VAX/vax_cpu.c
+index 710bc985..e4205863 100644
+--- a/VAX/vax_cpu.c
++++ b/VAX/vax_cpu.c
+@@ -25,6 +25,11 @@
+ 
+    cpu          VAX central processor
+ 
++   26-Dec-26    Ulli    SET CPU VMB={file|BUILTIN} for every VAX whose BOOT
++                        starts VMB: 730, 750, 780, 8200, 8600 (before: only
++                        the 8800 and 6000, each with its own copy); needed by
++                        old VMS versions, e.g. V2.0 from the 750's console
++                        TU58 (known issue 250)
+    24-Dec-26    Ulli    SET CPU MPIDLE|NOMPIDLE (MP=TURNS, default NOMPIDLE):
+                         an idle CPU's turn ends when the idle detection sees
+                         it; the host sleeps in CPU 0's idle turn when the
+@@ -4435,6 +4440,50 @@ sim_switches = saved_sim_switches;
+ return r;
+ }
+ 
++#if defined (CPU_VMB_OPTION)
++
++/* SET CPU VMB=file / VMB=BUILTIN: the VMB that BOOT loads at 200.  The file
++   is a VMB.EXE as VMS has it in [SYSEXE] (no image header: its first byte
++   goes to 200).  VMB hands its boot driver to VMS, so an old VMS version can
++   need its own VMB: VMS V2.0 maps 4 pages for the driver, and the console
++   TU58 driver of the built-in VMB is larger (known issue 250). */
++
++char cpu_vmb_file[CBUFSIZE] = { 0 };                    /* "" = built-in */
++
++t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
++{
++FILE *f;
++
++if ((cptr == NULL) || (*cptr == 0))
++    return SCPE_ARG;
++if (strcasecmp (cptr, "BUILTIN") == 0) {
++    cpu_vmb_file[0] = 0;
++    return SCPE_OK;
++    }
++f = sim_fopen (cptr, "rb");
++if (f == NULL)
++    return sim_messagef (SCPE_OPENERR, "VMB file %s not found\n", cptr);
++fclose (f);
++strlcpy (cpu_vmb_file, cptr, sizeof (cpu_vmb_file));
++return SCPE_OK;
++}
++
++t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
++{
++fprintf (st, "VMB=%s", cpu_vmb_file[0]? cpu_vmb_file: "built-in");
++return SCPE_OK;
++}
++
++/* Load VMB at 200: the SET CPU VMB= file, or the model's built-in one */
++
++t_stat cpu_load_vmb (const char *filename, const unsigned char *builtin_code, size_t size)
++{
++if (cpu_vmb_file[0])
++    return cpu_load_bootcode (cpu_vmb_file, NULL, 0, FALSE, 0x200);
++return cpu_load_bootcode (filename, builtin_code, size, FALSE, 0x200);
++}
++#endif
++
+ t_stat cpu_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
+ {
+ fprintf (st, "The ");cpu_print_model (st);fprintf (st, " CPU help\n\n");
+@@ -4448,6 +4497,15 @@ if (dptr->modifiers) {
+     fprintf (st, "\n");
+     }
+ cpu_model_help (st, dptr, uptr, flag, cptr);
++#if defined (CPU_VMB_OPTION)
++fprintf (st, "BOOT loads VMB, the primary bootstrap of VMS, at address 200: SIMH's\n");
++fprintf (st, "built-in VMB, or a VMB.EXE copied from a VMS disk ([SYSEXE]VMB.EXE) or\n");
++fprintf (st, "from the console's medium.  Old VMS versions can need their own VMB.\n\n");
++fprintf (st, "   sim> SET CPU VMB=file                boot with this VMB.EXE (no\n");
++fprintf (st, "                                        spaces in the file name)\n");
++fprintf (st, "   sim> SET CPU VMB=BUILTIN             boot with SIMH's built-in VMB\n");
++fprintf (st, "   sim> SHOW CPU VMB                    show which one BOOT uses\n\n");
++#endif
+ #if defined (VAX_MP)
+ mp_help (st);
+ #endif
+diff --git a/VAX/vax_defs.h b/VAX/vax_defs.h
+index bc305124..7d577b5d 100644
+--- a/VAX/vax_defs.h
++++ b/VAX/vax_defs.h
+@@ -1071,6 +1071,22 @@ extern int32 cpu_instruction_set;
+ #endif
+ 
+ extern t_stat cpu_load_bootcode (const char *filename, const unsigned char *builtin_code, size_t size, t_bool rom, t_addr offset);
++
++/* SET CPU VMB={file|BUILTIN}: the VMB that BOOT loads at 200 (vax_cpu.c).
++   A model whose BOOT starts VMB defines CPU_VMB_OPTION in its vaxnnn_defs.h,
++   adds CPU_VMB_MODIFIER to its CPU_MODEL_MODIFIERS and loads VMB with
++   cpu_load_vmb, which takes the model's built-in VMB. */
++
++#if defined (CPU_VMB_OPTION)
++#define CPU_VMB_MODIFIER                                                                        \
++                        { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \
++                              &cpu_set_vmb, &cpu_show_vmb, NULL, "Set/Display the VMB used by BOOT" },
++extern char cpu_vmb_file[CBUFSIZE];                     /* its name, "" = built-in */
++extern t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++extern t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
++extern t_stat cpu_load_vmb (const char *filename, const unsigned char *builtin_code, size_t size);
++#endif
++
+ extern t_stat cpu_print_model (FILE *st);
+ extern t_stat cpu_show_model (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ extern t_stat cpu_set_model (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+-- 
+2.43.0
+

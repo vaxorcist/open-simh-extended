@@ -1,0 +1,137 @@
+From 0ea8884a5da1c119aeb9ff6ba8c3c09b0bcd93a8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 08:55:35 +0100
+Subject: [PATCH] RP, RQ, TQ: a cancelled transfer leaves no completion flag
+ (known issue 252)
+
+An MBA INIT, controller reset, ABORT command or spin-down during a transfer
+cancelled the unit, but the asynchronous completion had already set
+io_complete.  The unit's next transfer skipped its disk or tape access and
+gave the old buffer to the guest.  VMS V1.5's fatal bugcheck (every SHUTDOWN)
+resets the adapter while the page file is written, reads the bugcheck code
+from SYS.EXE and executed page file data instead (HALT at 80008257).
+---
+ PDP11/pdp11_rp.c | 8 ++++++++
+ PDP11/pdp11_rq.c | 9 +++++++++
+ PDP11/pdp11_tq.c | 6 ++++++
+ 3 files changed, 23 insertions(+)
+
+diff --git a/PDP11/pdp11_rp.c b/PDP11/pdp11_rp.c
+index 47e4d395..0b5869cc 100644
+--- a/PDP11/pdp11_rp.c
++++ b/PDP11/pdp11_rp.c
+@@ -25,6 +25,11 @@
+ 
+    rp           RH/RP/RM moving head disks
+ 
++   26-Dec-26    Ulli    A transfer cancelled by a reset (MBA INIT), a spin
++                        down or a detach no longer leaves its completion flag
++                        set: the next transfer took it for its own and gave
++                        the old buffer to the guest without reading the disk
++                        (known issue 252: HALT in the VMS V1.5 bugcheck)
+    07-Nov-26    Ulli    Help: seek sounds fall back to sound/default_disk
+    03-Nov-26    Ulli    Sound realism mode (SET SOUND ENABLED): SET RPn ONLINE
+                         and OFFLINE are the RUN/STOP button of the removable-
+@@ -1256,6 +1261,7 @@ fnc = GET_FNC (rpcs1[drv]);                             /* get function */
+ sim_debug(DBG_TRC, dptr, "rp_svc(rp%d(%s), %s, da=0x%X, fnc=%s)\n", drv, drv_tab[dtype].name, uptr->io_complete ? "Bottom" : "Top", da, rp_fname[fnc]);
+ 
+ if (!rp_ready (uptr)) {                                 /* not attached/spun up? */
++    uptr->io_complete = 0;                              /* (a finished part is lost) */
+     rp_set_er (ER1_UNS, drv);                           /* set drive error */
+     if (fnc >= FNC_XFER)                                /* xfr? set done */
+         mba_set_don (dibp->ba);
+@@ -1459,6 +1465,7 @@ rp_spindles_init ();                                    /* (once) */
+ for (i = 0; i < RP_NUMDR; i++) {
+     uptr = dptr->units + i;
+     sim_cancel (uptr);                                  /* (not the spindle) */
++    uptr->io_complete = 0;                              /* a cancelled transfer is lost */
+     uptr->CYL = 0;
+     if (rp_ready (uptr))                                /* attached, spun up? */
+         rpds[i] = (rpds[i] & DS_VV) | DS_DPR | DS_RDY | DS_MOL |
+@@ -1595,6 +1602,7 @@ if ((st == SND_SPIN_STOPPED) || (st == SND_SPIN_DOWN))
+ sim_debug (DBG_REQ, &rp_dev, ">>RP%d spin down\n", drv);
+ if (sim_is_active (uptr)) {                             /* operation in progress */
+     sim_cancel (uptr);
++    uptr->io_complete = 0;                              /* (its result is lost) */
+     rp_set_er (ER1_UNS, drv);
+     if (GET_FNC (rpcs1[drv]) >= FNC_XFER)               /* transfer: done */
+         mba_set_don (rp_dib.ba);
+diff --git a/PDP11/pdp11_rq.c b/PDP11/pdp11_rq.c
+index b3166ebd..83e235f2 100644
+--- a/PDP11/pdp11_rq.c
++++ b/PDP11/pdp11_rq.c
+@@ -26,6 +26,11 @@
+ 
+    rq           MSCP disk controller
+ 
++   26-Dec-26    Ulli    A transfer cancelled by a controller reset or by the
++                        MSCP ABORT command, or ended by a write protection
++                        set meanwhile, no longer leaves its completion flag
++                        set: the unit's next transfer ended at once with the
++                        old buffer (known issue 252)
+    23-Dec-26    Ulli    VAX 6000: the KDM70's tape side: TMSCP packets go to
+                         the tape server in pdp11_tq.c (devices KDMT-KDMDT)
+                         and its responses come back through this port with
+@@ -2614,6 +2619,7 @@ if ((uptr = rq_getucb (cp, lu))) {                      /* get unit */
+         tpkt = uptr->cpkt;                              /* save match */
+         uptr->cpkt = 0;                                 /* gonzo */
+         sim_cancel (uptr);                              /* cancel unit */
++        uptr->io_complete = 0;                          /* (its result is lost) */
+         sim_activate (dptr->units + RQ_QUEUE, rq_qtime);
+         }
+     else if (uptr->pktq &&                              /* head of q? */
+@@ -3147,10 +3153,12 @@ if (bc == 0) {                                          /* no xfer? */
+ 
+ if ((cmd == OP_ERS) || (cmd == OP_WR)) {                /* write op? */
+     if (RQ_WPH (uptr)) {
++        uptr->io_complete = 0;                          /* (locked meanwhile) */
+         rq_rw_end (cp, uptr, 0, ST_WPR | SB_WPR_HW);
+         return SCPE_OK;
+         }
+     if (uptr->uf & UF_WPS) {
++        uptr->io_complete = 0;
+         rq_rw_end (cp, uptr, 0, ST_WPR | SB_WPR_SW);
+         return SCPE_OK;
+         }
+@@ -4123,6 +4131,7 @@ rq_clrint (cp);                                         /* clr intr req */
+ for (i = 0; i < dptr->numunits; i++) {                  /* init units */
+     uptr = &dptr->units[i];
+     sim_cancel (uptr);                                  /* clr activity */
++    uptr->io_complete = 0;                              /* a cancelled transfer is lost */
+     sim_disk_reset (uptr);
+     uptr->cnum = cidx;                                  /* set ctrl index */
+     uptr->flags = uptr->flags & ~(UNIT_ONL | UNIT_ATP);
+diff --git a/PDP11/pdp11_tq.c b/PDP11/pdp11_tq.c
+index bc9ecf76..afc991ee 100644
+--- a/PDP11/pdp11_tq.c
++++ b/PDP11/pdp11_tq.c
+@@ -27,6 +27,10 @@
+    tb           KLESI-B TMSCP port (VAX 8200, VAXBI; adapter in vax820_klesib.c)
+    kdmt         KDM70 tape side (VAX 6000, XMI; port in pdp11_rq.c)
+ 
++   26-Dec-26    Ulli    A command cancelled by a controller reset or by the
++                        TMSCP ABORT command no longer leaves its completion
++                        flag set: the unit's next command ended at once with
++                        the old result (known issue 252)
+    23-Dec-26    Ulli    VAX 6000: the KDM70's tape side (devices KDMT,
+                         KDMBT, KDMCT, KDMDT; TA81 and TA90 drives): a
+                         hosted context without rings, whose commands and
+@@ -1241,6 +1245,7 @@ if ((uptr = tq_getucb (lu))) {                          /* get unit */
+         tpkt = uptr->cpkt;                              /* save match */
+         uptr->cpkt = 0;                                 /* gonzo */
+         sim_cancel (uptr);                              /* cancel unit */
++        ((struct tq_req_results *)uptr->results)->io_complete = 0; /* (its result is lost) */
+         sim_activate (&tq_unit[TQ_QUEUE], tq_qtime);
+         }
+     else if (uptr->pktq &&                              /* head of q? */
+@@ -2702,6 +2707,7 @@ for (i = 0; i < TQ_NUMDR + 2; i++) {                    /* init units */
+         uptr->results = calloc (1, sizeof (struct tq_req_results));
+     if (uptr->results == NULL)
+         return SCPE_MEM;
++    ((struct tq_req_results *)uptr->results)->io_complete = 0; /* a cancelled command is lost */
+     }
+ if (tqc->hput)                                          /* hosted: attention messages */
+     sim_activate_after (&tq_unit[TQ_TIMER], 1000000);   /* need the timer */
+-- 
+2.43.0
+

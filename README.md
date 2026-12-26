@@ -1,4 +1,4 @@
-<!-- open-simh-extended/README.md  v7 (branch notes, 2026-12-25; v7: tests/bad_block; v6: patch 6 v2 (one RB80), patch 5 v15; v5: patch 1 v11, DMV11 on the MicroVAX I; v4: patch 5 v14; v3: patch 5 v13; v2: RC25, patch 5 v12) -->
+<!-- open-simh-extended/README.md  v8 (branch notes, 2026-12-26; v8: tests/io_abort, tests/vmb_option; v7: tests/bad_block; v6: patch 6 v2 (one RB80), patch 5 v15; v5: patch 1 v11, DMV11 on the MicroVAX I; v4: patch 5 v14; v3: patch 5 v13; v2: RC25, patch 5 v12) -->
 # open-simh-extended: notes, tools and tests
 
 This is the `notes` branch of **vaxorcist/open-simh-extended**, a fork of
@@ -92,6 +92,8 @@ make vax780              # or any other simulator; SDL2 development files for so
 | `rb730/mkvhd.ini`, `rb730/mkvhd31.ini` | copy an RB80 image into a VHD container (for the VHD test runs) |
 | `rb730/realism.ini` | realism mode on the VAX-11/730: RB80 and RB02 with RUN/STOP, mount verification and seek sounds |
 | `bad_block/` | bad block table on the last track of new disk images (known issue 249): `lasttrack.py`; see `bad_block/README.txt` |
+| `io_abort/` | a disk or tape transfer cancelled by a reset (known issue 252): `rqabort.ini`; see `io_abort/README.txt` |
+| `vmb_option/` | `SET CPU VMB=file` (known issue 250): `option.ini`; see `vmb_option/README.txt` |
 | `rc25/` | RC25 realism tests on the MicroVAX 3900 console (`c1`–`c9b`); see `rc25/README.txt` |
 
 ### patches/
