@@ -26,6 +26,12 @@
 
    uba                  DW730 Unibus adapter
 
+   26-Dec-2026  Ulli    A transfer to or from an odd address (buffered data
+                        path, byte offset) went to the wrong physical page
+                        after the first page: the byte offset now carries
+                        into the next map register, and the data behind an
+                        odd first part is no longer shifted by a byte
+                        (known issue 254: VMS V2.0 GPTFULL on an RK07)
    29-Mar-2011  MB      First Version
 */
 
@@ -449,7 +455,7 @@ for (i = 0; i < bc; i = i + pbc) {                      /* loop by pages */
         pbc = bc - i;
     if (DEBUG_PRI (uba_dev, UBA_DEB_XFR))
         fprintf (sim_deb, ">>UBA: 16b read, ma = %X, bc = %X\n", ma, pbc);
-    if ((ma | pbc) & 1) {                               /* aligned word? */
+    if ((ma | pbc | i) & 1) {                           /* aligned word? */
         for (j = 0; j < pbc; ma++, j++) {               /* no, do by bytes */
             if ((i + j) & 1) {                          /* odd byte? */
                 *buf = (*buf & BMASK) | (ReadB (ma) << 8);
@@ -522,7 +528,7 @@ for (i = 0; i < bc; i = i + pbc) {                      /* loop by pages */
         pbc = bc - i;
     if (DEBUG_PRI (uba_dev, UBA_DEB_XFR))
         fprintf (sim_deb, ">>UBA: 16b write, ma = %X, bc = %X\n", ma, pbc);
-    if ((ma | pbc) & 1) {                               /* aligned word? */
+    if ((ma | pbc | i) & 1) {                           /* aligned word? */
         for (j = 0; j < pbc; ma++, j++) {               /* no, bytes */
             if ((i + j) & 1) {
                 WriteB (ma, (*buf >> 8) & BMASK);
@@ -558,10 +564,17 @@ ublk = ua >> VA_V_VPN;                                  /* Unibus blk */
 if (ublk >= UBA_NMAPR)                                  /* unimplemented? */
     return FALSE;
 umap = uba_map[ublk];                                   /* get map */
+if ((umap & UBAMAP_DP) && (umap & UBAMAP_ODD)) {        /* buffered dp, byte offset? */
+    ua = ua + 1;                                        /* one byte further; at the */
+    if (VA_GETOFF (ua) == 0) {                          /* end of the page the byte */
+        ublk = ublk + 1;                                /* is in the next mapped */
+        if (ublk >= UBA_NMAPR)                          /* page */
+            return FALSE;
+        umap = uba_map[ublk];
+        }
+    }
 if (umap & UBAMAP_VLD) {                                /* valid? */
     *ma = ((umap & UBAMAP_PAG) << VA_V_VPN) + VA_GETOFF (ua);
-    if ((umap & UBAMAP_DP) && (umap & UBAMAP_ODD))      /* buffered dp? */
-        *ma = *ma + 1;                                  /* byte offset? */
     return (ADDR_IS_MEM (*ma));                         /* legit addr */
     }
 return FALSE;
@@ -577,10 +590,17 @@ ublk = ua >> VA_V_VPN;                                  /* Unibus blk */
 if (ublk >= UBA_NMAPR)                                  /* unimplemented? */
     return FALSE;
 umap = uba_map[ublk];                                   /* get map */
+if ((umap & UBAMAP_DP) && (umap & UBAMAP_ODD)) {        /* buffered dp, byte offset? */
+    ua = ua + 1;                                        /* one byte further; at the */
+    if (VA_GETOFF (ua) == 0) {                          /* end of the page the byte */
+        ublk = ublk + 1;                                /* is in the next mapped */
+        if (ublk >= UBA_NMAPR)                          /* page */
+            return FALSE;
+        umap = uba_map[ublk];
+        }
+    }
 if (umap & UBAMAP_VLD) {                                /* valid? */
     *ma = ((umap & UBAMAP_PAG) << VA_V_VPN) + VA_GETOFF (ua);
-    if ((umap & UBAMAP_DP) && (umap & UBAMAP_ODD))      /* buffered dp? */
-        *ma = *ma + 1;                                  /* byte offset? */
     return TRUE;                                        /* legit addr */
     }
 return FALSE;
