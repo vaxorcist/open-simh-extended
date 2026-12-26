@@ -1,0 +1,38 @@
+From 5214eb8243ddc002383e0ee4fa2e4f5b9ed2833c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 17:03:59 +0100
+Subject: [PATCH] VAX-11/780: FLOAD accepts a file in the last sector of the
+ floppy (known issue 255)
+
+The check for the end of the floppy refused the sector that ends exactly at
+the end of the image (track 76), so a file in the last blocks of a full RX01
+gave "Format error".
+---
+ VAX/vax780_fload.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/VAX/vax780_fload.c b/VAX/vax780_fload.c
+index 929c060c..d411e5b7 100644
+--- a/VAX/vax780_fload.c
++++ b/VAX/vax780_fload.c
+@@ -38,6 +38,8 @@
+ 
+    Thanks to Phil Budne for the original adaptation of RT11 to SimH.
+ 
++   26-Dec-2026  Ulli    A file may reach the last sector of the floppy: it was
++                        refused with "Format error" (known issue 255)
+    26-Dec-2026  Ulli    FLOAD reports "LOAD DONE, nnnnnnnn BYTES LOADED" as the
+                         console program of the 11/780 does after its LOAD
+                         command (not with sim -q)
+@@ -226,7 +228,7 @@ uint8 *fbuf = (uint8 *)fl_unit.filebuf;
+ for (; count > 0; count--, block++) {
+     for (i = 0; i < 4; i++) {                           /* 4 sectors/block */
+         pos = rtfile_find (block, i);                   /* position */
+-        if ((pos + 128) >= (uint32) fl_unit.capac)      /* off end of disk? */
++        if ((pos + 128) > (uint32) fl_unit.capac)       /* off end of disk? */
+             return FALSE;
+         for (j = 0; j < 128; j = j + 2)                 /* copy 128 bytes */
+             *buffer++ = (((uint16) fbuf[pos + j + 1]) << 8) |
+-- 
+2.43.0
+
