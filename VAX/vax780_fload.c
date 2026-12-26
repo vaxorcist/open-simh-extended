@@ -38,6 +38,9 @@
 
    Thanks to Phil Budne for the original adaptation of RT11 to SimH.
 
+   26-Dec-2026  Ulli    FLOAD reports "LOAD DONE, nnnnnnnn BYTES LOADED" as the
+                        console program of the 11/780 does after its LOAD
+                        command (not with sim -q)
    28-May-08    RMS     Inlined physical memory routines
 */
 
@@ -85,7 +88,12 @@ uint32 rtfile_ator50 (uint32 ascii);
 t_bool rtfile_read (uint32 block, uint32 count, uint16 *buffer);
 uint32 rtfile_find (uint32 block, uint32 sector);
 
-/* FLOAD file_name {file_origin} */
+/* FLOAD file_name {file_origin}
+
+   At the end the console program of the 11/780 types the number of bytes
+   loaded, in hex and always whole blocks (VAX-11 Software Installation Guide,
+   2.2.1: "LOAD DONE, 00020400 BYTES LOADED").  FLOAD does the same.
+*/
 
 t_stat vax780_fload (int32 flag, CONST char *cptr)
 {
@@ -120,6 +128,8 @@ for (i = 0; i < size; i++) {                            /* loop thru blocks */
         origin = origin + 2;
         }
     }
+if (!sim_quiet)                                         /* report as the console does */
+    sim_printf ("LOAD DONE, %08X BYTES LOADED\n", size * BLK_SIZE * 2);
 return SCPE_OK;
 }
 
