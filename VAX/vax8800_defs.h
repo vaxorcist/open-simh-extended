@@ -266,6 +266,7 @@ int32 cpu_ctx_of (int32 p);                             /* context of CPU number
 
 /* CPU */
 
+#define CPU_VMB_OPTION                                  /* SET CPU VMB= (vax_defs.h) */
 #define CPU_MODEL_MODIFIERS                                                                     \
                         { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={8800|8820N|8700|8810N|8550|8500|8810|8820|8830|8840}",         \
                               &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
@@ -273,14 +274,11 @@ int32 cpu_ctx_of (int32 p);                             /* context of CPU number
                               &cpu_set_primary, &cpu_show_primary, NULL, "Set/Display the primary CPU (8810-8840: 0-3; 8800: LEFT or RIGHT)" }, \
                         { MTAB_XTD|MTAB_VDV, 0, "SERIAL", "SERIAL=n",                           \
                               &cpu_set_serial, &cpu_show_serial, NULL, "Set/Display the system serial number (SID<15:0>)" }, \
-                        { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \
-                              &cpu_set_vmb, &cpu_show_vmb, NULL, "Set/Display the VMB used by BOOT" },
+                        CPU_VMB_MODIFIER
 extern t_stat cpu_set_primary (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 extern t_stat cpu_show_primary (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 extern t_stat cpu_set_serial (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 extern t_stat cpu_show_serial (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
-extern t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
-extern t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 
 /* Memory: MS88 arrays of 4 MB (MAR4) on one memory controller; the
    address space allows 512 MB */

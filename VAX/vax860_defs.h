@@ -204,9 +204,11 @@
                         { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
 extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
 
+#define CPU_VMB_OPTION                                  /* SET CPU VMB= (vax_defs.h) */
 #define CPU_MODEL_MODIFIERS                                                                     \
                         { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={8600|8650}",                   \
-                              &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" },
+                              &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
+                        CPU_VMB_MODIFIER
 
 /* Unibus I/O registers */
 

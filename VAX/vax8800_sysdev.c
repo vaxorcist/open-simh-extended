@@ -118,7 +118,6 @@ int32 revr1 = 0;                                        /* revision registers */
 int32 revr2 = 0;
 static int32 mchk_upc = 0;                              /* this mchk's code */
 char cpu_boot_cmd[CBUFSIZE]  = { 0 };                   /* boot command */
-static char vmb_file[CBUFSIZE] = { 0 };                 /* SET CPU VMB= */
 
 #define NMIDEB_ERR      0x01                            /* debug: NMI errors */
 #define NMIDEB_IPR      0x02                            /* debug: model IPRs */
@@ -832,38 +831,10 @@ t_stat r;
 
 mctl_reset_csrs ();                                     /* CSR0/2/4/5 cleanup */
 nmi_fault_int = 0;
-if (vmb_file[0])                                        /* SET CPU VMB=file */
-    r = cpu_load_bootcode (vmb_file, NULL, 0, FALSE, 0x200);
-else
-    r = cpu_load_bootcode (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE, FALSE, 0x200);
+r = cpu_load_vmb (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE); /* SET CPU VMB= or built-in */
 if (r != SCPE_OK)
     return r;
 SP = PC = 512;
-return SCPE_OK;
-}
-
-/* SET CPU VMB=file / VMB=BUILTIN */
-
-t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
-{
-if ((cptr == NULL) || (*cptr == 0))
-    return SCPE_ARG;
-if (strcasecmp (cptr, "BUILTIN") == 0)
-    vmb_file[0] = 0;
-else {
-    FILE *f = sim_fopen (cptr, "rb");
-
-    if (f == NULL)
-        return sim_messagef (SCPE_OPENERR, "VMB file %s not found\n", cptr);
-    fclose (f);
-    strlcpy (vmb_file, cptr, sizeof (vmb_file));
-    }
-return SCPE_OK;
-}
-
-t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
-{
-fprintf (st, "VMB=%s", vmb_file[0]? vmb_file: "built-in");
 return SCPE_OK;
 }
 
@@ -1244,9 +1215,7 @@ fprintf (st, "                                        (before BOOT, after SET CP
 fprintf (st, "                                        which sets the default again)\n");
 fprintf (st, "   sim> SET CPU SERIAL=n                system serial number in the SID\n");
 fprintf (st, "                                        (decimal 0-65535)\n");
-fprintf (st, "   sim> SET CPU VMB=file                boot with this VMB.EXE (e.g. the\n");
-fprintf (st, "                                        console's copy)\n");
-fprintf (st, "   sim> SET CPU VMB=BUILTIN             boot with SIMH's built-in VMB\n\n");
+fprintf (st, "\n");
 fprintf (st, "The simulator supports a BOOT command that sets R0-R5 as the console's\n");
 fprintf (st, "boot command files do and starts VMB at address 200:\n\n");
 fprintf (st, "   sim> BOOT KDBn{/R5:flags}            boot from disk n of the KDB50\n");

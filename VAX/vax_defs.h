@@ -1071,6 +1071,22 @@ extern int32 cpu_instruction_set;
 #endif
 
 extern t_stat cpu_load_bootcode (const char *filename, const unsigned char *builtin_code, size_t size, t_bool rom, t_addr offset);
+
+/* SET CPU VMB={file|BUILTIN}: the VMB that BOOT loads at 200 (vax_cpu.c).
+   A model whose BOOT starts VMB defines CPU_VMB_OPTION in its vaxnnn_defs.h,
+   adds CPU_VMB_MODIFIER to its CPU_MODEL_MODIFIERS and loads VMB with
+   cpu_load_vmb, which takes the model's built-in VMB. */
+
+#if defined (CPU_VMB_OPTION)
+#define CPU_VMB_MODIFIER                                                                        \
+                        { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \
+                              &cpu_set_vmb, &cpu_show_vmb, NULL, "Set/Display the VMB used by BOOT" },
+extern char cpu_vmb_file[CBUFSIZE];                     /* its name, "" = built-in */
+extern t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+extern t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+extern t_stat cpu_load_vmb (const char *filename, const unsigned char *builtin_code, size_t size);
+#endif
+
 extern t_stat cpu_print_model (FILE *st);
 extern t_stat cpu_show_model (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 extern t_stat cpu_set_model (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
