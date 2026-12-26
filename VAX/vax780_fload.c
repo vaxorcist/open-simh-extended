@@ -38,6 +38,8 @@
 
    Thanks to Phil Budne for the original adaptation of RT11 to SimH.
 
+   26-Dec-2026  Ulli    A file may reach the last sector of the floppy: it was
+                        refused with "Format error" (known issue 255)
    26-Dec-2026  Ulli    FLOAD reports "LOAD DONE, nnnnnnnn BYTES LOADED" as the
                         console program of the 11/780 does after its LOAD
                         command (not with sim -q)
@@ -226,7 +228,7 @@ uint8 *fbuf = (uint8 *)fl_unit.filebuf;
 for (; count > 0; count--, block++) {
     for (i = 0; i < 4; i++) {                           /* 4 sectors/block */
         pos = rtfile_find (block, i);                   /* position */
-        if ((pos + 128) >= (uint32) fl_unit.capac)      /* off end of disk? */
+        if ((pos + 128) > (uint32) fl_unit.capac)       /* off end of disk? */
             return FALSE;
         for (j = 0; j < 128; j = j + 2)                 /* copy 128 bytes */
             *buffer++ = (((uint16) fbuf[pos + j + 1]) << 8) |
