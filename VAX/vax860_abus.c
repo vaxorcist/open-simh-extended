@@ -776,7 +776,7 @@ t_stat cpu_boot (int32 unitno, DEVICE *dptr)
 {
 t_stat r;
 
-r = cpu_load_bootcode (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE, FALSE, 0x200);
+r = cpu_load_vmb (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE);
 if (r != SCPE_OK)
     return r;
 SP = PC = 512;

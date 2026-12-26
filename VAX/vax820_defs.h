@@ -210,9 +210,11 @@ void wcs_load (int32 pa);                               /* MTPR WCSL */
 
 /* CPU */
 
+#define CPU_VMB_OPTION                                  /* SET CPU VMB= (vax_defs.h) */
 #define CPU_MODEL_MODIFIERS                                                                     \
                         { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={8200|8250}",                   \
-                              &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" },
+                              &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
+                        CPU_VMB_MODIFIER
 
 /* Memory */
 

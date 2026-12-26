@@ -144,7 +144,6 @@ static struct boot_dev boot_tab[] = {
     };
 
 char cpu_boot_cmd[CBUFSIZE] = { 0 };                    /* last BOOT command */
-static char vmb_file[CBUFSIZE] = { 0 };                 /* SET CPU VMB= */
 uint32 con_cca = 0;                                     /* CCA address, 0 = none */
 uint32 sys_serial = 0;                                  /* SET CPU SERIAL= */
 
@@ -436,19 +435,16 @@ t_stat cpu_boot (int32 unitno, DEVICE *dptr)
 t_stat r;
 int32 node;
 
-if ((R[0] == BOOT_KDM70) && (vmb_file[0] == 0))         /* built-in VMB: no KDM70 */
+if ((R[0] == BOOT_KDM70) && (cpu_vmb_file[0] == 0))     /* built-in VMB: no KDM70 */
     return sim_messagef (SCPE_NOFNC, "SIMH's built-in VMB has no KDM70 boot code: SET CPU VMB=file with the\n"
                          "VMB.EXE of a VMS disk (VMS V5.5 or later; [SYSEXE]VMB.EXE) first\n");
-if (sys_ka66a && (vmb_file[0] == 0))                    /* built-in VMB: no KA66A */
+if (sys_ka66a && (cpu_vmb_file[0] == 0))                /* built-in VMB: no KA66A */
     return sim_messagef (SCPE_NOFNC, "SIMH's built-in VMB does not know the KA66A: SET CPU VMB=file with the\n"
                          "VMB.EXE of a VMS disk (VMS V5.5 or later; [SYSEXE]VMB.EXE) first\n");
 con_build_cca ();
 node = ka_cur_node ();
 WriteB (con_cca + CCA_HFLAG, ReadB (con_cca + CCA_HFLAG) | HF_BOOTIP);
-if (vmb_file[0])                                        /* SET CPU VMB=file */
-    r = cpu_load_bootcode (vmb_file, NULL, 0, FALSE, 0x200);
-else
-    r = cpu_load_bootcode (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE, FALSE, 0x200);
+r = cpu_load_vmb (BOOT_CODE_FILENAME, BOOT_CODE_ARRAY, BOOT_CODE_SIZE); /* SET CPU VMB= or built-in */
 if (r != SCPE_OK)
     return r;
 R[6] = 0;
@@ -478,37 +474,12 @@ return SCPE_OK;
 
 t_bool con_vmb_old_sid (void)                           /* fake SID now? */
 {
-return sys_ka65a && (vmb_file[0] == 0) && !mapen && (fault_PC == CON_VMB_SID_PC);
+return sys_ka65a && (cpu_vmb_file[0] == 0) && !mapen && (fault_PC == CON_VMB_SID_PC);
 }
 
 t_bool con_vmb_old_rcsr (void)                          /* answer RCSR now? */
 {
-return sys_ka65a && (vmb_file[0] == 0) && !mapen;
-}
-
-/* SET CPU VMB=file / VMB=BUILTIN */
-
-t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
-{
-if ((cptr == NULL) || (*cptr == 0))
-    return SCPE_ARG;
-if (strcasecmp (cptr, "BUILTIN") == 0)
-    vmb_file[0] = 0;
-else {
-    FILE *f = sim_fopen (cptr, "rb");
-
-    if (f == NULL)
-        return sim_messagef (SCPE_OPENERR, "VMB file %s not found\n", cptr);
-    fclose (f);
-    strlcpy (vmb_file, cptr, sizeof (vmb_file));
-    }
-return SCPE_OK;
-}
-
-t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
-{
-fprintf (st, "VMB=%s", vmb_file[0]? vmb_file: "built-in");
-return SCPE_OK;
+return sys_ka65a && (cpu_vmb_file[0] == 0) && !mapen;
 }
 
 /* SET CPU SERIAL=n (CCA$Q_SERIALNUM) */
@@ -690,10 +661,7 @@ fprintf (st, "   sim> BOOT RQ0                       a UDA50 disk behind the DWB
 fprintf (st, "   sim> BOOT KDM0                      a KDM70's unit 0 (needs SET CPU VMB=file)\n\n");
 fprintf (st, "BOOT builds the console communications area (CCA) and the memory\n");
 fprintf (st, "bitmap at the top of memory, sets R0-R5 and R7 (the CCA) as the console\n");
-fprintf (st, "does, and starts VMB at 200: SIMH's built-in VMB, or a VMB.EXE copied\n");
-fprintf (st, "from a VMS disk:\n\n");
-fprintf (st, "   sim> SET CPU VMB=file               boot with this VMB.EXE\n");
-fprintf (st, "   sim> SET CPU VMB=BUILTIN            boot with SIMH's built-in VMB\n\n");
+fprintf (st, "does, and starts VMB at 200 (SET CPU VMB=, see below).\n\n");
 fprintf (st, "Halts: with SET CPU CONHALT a HALT instruction enters the console, which\n");
 fprintf (st, "restarts VMS through its restart parameter block, or boots again with\n");
 fprintf (st, "the last BOOT command when the restart fails or VMS asked for a reboot.\n");

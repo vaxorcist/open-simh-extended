@@ -198,18 +198,16 @@ extern t_stat ka_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 extern t_stat cpu_set_size (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 extern int32 mem_slots (int32 ncpu, int32 nvec);        /* MS62A slots beside the */
                                                         /* processors */
+#define CPU_VMB_OPTION                                  /* SET CPU VMB= (vax_defs.h) */
 #define CPU_MODEL_MODIFIERS { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={62n0|63n0|64n0|65n0|66n0}",               \
                               &cpu_set_model, &cpu_show_model, NULL, "Set/Display processor model" }, \
-                            { MTAB_XTD|MTAB_VDV|MTAB_NC, 0, "VMB", "VMB={file|BUILTIN}",            \
-                              &cpu_set_vmb, &cpu_show_vmb, NULL, "Set/Display the VMB used by BOOT" }, \
+                            CPU_VMB_MODIFIER                                                        \
                             { MTAB_XTD|MTAB_VDV, 0, "SERIAL", "SERIAL=n",                           \
                               &cpu_set_serial, &cpu_show_serial, NULL, "Set/Display the system serial number (CCA)" }, \
                             { MTAB_XTD|MTAB_VDV, 0, "VECTOR", "VECTOR={0|1|2}",                     \
                               &cpu_set_vector, &cpu_show_vector, NULL, "Set/Display the FV64A vector processors (VAX 6400)" },
 extern t_stat cpu_set_vector (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 extern t_stat cpu_show_vector (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
-extern t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
-extern t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 extern t_stat cpu_set_serial (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 extern t_stat cpu_show_serial (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 

@@ -25,6 +25,11 @@
 
    cpu          VAX central processor
 
+   26-Dec-26    Ulli    SET CPU VMB={file|BUILTIN} for every VAX whose BOOT
+                        starts VMB: 730, 750, 780, 8200, 8600 (before: only
+                        the 8800 and 6000, each with its own copy); needed by
+                        old VMS versions, e.g. V2.0 from the 750's console
+                        TU58 (known issue 250)
    24-Dec-26    Ulli    SET CPU MPIDLE|NOMPIDLE (MP=TURNS, default NOMPIDLE):
                         an idle CPU's turn ends when the idle detection sees
                         it; the host sleeps in CPU 0's idle turn when the
@@ -4435,6 +4440,50 @@ sim_switches = saved_sim_switches;
 return r;
 }
 
+#if defined (CPU_VMB_OPTION)
+
+/* SET CPU VMB=file / VMB=BUILTIN: the VMB that BOOT loads at 200.  The file
+   is a VMB.EXE as VMS has it in [SYSEXE] (no image header: its first byte
+   goes to 200).  VMB hands its boot driver to VMS, so an old VMS version can
+   need its own VMB: VMS V2.0 maps 4 pages for the driver, and the console
+   TU58 driver of the built-in VMB is larger (known issue 250). */
+
+char cpu_vmb_file[CBUFSIZE] = { 0 };                    /* "" = built-in */
+
+t_stat cpu_set_vmb (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+FILE *f;
+
+if ((cptr == NULL) || (*cptr == 0))
+    return SCPE_ARG;
+if (strcasecmp (cptr, "BUILTIN") == 0) {
+    cpu_vmb_file[0] = 0;
+    return SCPE_OK;
+    }
+f = sim_fopen (cptr, "rb");
+if (f == NULL)
+    return sim_messagef (SCPE_OPENERR, "VMB file %s not found\n", cptr);
+fclose (f);
+strlcpy (cpu_vmb_file, cptr, sizeof (cpu_vmb_file));
+return SCPE_OK;
+}
+
+t_stat cpu_show_vmb (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+fprintf (st, "VMB=%s", cpu_vmb_file[0]? cpu_vmb_file: "built-in");
+return SCPE_OK;
+}
+
+/* Load VMB at 200: the SET CPU VMB= file, or the model's built-in one */
+
+t_stat cpu_load_vmb (const char *filename, const unsigned char *builtin_code, size_t size)
+{
+if (cpu_vmb_file[0])
+    return cpu_load_bootcode (cpu_vmb_file, NULL, 0, FALSE, 0x200);
+return cpu_load_bootcode (filename, builtin_code, size, FALSE, 0x200);
+}
+#endif
+
 t_stat cpu_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr)
 {
 fprintf (st, "The ");cpu_print_model (st);fprintf (st, " CPU help\n\n");
@@ -4448,6 +4497,15 @@ if (dptr->modifiers) {
     fprintf (st, "\n");
     }
 cpu_model_help (st, dptr, uptr, flag, cptr);
+#if defined (CPU_VMB_OPTION)
+fprintf (st, "BOOT loads VMB, the primary bootstrap of VMS, at address 200: SIMH's\n");
+fprintf (st, "built-in VMB, or a VMB.EXE copied from a VMS disk ([SYSEXE]VMB.EXE) or\n");
+fprintf (st, "from the console's medium.  Old VMS versions can need their own VMB.\n\n");
+fprintf (st, "   sim> SET CPU VMB=file                boot with this VMB.EXE (no\n");
+fprintf (st, "                                        spaces in the file name)\n");
+fprintf (st, "   sim> SET CPU VMB=BUILTIN             boot with SIMH's built-in VMB\n");
+fprintf (st, "   sim> SHOW CPU VMB                    show which one BOOT uses\n\n");
+#endif
 #if defined (VAX_MP)
 mp_help (st);
 #endif

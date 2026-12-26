@@ -184,9 +184,11 @@
                         { UNIT_MSIZE, (1u << 27), NULL, "128M", &cpu_set_size, NULL, NULL, "Set Memory to 128M bytes" },            \
                         { MTAB_XTD|MTAB_VDV|MTAB_NMO, 0, "MEMORY", NULL, NULL, &cpu_show_memory, NULL, "Display memory configuration" }
 extern t_stat cpu_show_memory (FILE* st, UNIT* uptr, int32 val, CONST void* desc);
+#define CPU_VMB_OPTION                                  /* SET CPU VMB= (vax_defs.h) */
 #define CPU_MODEL_MODIFIERS                                                                     \
                         { MTAB_XTD|MTAB_VDV, 0, "MODEL", "MODEL={780|785}",                     \
-                          &cpu_set_model, &cpu_show_model, NULL, "Set/Show the simulator CPU Model" },
+                          &cpu_set_model, &cpu_show_model, NULL, "Set/Show the simulator CPU Model" }, \
+                        CPU_VMB_MODIFIER
 
 /* Unibus I/O registers */
 
