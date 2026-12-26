@@ -2181,6 +2181,6 @@ Line numbers refer to the sound branch (patch v8 plus work in progress) and are 
 ### 256 — OPEN — Bug: starting a DMC11 that is not attached stops VMS V1 completely
 - **Where:** `PDP11/pdp11_dmc.c`, `dmc_process_master_clear`: RUN is set only when the line is attached.  Origin: Open SIMH.
 - **Seen:** 2026-12-26, by Claude, vax780, VMS V1.0, DECnet-VAX V1: `SET DMC ENABLE` without ATTACH, then NCP `SET STATE LINE DMC11_0 ON`.  The system stands still at IPL 22, also after 25 s; SEL0 = 0083.
-- **Problem:** without RUN, SIMH still answers a port request (RQI) with RDI, but never takes the command and never clears RDI (`dmc_process_input_transfer_completion` needs RUN).  V1's XMDRIVER waits for RDI to go off in a loop without a limit.  On a DMC11 the microprocessor runs after a master clear, whether or not a cable is connected (from the driver's code and EK-DMC11-TM; not checked on a board).
+- **Problem:** without RUN, SIMH still answers a port request (RQI) with RDI, but never takes the command and never clears RDI (`dmc_process_input_transfer_completion` needs RUN).  V1's XMDRIVER waits for RDI to go off in a loop without a limit.  On a DMC11 the microprocessor runs after a master clear, whether or not a cable is connected (assumed from the way the driver is written; not checked in the manual or on a board).
 - **Not known:** whether later drivers stop as well.
 - **Way around:** ATTACH the DMC (a peer need not be there) before the line is switched on, and check that the attach worked (port in use?).
