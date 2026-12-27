@@ -1,0 +1,8 @@
+$ ! open-simh-extended/tools/swpslot/SWPSLOT.COM  v1  27-DEC-2026
+$ ! Assemble and link SWPSLOT for the VMS V1 on this disk
+$ DIR:='F$DIRECTORY()
+$ DISK:='F$LOG("SYS$DISK")
+$ SET DEFAULT SYS$SYSTEM
+$ MACRO SWPSLOT
+$ LINK/NOTRACE SWPSLOT,SYS.STB/SELECTIVE_SEARCH
+$ SET DEFAULT 'DISK''DIR'

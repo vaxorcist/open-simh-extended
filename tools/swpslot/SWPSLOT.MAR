@@ -1,0 +1,137 @@
+; open-simh-extended/tools/swpslot/SWPSLOT.MAR  v1
+	.TITLE	SWPSLOT - MORE THAN 64 SWAP SLOTS FOR VAX/VMS V1
+	.IDENT	/V1.0/
+;++
+; SWPSLOT.MAR  V1.0  27-DEC-2026
+;
+; VMS V1 never runs more than 64 processes: at startup SYSINIT describes
+; SWAPFILE.SYS with one swap file table entry (SFT), and one entry holds
+; at most 64 slots.  VMS has three entries:
+;
+;	entry 0	 the shell process image in SYS.EXE
+;	entry 1	 SWAPFILE.SYS, set up by SYSINIT, slots 1 to 64
+;	entry 2	 not used
+;
+; This program gives the rest of the same SWAPFILE.SYS to entry 2, up to
+; 64 slots more, and raises the process limit again (SYSINIT had lowered
+; it to 64), up to MAXPROCESSCNT.  Swapper and process creation use the
+; new slots by themselves.
+;
+; Run it once after every boot, from [SYSMGR]SYSTARTUP.COM.  It needs
+; CMKRNL.  A second run changes nothing.  It must be linked with the
+; SYS.STB of the VMS it runs on:  @SWPSLOT.COM
+;--
+; Swap file table entry
+SFT$B_SLTCNT	= ^X00			; number of slots (byte)
+SFT$W_SLOTSZ	= ^X02			; blocks in a slot (word)
+SFT$B_TYPE	= ^X0A			; structure type (byte)
+SFT$L_WINDOW	= ^X0C			; window of the file
+SFT$L_VBN	= ^X10			; block before the first slot
+SFT$L_BITMAP	= ^X14			; 64 bits, 1 = slot is free
+SFT$C_LENGTH	= ^X20
+; Window control block
+WCB$B_TYPE	= ^X0A			; structure type (byte)
+WCB$W_NMAP	= ^X16			; number of retrieval pointers (word)
+WCB$W_P1_COUNT	= ^X24			; first pointer: count (word), LBN (long)
+; Structure types
+DYN$C_WCB	= ^X12
+DYN$C_SFT	= ^X24
+
+MAXSLOT	= 64				; slots in one entry (its bit map)
+
+	.PSECT	DATA,NOEXE,WRT,LONG
+TOTAL:	.LONG	0			; blocks in the swap file
+SIZE:	.LONG	0			; blocks in a slot
+FIRST:	.LONG	0			; slots in entry 1
+SECOND:	.LONG	0			; slots in entry 2
+LIMIT:	.LONG	0			; process limit
+CTRD:	.LONG	CTRE-CTR		; descriptor of the message
+	.LONG	CTR
+CTR:	.ASCII	/SWPSLOT: swap file !UL blocks, slot !UL blocks, /
+	.ASCII	/slots !UL + !UL, process limit !UL/
+CTRE:
+BADD:	.LONG	BADE-BAD
+	.LONG	BAD
+BAD:	.ASCII	/SWPSLOT: swap file table not as expected, nothing changed/
+BADE:
+	.ALIGN	LONG
+OUTD:	.LONG	132			; output buffer
+	.LONG	OUT
+OUTL:	.LONG	0			; length and address of the result
+	.LONG	OUT
+OUT:	.BLKB	132
+
+	.PSECT	CODE,EXE,NOWRT,LONG
+	.ENTRY	SWPSLOT,^M<R2>
+	$CMKRNL_S	ROUTIN=W^KERNEL	; do it
+	BLBC	R0,90$			; no privilege
+	TSTL	W^TOTAL			; table all right?
+	BEQL	50$			; no
+	$FAO_S	CTRSTR=W^CTRD,OUTLEN=W^OUTL,OUTBUF=W^OUTD,-
+		P1=W^TOTAL,P2=W^SIZE,P3=W^FIRST,P4=W^SECOND,P5=W^LIMIT
+	BLBC	R0,90$
+	PUSHAB	W^OUTL
+	BRB	60$
+50$:	PUSHAB	W^BADD
+60$:	CALLS	#1,G^LIB$PUT_OUTPUT
+90$:	RET
+
+; Kernel mode.  IPL stays 0: nobody looks at entry 2 before its bits are
+; set, and they are set last; the counters are changed by one instruction.
+
+KERNEL:	.WORD	^M<R2,R3,R4,R5,R6,R7>
+	MOVAB	G^SWP$GL_SFTBAS+SFT$C_LENGTH,R2	; R2 = entry 1
+	MOVAB	SFT$C_LENGTH(R2),R3	; R3 = entry 2
+	CMPB	SFT$B_TYPE(R2),#DYN$C_SFT	; are these the entries?
+	BNEQ	5$
+	CMPB	SFT$B_TYPE(R3),#DYN$C_SFT
+	BNEQ	5$
+	MOVL	SFT$L_WINDOW(R2),R5	; window of SWAPFILE.SYS
+	BGEQ	5$			; not a system address
+	CMPB	WCB$B_TYPE(R5),#DYN$C_WCB
+	BEQL	7$
+5$:	BRW	95$			; not as expected
+7$:	MOVZWL	WCB$W_NMAP(R5),R0	; add up its retrieval pointers
+	BEQL	5$
+	MOVAB	WCB$W_P1_COUNT(R5),R1
+	CLRL	R6
+10$:	MOVZWL	(R1)+,R7		; count (word)
+	ADDL	R7,R6
+	TSTL	(R1)+			; LBN (longword)
+	SOBGTR	R0,10$
+	MOVZWL	SFT$W_SLOTSZ(R2),R7	; R7 = blocks in a slot
+	BEQL	5$
+	MOVL	R6,W^TOTAL
+	MOVL	R7,W^SIZE
+	MOVZBL	SFT$B_SLTCNT(R2),W^FIRST
+	MOVZBL	SFT$B_SLTCNT(R3),W^SECOND
+	BNEQ	80$			; done before
+	CMPL	W^FIRST,#MAXSLOT	; entry 1 full?
+	BNEQ	80$			; no, the file has no more room
+	DIVL3	R7,R6,R4		; slots that fit into the file
+	SUBL	#MAXSLOT,R4		; R4 = slots for entry 2
+	BLEQ	80$			; none
+	CMPL	R4,#MAXSLOT
+	BLEQ	20$
+	MOVL	#MAXSLOT,R4
+20$:	MOVL	R5,SFT$L_WINDOW(R3)	; same file,
+	MULL3	#MAXSLOT,R7,R0		; behind the slots of entry 1
+	ADDL3	R0,SFT$L_VBN(R2),SFT$L_VBN(R3)
+	MOVW	R7,SFT$W_SLOTSZ(R3)
+	MOVB	R4,SFT$B_SLTCNT(R3)
+	MOVL	R4,W^SECOND
+	CLRL	R0			; now the slots become free
+30$:	BBSS	R0,SFT$L_BITMAP(R3),40$
+40$:	AOBLSS	R4,R0,30$
+	ADDL	R4,G^SWP$GL_SLOTCNT	; more free slots
+	ADDL	#MAXSLOT,R4		; process limit = all slots,
+	MOVZWL	G^SGN$GW_MAXPRCCT,R0	; at most MAXPROCESSCNT
+	CMPL	R4,R0
+	BLEQ	50$
+	MOVL	R0,R4
+50$:	MOVW	R4,G^SCH$GW_PROCLIM
+80$:	MOVZWL	G^SCH$GW_PROCLIM,W^LIMIT
+95$:	MOVL	#1,R0
+	RET
+
+	.END	SWPSLOT
