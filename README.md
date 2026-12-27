@@ -1,4 +1,4 @@
-<!-- open-simh-extended/README.md  v9 (branch notes, 2026-12-26; v9: tests/fload; v8: tests/io_abort, tests/vmb_option; v7: tests/bad_block; v6: patch 6 v2 (one RB80), patch 5 v15; v5: patch 1 v11, DMV11 on the MicroVAX I; v4: patch 5 v14; v3: patch 5 v13; v2: RC25, patch 5 v12) -->
+<!-- open-simh-extended/README.md  v10 (branch notes, 2026-12-27; v10: tests/dmc_unattached; v9: tests/fload; v8: tests/io_abort, tests/vmb_option; v7: tests/bad_block; v6: patch 6 v2 (one RB80), patch 5 v15; v5: patch 1 v11, DMV11 on the MicroVAX I; v4: patch 5 v14; v3: patch 5 v13; v2: RC25, patch 5 v12) -->
 # open-simh-extended: notes, tools and tests
 
 This is the `notes` branch of **vaxorcist/open-simh-extended**, a fork of
@@ -95,6 +95,7 @@ make vax780              # or any other simulator; SDL2 development files for so
 | `io_abort/` | a disk or tape transfer cancelled by a reset (known issue 252): `rqabort.ini`; see `io_abort/README.txt` |
 | `vmb_option/` | `SET CPU VMB=file` (known issue 250): `option.ini`; see `vmb_option/README.txt` |
 | `fload/` | FLOAD of the vax780 (known issue 255), and `mkrt11rx.py`, which makes RT-11 console floppy images; see `fload/README.txt` |
+| `dmc_unattached/` | a DMC11 or DMR11 that is not attached (known issue 256): `port.ini`; see `dmc_unattached/README.txt` |
 | `rc25/` | RC25 realism tests on the MicroVAX 3900 console (`c1`–`c9b`); see `rc25/README.txt` |
 
 ### patches/

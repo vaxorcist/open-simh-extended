@@ -1,0 +1,154 @@
+From 901096e4f1c195f2ce34d59859e5608207229ddd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 09:13:01 +0100
+Subject: [PATCH] DMC11: an unattached line no longer stops VMS V1 (known issue
+ 256)
+
+A DMC11 that was not attached got no RUN after a master clear, but still
+answered a port request (RQI) with RDI and then never took RDI back.  The
+XMDRIVER of VMS V1 waits for that without a limit: the whole system hung.
+
+- DMC11: RUN always comes on after a master clear, as on the real board
+  (EK-DMCMP-TM-002); without a cable the line just does not start.
+- DMC11/DMR11: no RDI without RUN.  An unattached DMR11 still reports a
+  failed line unit test and no RUN (EK-DMR11-TM-002 3.2.2).
+- ATTACH and DETACH while the guest uses a DMC11 act as plugging the cable
+  in and out.  HELP updated.
+---
+ PDP11/pdp11_dmc.c | 57 ++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 54 insertions(+), 3 deletions(-)
+
+diff --git a/PDP11/pdp11_dmc.c b/PDP11/pdp11_dmc.c
+index 720ea220..4c7eed0a 100644
+--- a/PDP11/pdp11_dmc.c
++++ b/PDP11/pdp11_dmc.c
+@@ -30,6 +30,11 @@
+ 
+   Modification history:
+ 
++  27-Dec-26  Ulli DMC11: RUN comes on after a master clear also when the line is
++                  not attached (a DMC11 without a cable), and the unattached
++                  board serves its port; a DMC11/DMR11 without RUN no longer
++                  answers RQI; ATTACH and DETACH while the guest uses the line
++                  act as plugging the cable in and out (known issue 256)
+   01-Dec-26  Ulli Every setting in the plain SHOW of a line (MODE,
+                   TRIBUTARY, BOOTUNIT, POWERONBOOT, REMOTELOAD, PROGRAM,
+                   BOOTOFFSET, PASSWORD, CORRUPTION), as the DUP and DU show
+@@ -2558,6 +2563,9 @@ const char helpMid[] =
+     " A DMC11 or DMR11 needs its PEER (host:port) set before the ATTACH command.\n"
+     " A DMP11 or DMV11 attached without a PEER listens for the other station(s)\n"
+     " (see Multipoint).\n"
++    " A DMC11 that is not attached is a board without a cable: it works, but its\n"
++    " line does not start until it is attached.  A DMR11 that is not attached\n"
++    " reports a failed line unit test at a master clear.\n"
+     " SET %U NOPEER clears the peer address again (only while detached).\n"
+     " The default connection uses TCP transport between the local system and\n"
+     " the peer.  Alternatively, UDP can be used by specifying UDP on the\n"
+@@ -3443,7 +3451,13 @@ controller->link.xmt_done_buffer = NULL;
+ dmc_buffer_queue_init_all(controller);
+ 
+ controller->transfer_state = Idle;
+-if (dmc_is_attached(controller->unit))
++/* DMC11: the microprocessor sets RUN at the end of its initialisation,
++   whatever is connected to the line unit (EK-DMCMP-TM-002 3.4.2.3 and Table
++   3-2).  Without a cable the line simply never starts.
++   DMR11: an unattached line is reported as a failed M8203 (line unit) test
++   (above), and then RUN stays off (EK-DMR11-TM-002 3.2.2).
++   DMP11/DMV11: as before, RUN only with an attached line. */
++if (dmc_is_attached(controller->unit) || (controller->dev_type == DMC))
+     dmc_set_run(controller);
+ if (dmv_invoke)                             /* no boot: an ordinary master clear */
+     dmv_boot_invoke(controller, dmv_soft_address);
+@@ -3551,7 +3565,10 @@ if (controller->dmc_wr_delay) {
+         return SCPE_OK;
+         }
+     }
+-if (dmc_is_attached(controller->unit)) {
++/* An unattached DMC11 with RUN on works on too: it has to return completions
++   (e.g. HALT complete) to the host, only no message ever leaves it. */
++if (dmc_is_attached(controller->unit) ||
++    ((controller->dev_type == DMC) && dmc_is_run_set(controller))) {
+     if (dmp_multipoint(controller)) {
+         /* Every tributary session: send what is queued and let the
+            protocol machine act on pending work (no SPEED limiting). */
+@@ -6025,6 +6042,13 @@ if (controller->transfer_state == OutputControl) {
+     return;
+     }
+ /* transfer_state Idle */
++/* DMC11/DMR11: without RUN the microprocessor stands still and never answers
++   RQI.  RDI was given nevertheless and then stayed on for ever, because
++   taking the command needs RUN: the XMDRIVER of VMS V1 waits without a limit
++   for RDI to go off, and the whole system hung.  Without RDI its own check
++   finds the dead board and the start of the line fails (known issue 256). */
++if (dmc_is_dmc(controller) && !dmc_is_run_set(controller) && dmc_is_rqi_set(controller))
++    return;
+ if (dmc_is_rqi_set(controller)) {
+     dmc_start_input_transfer(controller);
+     return;
+@@ -7573,6 +7597,19 @@ if (!(dptr->flags & DEV_DIS)) {
+ return ans;
+ }
+ 
++/* DMC11: the line was attached while the board has RUN on.  Its Data Terminal
++   Ready has been on since the master clear (EK-DMCMP-MM-001 3.4.14), so the new
++   line sees it at once and the host need not start the line again.  Not after
++   a HALT command, which takes DTR off. */
++static void dmc_cable_connected (CTLR *controller)
++{
++if ((controller == NULL) || (controller->dev_type != DMC) ||
++    !dmc_is_run_set(controller) || (controller->state == Halted))
++    return;
++dmc_get_modem (controller);                     /* forget the leads of an earlier line */
++dmc_set_modem_dtr (controller);
++}
++
+ t_stat dmc_attach (UNIT *uptr, CONST char *cptr)
+ {
+ DEVICE *dptr = (UNIBUS) ? ((&dmc_dev == find_dev_from_unit(uptr)) ? &dmc_dev : &dmp_dev) : &dmv_dev;
+@@ -7600,6 +7637,7 @@ if (loopback) {                                         /*  no peer, no port, no
+     strcpy (uptr->filename, port);
+     uptr->flags |= UNIT_ATT;
+     sim_activate_after (dptr->units+(dptr->numunits-2), DMC_CONNECT_POLL*1000000);/* start poll */
++    dmc_cable_connected ((CTLR *)uptr->ctlr);
+     if (uptr->ctlr && dmv_remote_load_watch((CTLR *)uptr->ctlr))    /* DMV11 remote load detect: DTR on */
+         dmc_set_modem_dtr((CTLR *)uptr->ctlr);
+     return SCPE_OK;
+@@ -7659,6 +7697,7 @@ uptr->filename = (char *)malloc (strlen(port)+1);
+ strcpy (uptr->filename, port);
+ uptr->flags |= UNIT_ATT;
+ sim_activate_after (dptr->units+(dptr->numunits-2), DMC_CONNECT_POLL*1000000);/* start poll */
++dmc_cable_connected ((CTLR *)uptr->ctlr);
+ if (uptr->ctlr && dmv_remote_load_watch((CTLR *)uptr->ctlr))    /* DMV11 remote load detect: DTR on */
+     dmc_set_modem_dtr((CTLR *)uptr->ctlr);
+ return ans;
+@@ -7682,7 +7721,8 @@ for (i=attached=0; i<mp->lines; i++)
+         ++attached;
+ if (!attached) {
+     sim_cancel (dptr->units+mp->lines);              /* stop poll on last detach */
+-    sim_cancel (dptr->units+(mp->lines+1));          /* stop timer on last detach */
++    if (dptr != &dmc_dev)                            /* (a DMC11 keeps running, its timer ends by itself) */
++        sim_cancel (dptr->units+(mp->lines+1));      /* stop timer on last detach */
+     }
+ if (((CTLR *)uptr->ctlr)->dmp_hub) {     /* DMP/DMV multipoint hub */
+     CTLR *controller = (CTLR *)uptr->ctlr;
+@@ -7700,6 +7740,17 @@ if (((CTLR *)uptr->ctlr)->dmp_hub) {     /* DMP/DMV multipoint hub */
+ r = tmxr_detach_ln (lp);
+ free (uptr->filename);
+ uptr->filename = NULL;
++if (dptr == &dmc_dev) {                 /* DMC11/DMR11: the cable is pulled */
++    CTLR *controller = (CTLR *)uptr->ctlr;
++
++    /* The connection poll has stopped with the last line, so the loss of the
++       line is handled here, and the service routine cancelled above is
++       scheduled again: it may have had a register write to act on. */
++    dmc_get_modem (controller);
++    dmp_dispatch (controller, 0);
++    if (dmc_is_run_set(controller))
++        sim_clock_coschedule (uptr, tmxr_poll);
++    }
+ return r;
+ }
+ 
+-- 
+2.43.0
+
