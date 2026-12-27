@@ -1,4 +1,18 @@
-open-simh-extended/tools/swpslot/README.txt  v1, 2026-12-27
+open-simh-extended/tools/swpslot/README.txt  v2, 2026-12-27 (v2: not needed, see below)
+
+NOT NEEDED: VMS V1 can do this itself.  The SYSGEN of V1.0 and V1.5 has an
+INSTALL command for a second swap file, which the V1.5 Installation Guide does
+not mention (V2.0's SYSGEN help does).  Once, in SYSGEN:
+
+    CREATE SYS$SYSTEM:SWAPFILE1.SYS/SIZE=66000
+
+and at every boot, in [SYSMGR]SYSTARTUP.COM:
+
+    $ RUN SYS$SYSTEM:SYSGEN
+    INSTALL SYS$SYSTEM:SWAPFILE1.SYS
+
+Never use INSTALL and SWPSLOT in the same boot, and INSTALL only once per
+boot: both write the same swap file table entry.
 
 SWPSLOT: more than 64 processes on VAX/VMS V1.0
 

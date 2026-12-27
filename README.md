@@ -1,4 +1,4 @@
-<!-- open-simh-extended/README.md  v11 (branch notes, 2026-12-27; v11: tools/swpslot; v10: tests/dmc_unattached; v9: tests/fload; v8: tests/io_abort, tests/vmb_option; v7: tests/bad_block; v6: patch 6 v2 (one RB80), patch 5 v15; v5: patch 1 v11, DMV11 on the MicroVAX I; v4: patch 5 v14; v3: patch 5 v13; v2: RC25, patch 5 v12) -->
+<!-- open-simh-extended/README.md  v12 (branch notes, 2026-12-27; v12: tools/swpslot is not needed, V1 has SYSGEN INSTALL; v11: tools/swpslot; v10: tests/dmc_unattached; v9: tests/fload; v8: tests/io_abort, tests/vmb_option; v7: tests/bad_block; v6: patch 6 v2 (one RB80), patch 5 v15; v5: patch 1 v11, DMV11 on the MicroVAX I; v4: patch 5 v14; v3: patch 5 v13; v2: RC25, patch 5 v12) -->
 # open-simh-extended: notes, tools and tests
 
 This is the `notes` branch of **vaxorcist/open-simh-extended**, a fork of
