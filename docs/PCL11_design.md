@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/PCL11_design.md  v1, 2026-12-28 -->
+<!-- open-simh-extended/docs/PCL11_design.md  v2, 2026-12-28 (v2: web search for XPDRIVER, DEC's diagnostics) -->
 # PCL11-B: design and state
 
 `PDP11/pdp11_pcl.c`, device `PCL`, branch `pcl11`, patch 52. PDP-11 (Unibus),
@@ -82,3 +82,21 @@ NCP of V3.0 accepts:
 
 That TRIBUTARY is the partner's TDM address is a conclusion, not documented.
 Missing: XPDRIVER.EXE, and for V3.0 a licence key.
+
+## 7. Web search for XPDRIVER (2026-12-28)
+
+- **No copy found, for any VMS version.** Not everything could be searched: the
+  file lists of bitsavers' /bits were not readable.
+- **It was a product of its own, not part of VMS:** "VAX-11 PCL Driver", SPD
+  26.23.01 (AE-V630B-TE), kits QCS33 (730), QDS33 (750), QES33 (780, 782), with
+  the "VAX-11 PCL Driver User's Guide". Source: DEC's System Software
+  Information, March 1984 (AA-5074J-RK, on archive.org). SYSGEN's device table
+  says "Support: No", still in V7.3.
+- **NASA report** NTRS 19850017882 (S. C. Johnson) uses the driver: device
+  `_XPA0:`, IO$_SETMODE with IO$M_CTRL and IO$M_STARTUP; it cites the driver's
+  guide of January 1983. Appendix B has Pascal routines for the PCL11-B.
+- **DEC's PDP-11 diagnostics exist as files:** ZPLAC0.BIN (exerciser),
+  ZPLBC0.BIN (stand-alone) and XPLAB0.OBJ (DEC/X11) on the RL02K XXDP+ disk
+  listed at pcjs.org. Listings: bitsavers,
+  pdf/dec/pdp11/microfiche/Diagnostic_Program_Listings/Listings (CZPLA, CZPLB).
+  Not run yet, the disk could not be downloaded here.
