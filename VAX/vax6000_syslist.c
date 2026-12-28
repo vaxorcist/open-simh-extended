@@ -69,7 +69,7 @@ extern DEVICE rq_dev, rqb_dev, rqc_dev, rqd_dev;
 extern DEVICE tq_dev;
 extern DEVICE dmb_dev, et_dev;
 extern DEVICE dt_dev, tdc_dev, cr_dev, lpt_dev, rl_dev, hk_dev, rk_dev, ry_dev, ts_dev;
-extern DEVICE dz_dev, dmf_dev, vh_dev, xu_dev, xub_dev, dmc_dev, dmp_dev, dup_dev, ch_dev, uw_dev;
+extern DEVICE dz_dev, dmf_dev, vh_dev, xu_dev, xub_dev, dmc_dev, dmp_dev, dup_dev, pcl_dev, ch_dev, uw_dev;
 extern UNIT cpu_unit;
 extern void WriteB (uint32 pa, int32 val);
 
@@ -128,6 +128,7 @@ DEVICE *sim_devices[] = {
     &dmc_dev,
     &dmp_dev,
     &dup_dev,
+    &pcl_dev,
     &ch_dev,
     &uw_dev,
     NULL

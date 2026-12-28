@@ -460,6 +460,7 @@ add_simulator(vax6000
         ${PDP11D}/pdp11_io_lib.c
         ${PDP11D}/pdp11_ch.c
         ${PDP11D}/pdp11_dup.c
+        ${PDP11D}/pdp11_pcl.c
     INCLUDES
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${PDP11D}
@@ -511,6 +512,7 @@ add_simulator(vax730
         ${PDP11D}/pdp11_io_lib.c
         ${PDP11D}/pdp11_ch.c
         ${PDP11D}/pdp11_dup.c
+        ${PDP11D}/pdp11_pcl.c
     INCLUDES
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${PDP11D}
@@ -559,6 +561,7 @@ add_simulator(vax750
         ${PDP11D}/pdp11_vh.c
         ${PDP11D}/pdp11_dmc.c
         ${PDP11D}/pdp11_dup.c
+        ${PDP11D}/pdp11_pcl.c
         ${PDP11D}/pdp11_td.c
         ${PDP11D}/pdp11_tc.c
         ${PDP11D}/pdp11_rk.c
@@ -613,6 +616,7 @@ add_simulator(vax780
         ${PDP11D}/pdp11_vh.c
         ${PDP11D}/pdp11_dmc.c
         ${PDP11D}/pdp11_dup.c
+        ${PDP11D}/pdp11_pcl.c
         ${PDP11D}/pdp11_td.c
         ${PDP11D}/pdp11_tc.c
         ${PDP11D}/pdp11_rk.c
@@ -676,6 +680,7 @@ add_simulator(vax8200
         ${PDP11D}/pdp11_io_lib.c
         ${PDP11D}/pdp11_ch.c
         ${PDP11D}/pdp11_dup.c
+        ${PDP11D}/pdp11_pcl.c
     INCLUDES
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${PDP11D}
@@ -724,6 +729,7 @@ add_simulator(vax8600
         ${PDP11D}/pdp11_vh.c
         ${PDP11D}/pdp11_dmc.c
         ${PDP11D}/pdp11_dup.c
+        ${PDP11D}/pdp11_pcl.c
         ${PDP11D}/pdp11_td.c
         ${PDP11D}/pdp11_tc.c
         ${PDP11D}/pdp11_rk.c
@@ -786,6 +792,7 @@ add_simulator(vax8800
         ${PDP11D}/pdp11_io_lib.c
         ${PDP11D}/pdp11_ch.c
         ${PDP11D}/pdp11_dup.c
+        ${PDP11D}/pdp11_pcl.c
     INCLUDES
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${PDP11D}

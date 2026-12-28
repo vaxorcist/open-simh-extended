@@ -130,6 +130,26 @@ int sim_write_sock (SOCKET sock, char *msg, int nbytes)
 return 0;
 }
 
+SOCKET sim_udp_open (const char *hostport)
+{
+return INVALID_SOCKET;
+}
+
+int sim_udp_resolve (const char *hostport, const char *default_port, struct sockaddr_in *addr)
+{
+return -1;
+}
+
+int sim_udp_send (SOCKET sock, const char *msg, int nbytes, const struct sockaddr_in *to)
+{
+return SOCKET_ERROR;
+}
+
+int sim_udp_recv (SOCKET sock, char *buf, int nbytes, struct sockaddr_in *from)
+{
+return 0;
+}
+
 void sim_close_sock (SOCKET sock)
 {
 return;
@@ -1462,6 +1482,79 @@ if (sbytes == SOCKET_ERROR) {
 #endif
     }
 return sbytes;
+}
+
+/* UDP datagrams (IPv4) to and from several peers on one socket: the other
+   routines only have connected datagram sockets, with one peer each */
+
+int sim_udp_resolve (const char *hostport, const char *default_port, struct sockaddr_in *addr)
+{
+char hbuf[CBUFSIZE], host[CBUFSIZE], port[CBUFSIZE];
+struct addrinfo hints, *result = NULL;
+
+if (strlen (hostport) >= (sizeof (hbuf) - 1))
+    return -1;
+strcpy (hbuf, hostport);
+if (default_port && !strchr (hbuf, ':'))                /* a name alone is the host here, */
+    strcat (hbuf, ":");                                 /* not the port */
+if (sim_parse_addr (hbuf, host, sizeof (host), "localhost", port, sizeof (port), default_port, NULL))
+    return -1;
+memset (&hints, 0, sizeof (hints));
+hints.ai_family = AF_INET;
+hints.ai_protocol = IPPROTO_UDP;
+hints.ai_socktype = SOCK_DGRAM;
+if (p_getaddrinfo (host, port, &hints, &result) || (result == NULL))
+    return -1;
+memcpy (addr, result->ai_addr, sizeof (*addr));
+p_freeaddrinfo (result);
+return 0;
+}
+
+SOCKET sim_udp_open (const char *hostport)
+{
+struct sockaddr_in addr;
+SOCKET sock;
+
+if (sim_udp_resolve (hostport, NULL, &addr))
+    return INVALID_SOCKET;
+sock = sim_create_sock (AF_INET, SIM_SOCK_OPT_DATAGRAM);
+if (sock == INVALID_SOCKET)
+    return sock;
+if (bind (sock, (struct sockaddr *) &addr, sizeof (addr)) == SOCKET_ERROR) {
+    closesocket (sock);                                 /* reported by the caller */
+    return INVALID_SOCKET;
+    }
+if (sim_setnonblock (sock) == SOCKET_ERROR)
+    return sim_err_sock (sock, "setnonblock");
+return sock;
+}
+
+int sim_udp_send (SOCKET sock, const char *msg, int nbytes, const struct sockaddr_in *to)
+{
+return (int) sendto (sock, msg, nbytes, 0, (const struct sockaddr *) to, sizeof (*to));
+}
+
+/* Returns the length of the datagram, or 0 if there is none.  An error of an
+   earlier send (nobody at that port) is no error of this socket. */
+
+int sim_udp_recv (SOCKET sock, char *buf, int nbytes, struct sockaddr_in *from)
+{
+int i, rbytes;
+
+for (i = 0; i < 64; i++) {
+#if defined (_WIN32)
+    int fromlen = sizeof (*from);
+#else
+    socklen_t fromlen = sizeof (*from);
+#endif
+    rbytes = (int) recvfrom (sock, buf, nbytes, 0, (struct sockaddr *) from, &fromlen);
+    if (rbytes != SOCKET_ERROR)
+        return rbytes;
+    if ((WSAGetLastError () != WSAECONNRESET) &&
+        (WSAGetLastError () != WSAECONNREFUSED))
+        return 0;
+    }
+return 0;
 }
 
 void sim_close_sock (SOCKET sock)

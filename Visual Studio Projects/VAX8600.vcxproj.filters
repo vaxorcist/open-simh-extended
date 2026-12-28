@@ -30,6 +30,9 @@
     <ClCompile Include="..\PDP11\pdp11_dup.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\PDP11\pdp11_pcl.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\PDP11\pdp11_dz.c">
       <Filter>Source Files</Filter>
     </ClCompile>
