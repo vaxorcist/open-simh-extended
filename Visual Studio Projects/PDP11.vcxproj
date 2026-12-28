@@ -265,6 +265,7 @@
     <ClCompile Include="..\PDP11\pdp11_dmc.c" />
     <ClCompile Include="..\PDP11\pdp11_duv.c" />
     <ClCompile Include="..\PDP11\pdp11_dup.c" />
+    <ClCompile Include="..\PDP11\pdp11_pcl.c" />
     <ClCompile Include="..\PDP11\pdp11_dz.c" />
     <ClCompile Include="..\PDP11\pdp11_fp.c" />
     <ClCompile Include="..\PDP11\pdp11_hk.c" />

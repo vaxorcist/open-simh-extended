@@ -213,6 +213,10 @@
 				>
 			</File>
 			<File
+				RelativePath="..\PDP11\pdp11_pcl.c"
+				>
+			</File>
+			<File
 				RelativePath="..\PDP11\pdp11_dz.c"
 				>
 			</File>

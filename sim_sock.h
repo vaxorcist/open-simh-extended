@@ -135,6 +135,11 @@ void sim_close_sock (SOCKET sock);
 const char *sim_get_err_sock (const char *emsg);
 SOCKET sim_err_sock (SOCKET sock, const char *emsg);
 int sim_getnames_sock (SOCKET sock, char **socknamebuf, char **peernamebuf);
+/* UDP datagrams (IPv4) to and from several peers on one socket */
+SOCKET sim_udp_open (const char *hostport);
+int sim_udp_resolve (const char *hostport, const char *default_port, struct sockaddr_in *addr);
+int sim_udp_send (SOCKET sock, const char *msg, int nbytes, const struct sockaddr_in *to);
+int sim_udp_recv (SOCKET sock, char *buf, int nbytes, struct sockaddr_in *from);
 void sim_init_sock (void);
 void sim_cleanup_sock (void);
 
