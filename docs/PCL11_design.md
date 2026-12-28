@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/PCL11_design.md  v3, 2026-12-28 (v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
+<!-- open-simh-extended/docs/PCL11_design.md  v4, 2026-12-28 (v4: VAX PCL found on DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
 # PCL11-B: design and state
 
 `PDP11/pdp11_pcl.c`, device `PCL`, branch `pcl11`, patch 52. PDP-11 (Unibus),
@@ -85,8 +85,12 @@ Missing: XPDRIVER.EXE, and for V3.0 a licence key.
 
 ## 7. Web search for XPDRIVER (2026-12-28)
 
-- **No copy found, for any VMS version.** Not everything could be searched: the
-  file lists of bitsavers' /bits were not readable.
+- **Found, not yet read:** DEC's software CDs on archive.org list the product.
+  VAX PCL V2.0: item vms-condist-1989-11, second disc (AG-PASMA-RE); VAX PCL
+  V1.2: item vms-ad-condist-1989-07, first disc (AG-NH36B-RE). Both 594 MB. The
+  kit's directory and its state on the discs are not checked. V2.0 needs VMS
+  V5.0; which VMS V1.2 needs is not known.
+- No loose XPDRIVER.EXE found for any VMS version.
 - **It was a product of its own, not part of VMS:** "VAX-11 PCL Driver", SPD
   26.23.01 (AE-V630B-TE), kits QCS33 (730), QDS33 (750), QES33 (780, 782), with
   the "VAX-11 PCL Driver User's Guide". Source: DEC's System Software
