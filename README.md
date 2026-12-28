@@ -1,4 +1,4 @@
-<!-- open-simh-extended/README.md  v12 (branch notes, 2026-12-27; v12: tools/swpslot is not needed, V1 has SYSGEN INSTALL; v11: tools/swpslot; v10: tests/dmc_unattached; v9: tests/fload; v8: tests/io_abort, tests/vmb_option; v7: tests/bad_block; v6: patch 6 v2 (one RB80), patch 5 v15; v5: patch 1 v11, DMV11 on the MicroVAX I; v4: patch 5 v14; v3: patch 5 v13; v2: RC25, patch 5 v12) -->
+<!-- open-simh-extended/README.md  v13 (branch notes, 2026-12-28; v13: PCL11-B: docs/PCL11_design.md, tests/pcl11, patch 52; v12: tools/swpslot is not needed, V1 has SYSGEN INSTALL; v11: tools/swpslot; v10: tests/dmc_unattached; v9: tests/fload; v8: tests/io_abort, tests/vmb_option; v7: tests/bad_block; v6: patch 6 v2 (one RB80), patch 5 v15; v5: patch 1 v11, DMV11 on the MicroVAX I; v4: patch 5 v14; v3: patch 5 v13; v2: RC25, patch 5 v12) -->
 # open-simh-extended: notes, tools and tests
 
 This is the `notes` branch of **vaxorcist/open-simh-extended**, a fork of
@@ -70,6 +70,7 @@ make vax780              # or any other simulator; SDL2 development files for so
 | `DMP11_VMS37_tributary_finding.md` | finding: a VMS V3.7 DMP11 tributary that stayed in "synchronizing" |
 | `DMC_v7_VMS_regression.md` | regression of the DMC/ULTRIX fixes with VMS V4.7 and V3.7 |
 | `ULTRIX11_VAX780_install_log.md` | installing ULTRIX-32 V1.1 on the VAX-11/780 simulator |
+| `PCL11_design.md` | PCL11-B Parallel Communications Link: use, simulation of the TDM bus, tests, open points |
 | `VMS35_4MB_pool_stall.md` | finding: the VMS V3.5 stall on a 4 MB system (a hand-tuned WSMAX, not a SIMH bug) |
 
 ### tools/
@@ -96,6 +97,7 @@ make vax780              # or any other simulator; SDL2 development files for so
 | `vmb_option/` | `SET CPU VMB=file` (known issue 250): `option.ini`; see `vmb_option/README.txt` |
 | `fload/` | FLOAD of the vax780 (known issue 255), and `mkrt11rx.py`, which makes RT-11 console floppy images; see `fload/README.txt` |
 | `dmc_unattached/` | a DMC11 or DMR11 that is not attached (known issue 256): `port.ini`; see `dmc_unattached/README.txt` |
+| `pcl11/` | PCL11-B: `pcl_test.py`, 17 tests with one to three simulators; see `pcl11/README.txt` |
 | `rc25/` | RC25 realism tests on the MicroVAX 3900 console (`c1`–`c9b`); see `rc25/README.txt` |
 
 ### patches/
