@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/PCL11_design.md  v2, 2026-12-28 (v2: web search for XPDRIVER, DEC's diagnostics) -->
+<!-- open-simh-extended/docs/PCL11_design.md  v3, 2026-12-28 (v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
 # PCL11-B: design and state
 
 `PDP11/pdp11_pcl.c`, device `PCL`, branch `pcl11`, patch 52. PDP-11 (Unibus),
@@ -92,6 +92,12 @@ Missing: XPDRIVER.EXE, and for V3.0 a licence key.
   the "VAX-11 PCL Driver User's Guide". Source: DEC's System Software
   Information, March 1984 (AA-5074J-RK, on archive.org). SYSGEN's device table
   says "Support: No", still in V7.3.
+- **SPD 26.23.04 (AE-V630E-TE, September 1989, found by Ulli): VAX PCL V2.0.**
+  Provided as source code only, on 1600 bpi tape; media QA-S33AA, manual
+  QA-S33AA-GZ; VMS V5.0; needs an LMF licence. Supports DECnet-VAX (all but
+  down-line loading) and a nonprivileged QIO interface; compatible with the
+  RSX-11M driver PCL-11M. Processors: VAX-11/730, 750, 780, 785, VAX 8600, 8650;
+  VAX 8200, 8800 and 6200-6300 are named as not supported.
 - **NASA report** NTRS 19850017882 (S. C. Johnson) uses the driver: device
   `_XPA0:`, IO$_SETMODE with IO$M_CTRL and IO$M_STARTUP; it cites the driver's
   guide of January 1983. Appendix B has Pascal routines for the PCL11-B.
