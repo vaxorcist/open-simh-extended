@@ -1,0 +1,3631 @@
+From 5097443c051d8148ef9ebbcf921781166370607e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 20:15:02 +0100
+Subject: [PATCH 1/8] DU11/DUV11: DEC's diagnostics CZDUA-F and CZDUQ-V pass
+ (known issues 257-259)
+
+Maintenance modes bit by bit as the diagnostics check them; the DU11
+interrupts at BR5; a vector's two conditions interrupt separately;
+SET <dev> VECTOR accepts the last vector (770 for two vectors); the RS
+Massbus adapter's INT register shows its own interrupt.
+---
+ PDP11/pdp11_defs.h   |  16 +++--
+ PDP11/pdp11_duv.c    | 147 ++++++++++++++++++++++++++++---------------
+ PDP11/pdp11_io_lib.c |   2 +-
+ PDP11/pdp11_rh.c     |   2 +-
+ 4 files changed, 111 insertions(+), 56 deletions(-)
+
+diff --git a/PDP11/pdp11_defs.h b/PDP11/pdp11_defs.h
+index 374c6990..88918cb7 100644
+--- a/PDP11/pdp11_defs.h
++++ b/PDP11/pdp11_defs.h
+@@ -624,7 +624,8 @@ typedef struct pdp_dib DIB;
+ #define INT_V_TQ        11
+ #define INT_V_RY        12
+ #define INT_V_XQ        13
+-#define INT_V_XU        14
++#define INT_V_XU        13                              /* Unibus only: shares XQ's bit (Qbus only) */
++#define INT_V_CH        14
+ #define INT_V_TU        15
+ #define INT_V_RF        16
+ #define INT_V_RC        17
+@@ -635,8 +636,9 @@ typedef struct pdp_dib DIB;
+ #define INT_V_DUPTX     22
+ #define INT_V_KMCA      23
+ #define INT_V_KMCB      24
+-#define INT_V_UCB       25
+-#define INT_V_CH        26
++#define INT_V_UCB       25                              /* UC15 only */
++#define INT_V_DURX      25                              /* DU11 (not in the UC15) */
++#define INT_V_DUTX      26
+ #define INT_V_NG        27
+ #define INT_V_DHRX      28
+ #define INT_V_DHTX      29
+@@ -665,7 +667,7 @@ typedef struct pdp_dib DIB;
+ #define INT_V_LK        17
+ #define INT_V_TDRX      18
+ #define INT_V_TDTX      19
+-#define INT_V_DUVRX     20                              /* DU11/DUV11 */
++#define INT_V_DUVRX     20                              /* DUV11 */
+ #define INT_V_DUVTX     21
+ 
+ #define INT_V_PIR3      0                               /* BR3 */
+@@ -674,6 +676,8 @@ typedef struct pdp_dib DIB;
+ 
+ #define INT_PIR7        (1u << INT_V_PIR7)
+ #define INT_UCB         (1u << INT_V_UCB)
++#define INT_DURX        (1u << INT_V_DURX)
++#define INT_DUTX        (1u << INT_V_DUTX)
+ #define INT_PIR6        (1u << INT_V_PIR6)
+ #define INT_CLK         (1u << INT_V_CLK)
+ #define INT_PCLK        (1u << INT_V_PCLK)
+@@ -803,8 +807,10 @@ typedef struct pdp_dib DIB;
+ #define IPL_LK          4           /* XXX just a guess */
+ #define IPL_TDRX        4
+ #define IPL_TDTX        4
+-#define IPL_DUVRX       4                               /* DUV11 BR4; DU11 BR5 on the real board */
++#define IPL_DUVRX       4                               /* DUV11 */
+ #define IPL_DUVTX       4
++#define IPL_DURX        5                               /* DU11 */
++#define IPL_DUTX        5
+ 
+ #define IPL_PIR7        7
+ #define IPL_PIR6        6
+diff --git a/PDP11/pdp11_duv.c b/PDP11/pdp11_duv.c
+index bcd08230..6c5176dd 100644
+--- a/PDP11/pdp11_duv.c
++++ b/PDP11/pdp11_duv.c
+@@ -54,6 +54,16 @@
+    clock bit, system test by the board's 5 kHz test clock; nothing goes to
+    the line in these modes.
+ 
++   29-Dec-26    Ulli    DEC's diagnostics CZDUA-F (DU11) and CZDUQ-V (DUV11) pass
++                        (known issues 257-259): maintenance modes: the empty
++                        receive shift register no longer counts as line bits,
++                        external sync and an idle transmitter start with one
++                        clock pulse, external sync without search sync shows
++                        the shift register in RXDBUF, the sync character is in
++                        RXDBUF, the external loop has the clock edges of the
++                        internal loop; the DU11 interrupts at BR5; each of the
++                        two conditions of a vector interrupts by itself; TXDBUF
++                        reads all ones on the DU11
+    01-Dec-26    Ulli    ATTACH DUn/DUVn LOOPBACK (loopback test connector) stays
+                         through a master reset and the maintenance modes
+                         (sim_tmxr; known issue 147); the modem leads of a looped
+@@ -286,15 +296,20 @@ typedef struct {
+                                                    in a row while hunting */
+     uint32      rxmsgs;                         /* messages received */
+     /* interrupt request edges */
+-    t_bool      rxcond, txcond;
++    uint8       rxcond, txcond;                 /* conditions that are true (bit 0 done, bit 1
++                                                   data set change / data not available) */
++    uint8       rxreq, txreq;                   /* conditions whose request waits for the CPU */
+     /* bit-level engine (maintenance modes) */
+     uint32      b_txseq;                        /* bits still to send of the current character */
+     int32       b_txn;                          /* how many */
+     int32       b_txout;                        /* transmitter output (1 mark, 0 space) */
+     t_bool      b_txact;                        /* transmitter has started (fill when empty) */
++    t_bool      b_txstart;                      /* idle transmitter: the starting clock pulse
++                                                   has come, the first bit follows */
+     uint32      b_rxsh;                         /* receiver shift register */
+     int32       b_rxcnt;                        /* bits of the current character so far */
+-    int32       b_rxstate;                      /* 0 hunting, 1 one sync seen, 2 framing, 3 iso start */
++    int32       b_rxstate;                      /* 0 hunting, 1 one sync seen, 2 framing, 3 iso start,
++                                                   4 external sync: takes effect with the next clock */
+     int32       b_clkphase;                     /* system test clock: next edge (0 positive, 1 negative) */
+     } DUVLINE;
+ 
+@@ -349,6 +364,7 @@ static void duv_clear (int32 l);
+ static void duv_get_modem (int32 l);
+ static void duv_set_modem (int32 l);
+ static void duv_update_ints (int32 l);
++static void duv_set_req (void);
+ static void duv_rx_start (int32 l);
+ static void duv_tx_abort (int32 l, const char *why);
+ static void duv_bit_reset (int32 l);
+@@ -607,9 +623,9 @@ switch (reg) {
+             }
+         break;
+ 
+-    default:                                    /* TXDBUF: write-only, reads 0 */
+-        orig = 0;
+-        *data = 0;
++    default:                                    /* TXDBUF: write-only, the data */
++        orig = 0;                               /*   lines are not driven: */
++        *data = (UNIBUS) ? 0177777 : 0;         /*   DU11 all ones (CZDUA test 6), DUV11 0 (CZDUQ) */
+         break;
+     }
+ duv_update_ints (l);
+@@ -674,7 +690,7 @@ switch (reg) {
+         if (!(orig & RXCSR_M_SCHSYN) && (dl->rxcsr & RXCSR_M_SCHSYN)) {   /* search sync on */
+             if (duv_mode (l) != MODE_INTSYN)
+                 dl->rxcsr |= RXCSR_M_RXACT;     /*   external sync, isochronous: follows */
+-            dl->b_rxstate = (duv_mode (l) == MODE_EXTSYN) ? 2 : 0;
++            dl->b_rxstate = (duv_mode (l) == MODE_EXTSYN) ? 4 : 0;
+             dl->b_rxcnt = 0;
+             if (duv_maint (l) == MAINT_NORMAL)
+                 duv_rx_start (l);
+@@ -701,7 +717,7 @@ switch (reg) {
+             duv_tx_abort (l, "maintenance mode changed");
+             dl->rlen = dl->rpos = 0;
+             duv_bit_reset (l);
+-            dl->b_txact = FALSE;
++            dl->b_txact = dl->b_txstart = FALSE;
+             dl->b_txn = 0;
+             dl->b_txout = 1;
+             tmxr_set_line_loopback (&duv_ldsc[l], newmaint == MAINT_EXTLOOP);  /* H315A loops the modem lines */
+@@ -710,20 +726,14 @@ switch (reg) {
+                 sim_activate (duv_units + l, 1);
+             sim_debug (DBG_BIT, DUVDPTR, "line %d: maintenance mode %s\n", l, duv_maints[newmaint]);
+             }
+-        if ((newmaint == MAINT_INTLOOP) &&      /* single step clock: TX shifts on the */
+-            ((orig ^ dl->txcsr) & TXCSR_M_SSCLK)) { /*  positive edge, RX samples on the negative */
++        if (((newmaint == MAINT_INTLOOP) || (newmaint == MAINT_EXTLOOP)) &&
++            ((orig ^ dl->txcsr) & TXCSR_M_SSCLK)) { /* single step clock: TX shifts on the */
++                                                /*   positive edge, RX samples on the negative */
+             if (dl->txcsr & TXCSR_M_SSCLK)
+                 duv_bit_txclock (l);
+             else
+                 duv_bit_rxclock (l);
+             }
+-        if ((newmaint == MAINT_EXTLOOP) &&      /* external loop: SS CLK (0) drives CLK EXT */
+-            ((orig ^ dl->txcsr) & TXCSR_M_SSCLK)) {
+-            if (dl->txcsr & TXCSR_M_SSCLK)
+-                duv_bit_rxclock (l);
+-            else
+-                duv_bit_txclock (l);
+-            }
+         if ((orig & TXCSR_M_SEND) && !(dl->txcsr & TXCSR_M_SEND)) {
+             /* SEND off: the character in the shift register completes, the
+                holding register keeps its character (TX done stays clear; it
+@@ -819,34 +829,48 @@ if (newm != oldm) {
+     }
+ }
+ 
++/* Bus requests: the DU11 is on BR5 (its priority plug as DEC ships it, and
++   what CZDUE checks), the DUV11 on the Qbus's level 4. */
++
++static void duv_set_req (void)
++{
++#if defined (VM_PDP11)
++if (UNIBUS) {
++    if (duv_rxi) SET_INT (DURX); else CLR_INT (DURX);
++    if (duv_txi) SET_INT (DUTX); else CLR_INT (DUTX);
++    return;
++    }
++#endif
++if (duv_rxi) SET_INT (DUVRX); else CLR_INT (DUVRX);
++if (duv_txi) SET_INT (DUVTX); else CLR_INT (DUVTX);
++}
++
+ /* Interrupts.  A request is made when its condition (flag and enable)
+    becomes true, and withdrawn when the condition goes away; the
+-   acknowledge takes it (the flag stays). */
++   acknowledge takes it (the flag stays).  The two conditions of a vector
++   count separately: a data set change that comes while RX done is still
++   set (or DNA while TX done is) interrupts by itself, also when the
++   program has cleared the other flag meanwhile (DEC's CZDUV). */
+ 
+ static void duv_update_ints (int32 l)
+ {
+ DUVLINE *dl = &duv_line[l];
+-t_bool rx = ((dl->rxcsr & RXCSR_M_RXDONE) && (dl->rxcsr & RXCSR_M_RXIE)) ||
+-            ((dl->rxcsr & RXCSR_M_DSCHNG) && (dl->rxcsr & RXCSR_M_DSIE));
+-t_bool tx = ((dl->txcsr & TXCSR_M_TXDONE) && (dl->txcsr & TXCSR_M_TXIE)) ||
+-            ((dl->txcsr & TXCSR_M_DNA) && (dl->txcsr & TXCSR_M_DNAIE));
++uint8 rx = (((dl->rxcsr & RXCSR_M_RXDONE) && (dl->rxcsr & RXCSR_M_RXIE)) ? 1 : 0) |
++           (((dl->rxcsr & RXCSR_M_DSCHNG) && (dl->rxcsr & RXCSR_M_DSIE)) ? 2 : 0);
++uint8 tx = (((dl->txcsr & TXCSR_M_TXDONE) && (dl->txcsr & TXCSR_M_TXIE)) ? 1 : 0) |
++           (((dl->txcsr & TXCSR_M_DNA) && (dl->txcsr & TXCSR_M_DNAIE)) ? 2 : 0);
+ 
+-if (rx && !dl->rxcond) {
+-    duv_rxi |= (1u << l);
++if (rx & ~dl->rxcond)
+     sim_debug (DBG_INT, DUVDPTR, "line %d: receiver interrupt request\n", l);
+-    }
+-if (!rx)
+-    duv_rxi &= ~(1u << l);
+-if (tx && !dl->txcond) {
+-    duv_txi |= (1u << l);
++if (tx & ~dl->txcond)
+     sim_debug (DBG_INT, DUVDPTR, "line %d: transmitter interrupt request\n", l);
+-    }
+-if (!tx)
+-    duv_txi &= ~(1u << l);
++dl->rxreq = (dl->rxreq | (rx & ~dl->rxcond)) & rx;
++dl->txreq = (dl->txreq | (tx & ~dl->txcond)) & tx;
+ dl->rxcond = rx;
+ dl->txcond = tx;
+-if (duv_rxi) SET_INT (DUVRX); else CLR_INT (DUVRX);
+-if (duv_txi) SET_INT (DUVTX); else CLR_INT (DUVTX);
++if (dl->rxreq) duv_rxi |= (1u << l); else duv_rxi &= ~(1u << l);
++if (dl->txreq) duv_txi |= (1u << l); else duv_txi &= ~(1u << l);
++duv_set_req ();
+ }
+ 
+ static int32 duv_rxinta (void)
+@@ -855,9 +879,10 @@ int32 l;
+ 
+ for (l = 0; l < duv_desc.lines; l++)
+     if (duv_rxi & (1u << l)) {
+-        duv_rxi &= ~(1u << l);
+-        if (duv_rxi == 0)
+-            CLR_INT (DUVRX);
++        duv_line[l].rxreq &= duv_line[l].rxreq - 1;     /* one condition per interrupt */
++        if (duv_line[l].rxreq == 0)
++            duv_rxi &= ~(1u << l);
++        duv_set_req ();
+         sim_debug (DBG_INT, DUVDPTR, "line %d: receiver interrupt, vector 0%o\n", l, duv_dib.vec + (l * 010));
+         return duv_dib.vec + (l * 010);
+         }
+@@ -870,9 +895,10 @@ int32 l;
+ 
+ for (l = 0; l < duv_desc.lines; l++)
+     if (duv_txi & (1u << l)) {
+-        duv_txi &= ~(1u << l);
+-        if (duv_txi == 0)
+-            CLR_INT (DUVTX);
++        duv_line[l].txreq &= duv_line[l].txreq - 1;
++        if (duv_line[l].txreq == 0)
++            duv_txi &= ~(1u << l);
++        duv_set_req ();
+         sim_debug (DBG_INT, DUVDPTR, "line %d: transmitter interrupt, vector 0%o\n", l, duv_dib.vec + 4 + (l * 010));
+         return duv_dib.vec + 4 + (l * 010);
+         }
+@@ -1143,9 +1169,9 @@ static void duv_bit_reset (int32 l)
+ {
+ DUVLINE *dl = &duv_line[l];
+ 
+-dl->b_rxsh = 0;
++dl->b_rxsh = 0xFFFF;                            /* all ones */
+ dl->b_rxcnt = 0;
+-dl->b_rxstate = ((duv_mode (l) == MODE_EXTSYN) && (dl->rxcsr & RXCSR_M_SCHSYN)) ? 2 : 0;
++dl->b_rxstate = ((duv_mode (l) == MODE_EXTSYN) && (dl->rxcsr & RXCSR_M_SCHSYN)) ? 4 : 0;
+ }
+ 
+ static int32 duv_bit_txoutput (int32 l)
+@@ -1177,9 +1203,15 @@ int32 n;
+ if (dl->b_txn == 0) {                           /* character done: load the next */
+     if (!(dl->txcsr & TXCSR_M_SEND)) {
+         dl->b_txact = FALSE;
++        dl->b_txstart = FALSE;
+         dl->b_txout = 1;                        /* mark hold */
+         return;
+         }
++    if (dl->hold_full && !dl->b_txact && !dl->b_txstart) {
++        dl->b_txstart = TRUE;                   /* idle transmitter: this clock pulse starts */
++        return;                                 /*   it, the first bit comes with the next */
++        }                                       /*   one (DEC's CZDUD) */
++    dl->b_txstart = FALSE;
+     if (dl->hold_full) {
+         c = dl->txdbuf;
+         dl->hold_full = FALSE;
+@@ -1225,6 +1257,14 @@ int32 n = wl + (duv_parity (l) ? 1 : 0);
+ uint32 sync = dl->parcsr & PARCSR_M_SYNC & ((1u << wl) - 1);
+ int32 bit = duv_bit_rxinput (l);
+ 
++if ((duv_mode (l) == MODE_EXTSYN) && !(dl->rxcsr & RXCSR_M_SCHSYN) &&
++    ((dl->txcsr & (TXCSR_M_HALFDUP|TXCSR_M_SEND)) != (TXCSR_M_HALFDUP|TXCSR_M_SEND))) {
++    /* external sync, not yet searching: RXDBUF shows the shift register,
++       the bits run through it (DEC's CZDUE test 2) */
++    dl->b_rxsh = ((dl->b_rxsh & ((1u << n) - 1)) >> 1) | ((uint32)bit << (n - 1));
++    dl->rxdbuf = (uint16)((dl->rxdbuf & ~RXDBUF_M_DATA) | (dl->b_rxsh & ((1u << wl) - 1)));
++    return;
++    }
+ if (!duv_rx_enabled (l))
+     return;
+ sim_debug (DBG_BIT, DUVDPTR, "line %d: RX bit %d (state %d)\n", l, bit, dl->b_rxstate);
+@@ -1232,12 +1272,19 @@ switch (duv_mode (l)) {
+ 
+     case MODE_INTSYN:
+     case MODE_EXTSYN:
+-        dl->b_rxsh = (dl->b_rxsh >> 1) | ((uint32)bit << (n - 1));
++        if (dl->b_rxstate == 4) {               /* external sync: this clock pulse takes */
++            dl->b_rxstate = 2;                  /*   search sync over, the next bit is the */
++            return;                             /*   first of a character (DEC's CZDUB, C) */
++            }
++        dl->b_rxsh = ((dl->b_rxsh & ((1u << n) - 1)) >> 1) | ((uint32)bit << (n - 1));
+         if (dl->b_rxstate == 0) {               /* hunting: a sync character in the last n bits */
+-            if ((dl->b_rxsh & ((1u << wl) - 1)) == sync) {
++            if (dl->b_rxcnt < n)                /*   (bits from the line only, not what the */
++                ++dl->b_rxcnt;                  /*   empty shift register held) */
++            if ((dl->b_rxcnt >= n) && ((dl->b_rxsh & ((1u << wl) - 1)) == sync)) {
+                 if (dl->onesync) {
+                     dl->b_rxstate = 2;
+                     dl->rxcsr |= RXCSR_M_RXACT;
++                    dl->rxdbuf = (uint16)((dl->rxdbuf & ~RXDBUF_M_DATA) | sync);    /* held, no RX done */
+                     sim_debug (DBG_BIT, DUVDPTR, "line %d: synchronized (one sync character)\n", l);
+                     }
+                 else
+@@ -1253,6 +1300,7 @@ switch (duv_mode (l)) {
+             if ((dl->b_rxsh & ((1u << wl) - 1)) == sync) {
+                 dl->b_rxstate = 2;
+                 dl->rxcsr |= RXCSR_M_RXACT;
++                dl->rxdbuf = (uint16)((dl->rxdbuf & ~RXDBUF_M_DATA) | sync);    /* held, no RX done */
+                 sim_debug (DBG_BIT, DUVDPTR, "line %d: synchronized (two sync characters)\n", l);
+                 }
+             else
+@@ -1344,7 +1392,7 @@ duv_tx_abort (l, "clear");
+ dl->rlen = dl->rpos = 0;
+ dl->b_txn = 0;
+ dl->b_txout = 1;
+-dl->b_txact = FALSE;
++dl->b_txact = dl->b_txstart = FALSE;
+ dl->b_clkphase = 0;
+ duv_bit_reset (l);
+ sim_cancel (duv_units + l);
+@@ -1356,7 +1404,7 @@ if (duv_ldsc) {
+     else
+         duv_get_modem (l);                      /* the maintenance mode ended */
+     }
+-dl->rxcond = dl->txcond = FALSE;
++dl->rxcond = dl->txcond = dl->rxreq = dl->txreq = 0;
+ duv_rxi &= ~(1u << l);
+ duv_txi &= ~(1u << l);
+ duv_update_ints (l);
+@@ -1400,8 +1448,10 @@ for (l = 0; l < duv_desc.lines; l++) {
+         ++attached;
+     }
+ duv_rxi = duv_txi = 0;
+-CLR_INT (DUVRX);
+-CLR_INT (DUVTX);
++duv_set_req ();
++#if defined (VM_PDP11)
++duv_dib.vloc = (UNIBUS) ? IVCL (DURX) : IVCL (DUVRX);   /* BR5 or Qbus level 4 */
++#endif
+ tmxr_set_modem_control_passthru (&duv_desc);    /* we drive the modem lines */
+ duv_desc.notelnet = TRUE;                       /* raw TCP */
+ duv_desc.dptr = DUVDPTR;
+@@ -1842,8 +1892,7 @@ const char helpString[] =
+     "++RX INP (bit 10) shows it.\n"
+     "+External loop (10)\n"
+     "++The same through the modem test connector (H315A, taken as\n"
+-    "++installed): the clock is the inverted single step clock; the\n"
+-    "++modem control lines are looped.\n"
++    "++installed); the modem control lines are looped.\n"
+     "+System test (11)\n"
+     "++The board's 5 kHz test clock (SET %U SYSCLOCK) drives transmitter\n"
+     "++and receiver; the transmitter output goes into the receiver.\n"
+diff --git a/PDP11/pdp11_io_lib.c b/PDP11/pdp11_io_lib.c
+index 4f446976..8e64f6f8 100644
+--- a/PDP11/pdp11_io_lib.c
++++ b/PDP11/pdp11_io_lib.c
+@@ -211,7 +211,7 @@ if (dibp == NULL)
+     return SCPE_IERR;
+ newvec = (uint32) get_uint (cptr, DEV_RDX, 01000, &r);
+ if ((r != SCPE_OK) ||
+-    ((newvec + (dibp->vnum * 4)) >= 01000) ||           /* total too big? */
++    ((newvec + (dibp->vnum * 4)) > 01000) ||            /* total too big? */
+     (newvec & ((dibp->vnum > 1)? 07: 03)))              /* properly aligned value? */
+     return SCPE_ARG;
+ dibp->vec = newvec;
+diff --git a/PDP11/pdp11_rh.c b/PDP11/pdp11_rh.c
+index afd3d6cd..eae6450c 100644
+--- a/PDP11/pdp11_rh.c
++++ b/PDP11/pdp11_rh.c
+@@ -283,7 +283,7 @@ REG mba2_reg[] = {
+     { ORDATA (BAE, massbus[2].bae, 6) },
+     { ORDATA (CS3, massbus[2].cs3, 16) },
+     { FLDATA (IFF, massbus[2].iff, 0) },
+-    { FLDATA (INT, IREQ (TU), INT_V_TU) },
++    { FLDATA (INT, IREQ (RS), INT_V_RS) },
+     { FLDATA (SC, massbus[2].cs1, CSR_V_ERR) },
+     { FLDATA (DONE, massbus[2].cs1, CSR_V_DONE) },
+     { FLDATA (IE, massbus[2].cs1, CSR_V_IE) },
+
+From aa58b665f1127b6a7ea602988188a6c3ad08cc13 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 21:12:17 +0100
+Subject: [PATCH 2/8] DMC11/DMR11: DEC's diagnostics CZDMI and CZDMH pass
+ (known issues 260-265)
+
+---
+ PDP11/pdp11_dmc.c | 759 +++++++++++++++++++++++++++++++++++++++++++---
+ sim_tmxr.c        |  36 +++
+ sim_tmxr.h        |   2 +
+ 3 files changed, 754 insertions(+), 43 deletions(-)
+
+diff --git a/PDP11/pdp11_dmc.c b/PDP11/pdp11_dmc.c
+index 4c7eed0a..d30d7cb2 100644
+--- a/PDP11/pdp11_dmc.c
++++ b/PDP11/pdp11_dmc.c
+@@ -40,6 +40,15 @@
+                   BOOTOFFSET, PASSWORD, CORRUPTION), as the DUP and DU show
+                   theirs; the DMC's SHOW name CORRUPTION (was CORRUPT, while
+                   SET takes CORRUPTION); no stray line ends (known issue 154)
++  29-Dec-26  Ulli DMC11/DMR11: DEC's CZDMI (DMR11) and CZDMH (DMC11) pass (known
++                  issues 260-265): base table in memory (error counters,
++                  shut down), Resume, procedure errors, thresholds, DMR mode,
++                  extended DMR11 commands; a message longer than the buffer or
++                  a buffer in non-existent memory stops the board instead of
++                  writing behind the buffer; control messages are taken also
++                  without a receive buffer; HALT COMPLETE comes at once; a
++                  retransmitted message goes before unsent ones; the line unit
++                  loop and a loopback connector run in simulated time
+   01-Dec-26  Ulli ATTACH DMCn/DMPn/DMVn LOOPBACK (a loopback test connector):
+                   no PEER or port needed, also a DMP/DMV listens on no hub;
+                   the connector stays while the program switches the
+@@ -164,6 +173,12 @@ extern t_stat (*iodispR[IOPAGESIZE >> 1])(int32 *dat, int32 ad, int32 md);  /* I
+ 
+ #define DMC_CONNECT_POLL    2   /* Seconds */
+ 
++/* Line unit loop or loopback connector: the time of a message, in instructions.  The loop does not
++   wait for the host's clock ticks: a program that waits in a counting loop
++   (DEC's diagnostics) would time out on a fast host. */
++#define DMC_LOOP_START      200
++#define DMC_LOOP_BYTE       8
++
+ extern int32 IREQ (HLVL);
+ extern int32 tmxr_poll;                                 /* calibrated delay */
+ extern int32 clk_tps;                                   /* clock ticks per second */
+@@ -184,11 +199,26 @@ extern int32 tmr_poll;                                  /* instructions per tick
+ #define DMC_SEL0_V_ITYPE     0
+ #define DMC_SEL0_S_ITYPE     4
+ #define DMC_SEL0_M_ITYPE    (((1<<DMC_SEL0_S_ITYPE)-1)<<DMC_SEL0_V_ITYPE)
++#define DMR_SEL0_M_IFREE    0x0010  /* DMR11: interrupt (with IEI) when the command is taken
++                                       and RDI goes off (not in the manuals; CZDMI test 16) */
+ #define DMC_C_TYPE_XBACC     0      /* Transmit Buffer Address/Character Count Command and Response */
+ #define DMC_C_TYPE_CNTL      1      /* Control In Command and Control Out Response */
+ #define DMC_C_TYPE_HALT      2      /* Halt In Command */
+ #define DMC_C_TYPE_BASEIN    3      /* Base In Command */
+ #define DMC_C_TYPE_RBACC     4      /* Receive Buffer Address/Character Count Command and Response */
++/* DMR11: commands beyond the user's guide.  DEC's functional diagnostic CZDMI
++   uses them; their function is taken from its tests. */
++#define DMR_C_TYPE_WMODEM    005    /* write the modem register (BSEL6) */
++#define DMR_C_TYPE_EXTERR    006    /* extended error reporting on */
++#define DMR_C_TYPE_NOEXTERR  007    /* extended error reporting off */
++#define DMR_C_TYPE_HALTDTR   011    /* base table to memory and a control out.  CZDMI ends
++                                       the tests for remote loopback with it instead of
++                                       HALT, so it is taken as HALT that keeps DTR */
++#define DMR_C_TYPE_REPTIM    012    /* REP/select timer preset value (BSEL6) */
++#define DMR_C_TYPE_THRESH    013    /* thresholds: BSEL4 NAK received, BSEL5 NAK sent,
++                                       BSEL6 REP sent, BSEL7 no buffer */
++#define DMR_C_TYPE_INTERFACE 015    /* select the modem interface (BSEL7) */
++#define DMR_C_TYPE_RMODEM    017    /* read the modem status (SEL4, SEL6) */
+ #define DMC_SEL0_V_RQI       5
+ #define DMC_SEL0_M_RQI      0x0020
+ #define DMC_SEL0_V_IEI       6
+@@ -382,6 +412,7 @@ extern int32 tmr_poll;                                  /* instructions per tick
+ #define DMC_SEL6_M_LOSTDATA 0x0010
+ #define DMC_SEL6_V_DISCONN   6
+ #define DMC_SEL6_M_DISCONN  0x0040
++#define DMC_SEL6_M_DMRRUN   0x0020  /* DMR11 in DMR mode: DDCMP has reached the Run state */
+ #define DMC_SEL6_V_STRTRCVD  7
+ #define DMC_SEL6_M_STRTRCVD 0x0080
+ #define DMC_SEL6_V_NXM       8
+@@ -399,6 +430,60 @@ extern int32 tmr_poll;                                  /* instructions per tick
+ #define DMC_SEL6_V_LMODEM 11
+ #define DMC_SEL6_M_LMODEM 0x0800
+ 
++/* DMR11: BASE IN with this value in BSEL6 selects DMR mode (CZDMI test 4),
++   in which the start of DDCMP is reported to the program */
++#define DMR_MODE_PASSWORD   0122
++
++/* DMR11 modem register as written (BSEL6 with modem status, Table 3-4) */
++#define DMR_MODEM_RTSHOLD   0001    /* keep RTS on while idle (full duplex only) */
++#define DMR_MODEM_HDX       0020    /* line unit half duplex */
++#define DMR_MODEM_DTR       0100
++
++/* DMR11 base table (EK-DMR11-TM-002 figure 4-2, EK-DMR11-UG-002 figure 3-18) */
++#define DMR_BASE_SIZE       0200    /* bytes the program assigns */
++#define DMR_BT_NRNBF        003     /* NAKs received: no buffer */
++#define DMR_BT_NRHCE        004     /* NAKs received: header CRC */
++#define DMR_BT_NRDCE        005     /* NAKs received: data CRC */
++#define DMR_BT_NSNBF        006     /* NAKs sent: no buffer */
++#define DMR_BT_NSHCE        007
++#define DMR_BT_NSDCE        010
++#define DMR_BT_RST          011     /* REPs sent */
++#define DMR_BT_RRCV         012     /* REPs received */
++#define DMR_BT_NRREP        013     /* NAKs received: REP response */
++#define DMR_BT_NRROV        014     /* overrun */
++#define DMR_BT_NRHFM        015     /* header format */
++#define DMR_BT_NRMTL        016     /* message too long */
++#define DMR_BT_NSREP        017     /* NAKs sent: REP response */
++#define DMR_BT_NSROV        020
++#define DMR_BT_NSHFM        021
++#define DMR_BT_XMBYT        030     /* bytes sent (32 bit) */
++#define DMR_BT_RCBYT        034     /* bytes received (32 bit) */
++#define DMR_BT_COUNTERS     042     /* the error counters end here */
++#define DMR_BT_VARS         042     /* DDCMP R, N, A, T, X, message in transmission */
++#define DMR_BT_XEQ          050     /* queues: transmit end, begin, receive end, begin */
++#define DMR_BT_XBQ          051     /*   (here: the end is the number of buffers saved) */
++#define DMR_BT_REQ          052
++#define DMR_BT_RBQ          053
++#define DMR_BT_NREAS        054     /* latest NAK reason */
++#define DMR_BT_PRETIM       055     /* REP timer preset */
++#define DMR_BT_TH           060     /* threshold level and count, four pairs */
++#define DMR_BT_STATE        070     /* the DDCMP state (a scratch pad image on the board) */
++#define DMR_BT_SP07         072     /* image of a scratch pad: */
++#define DMR_SP07_M_MAINT    0002    /*   DDCMP maintenance mode */
++#define DMR_SP07_M_DMR      0020    /*   DMR mode */
++#define DMR_BT_SP13         076
++#define DMR_SP13_M_EXTERR   0001    /*   extended error reporting */
++#define DMR_BT_MODEM        077     /* modem status image */
++#define DMR_BT_XBF          0100    /* descriptors of the transmit buffers */
++#define DMR_BT_RBF          0140    /* and of the receive buffers: SEL4, SEL6 */
++#define DMR_BT_NBUF         8       /* how many of each survive a shut down */
++#define DMR_TH_NAKRCV       0       /* the four threshold counters */
++#define DMR_TH_NAKSNT       1
++#define DMR_TH_REPSNT       2
++#define DMR_TH_NOBUF        3
++#define DMR_THRESHOLD       7       /* their default level */
++#define DMC_THRESHOLD       8       /* the DMC11's; it does not count the NAKs received */
++
+ #define DSPDSR     0x22b3    /* KMC opcode to move line unit status to SEL2 */
+ #define DROPDTR    0xa40b    /* KMC opcode to drop DTR */
+ #define UINST_CNF  0x2296    /* KMC opcode to get config switches */
+@@ -901,6 +986,25 @@ typedef struct dmc_controller {
+                                        while the host had no receive buffer */
+     uint16 dmv_held_size;
+     t_bool dmv_held_valid;
++    t_bool lu_loop_wait;            /* DMC11/DMR11 line unit loop: the message being
++                                       sent is complete when it has come back */
++    double lu_loop_due;             /* and when that is (sim_gtime) */
++    struct {                        /* DMC11/DMR11 (cleared by master clear) */
++        t_bool  base;               /* a base table is assigned */
++        t_bool  mode;               /* DMR11: DMR mode */
++        t_bool  maint;              /* DDCMP maintenance mode */
++        t_bool  exterr;             /* extended error reporting */
++        uint8   modem;              /* modem register as written */
++        uint8   pretim;             /* REP timer preset (0: the default, 3 s) */
++        uint8   level[4];           /* thresholds: level and count */
++        uint8   count[4];
++        uint8   cnt[DMR_BT_COUNTERS];   /* error counters by base table offset */
++        uint32  xmbyt, rcbyt;       /* bytes sent and received */
++        uint32  last;               /* when the counters went to memory (sim_os_msec) */
++        uint8   state;              /* DDCMP state before the shut down */
++        t_bool  resume;             /* BASE IN with Resume: CONTROL IN goes on with it */
++        uint8   table[DMR_BASE_SIZE];   /* the base table read then */
++        } dmcr;
+     uint32 in_int;
+     uint32 out_int;
+     uint32 dmc_wr_delay;
+@@ -1343,6 +1447,7 @@ void dmc_start_transfer_buffer (CTLR *controller);
+ void dmc_buffer_queue_init (CTLR *controller, BUFFER_QUEUE *q, const char *name, size_t size, BUFFER *buffers);
+ void dmc_buffer_queue_init_all (CTLR *controller);
+ BUFFER *dmc_buffer_queue_head (BUFFER_QUEUE *q);
++BUFFER *dmc_buffer_queue_add (BUFFER_QUEUE *q, uint32 address, uint16 count, BufferType type);
+ BUFFER *dmc_buffer_allocate (CTLR *controller);
+ t_bool dmc_transmit_queue_empty  (CTLR *controller);
+ void dmc_ddcmp_start_transmitter (CTLR *controller);
+@@ -1353,6 +1458,20 @@ void dmp_process_command (CTLR *controller);
+ void dmp_queue_response (CTLR *controller, uint16 sel2, uint16 sel4, uint16 sel6, uint16 sel10);
+ void dmp_ddcmp_event (CTLR *controller, uint16 dmc_sel6);
+ void dmp_link_running (CTLR *controller);
++/* DMC11/DMR11: base table, procedure errors, thresholds, DMR mode */
++t_bool dmr_is_dmr (CTLR *controller);
++void dmcr_init (CTLR *controller);
++t_bool dmcr_command (CTLR *controller, uint16 sel6);
++void dmcr_resume (CTLR *controller);
++void dmcr_write_base (CTLR *controller, t_bool shutdown);
++void dmcr_threshold (CTLR *controller, int which);
++void dmcr_packet_received (CTLR *controller, const uint8 *pkt, uint16 size);
++void dmcr_packet_sent (CTLR *controller, const uint8 *pkt, size_t size);
++void dmc_fatal (CTLR *controller, uint16 sel6);
++void dmc_complete_transmit (CTLR *controller);
++t_bool dmc_is_looped (CTLR *controller);
++void dmc_svc_within (CTLR *controller, int32 delay);
++void dmc_start_control_output_transfer (CTLR *controller);
+ uint8 dmp_buffer_station (CTLR *controller, BUFFER *buffer);
+ void dmp_count_event (CTLR *controller, int word, t_bool low_byte);
+ t_bool dmp_multipoint (CTLR *controller);
+@@ -1398,6 +1517,7 @@ void dmv_boot_finish (CTLR *controller);
+ void dmv_boot_cancel (CTLR *controller);
+ t_bool dmv_remote_load_watch (CTLR *controller);
+ t_bool dmv_peek (CTLR *controller);
++t_bool dmv_hold_packet (CTLR *controller, const uint8 *pkt, uint16 size);
+ void dmv_get_packet (CTLR *controller, TMLN *lp, const uint8 **pkt, uint16 *size);
+ static t_bool dmv_enter_mop (CTLR *controller, const uint8 *pkt, uint16 size);
+ static t_bool dmr_boot_rom (CTLR *controller);
+@@ -1627,17 +1747,17 @@ REG dmp_reg[] = {
+     { GRDATAD (RXINT,      dmc_ini_summary, DEV_RDX, 32, 0,                     "input interrupt summary") },
+     { GRDATAD (TXINT,     dmc_outi_summary, DEV_RDX, 32, 0,                     "output interrupt summary") },
+     { GRDATAD (POLL,      dmp_connect_poll, DEV_RDX, 32, 0,                     "connect poll interval") },
+-    { BRDATAD (SEL0,              dmp_sel0, DEV_RDX, 16, DMC_NUMDEVICE,         "Select 0 CSR") },
+-    { BRDATAD (SEL2,              dmp_sel2, DEV_RDX, 16, DMC_NUMDEVICE,         "Select 2 CSR") },
+-    { BRDATAD (SEL4,              dmp_sel4, DEV_RDX, 16, DMC_NUMDEVICE,         "Select 4 CSR") },
+-    { BRDATAD (SEL6,              dmp_sel6, DEV_RDX, 16, DMC_NUMDEVICE,         "Select 6 CSR") },
++    { BRDATAD (SEL0,              dmp_sel0, DEV_RDX, 16, DMP_NUMDEVICE,         "Select 0 CSR") },
++    { BRDATAD (SEL2,              dmp_sel2, DEV_RDX, 16, DMP_NUMDEVICE,         "Select 2 CSR") },
++    { BRDATAD (SEL4,              dmp_sel4, DEV_RDX, 16, DMP_NUMDEVICE,         "Select 4 CSR") },
++    { BRDATAD (SEL6,              dmp_sel6, DEV_RDX, 16, DMP_NUMDEVICE,         "Select 6 CSR") },
+     { BRDATAD (SEL10,            dmp_sel10, DEV_RDX, 16, DMP_NUMDEVICE,         "Select 10 CSR") },
+-    { BRDATAD (SPEED,            dmp_speed, DEV_RDX, 32, DMC_NUMDEVICE,         "line speed") },
+-    { BRDATAD (CORRUPT,     dmp_corruption, DEV_RDX, 32, DMC_NUMDEVICE,         "data corruption factor (0.1%)") },
+-    { CRDATAD (PEER,              dmp_peer, DEV_RDX,  8, DMC_NUMDEVICE*PEERSIZE, "peer address:port") },
+-    { CRDATAD (PORT,              dmp_port, DEV_RDX,  8, DMC_NUMDEVICE*PEERSIZE, "listen port") },
+-    { BRDATAD (BASEADDR,      dmp_baseaddr, DEV_RDX, 32, DMC_NUMDEVICE,         "program set base address") },
+-    { BRDATAD (BASESIZE,      dmp_basesize, DEV_RDX, 16, DMC_NUMDEVICE,         "program set base size") },
++    { BRDATAD (SPEED,            dmp_speed, DEV_RDX, 32, DMP_NUMDEVICE,         "line speed") },
++    { BRDATAD (CORRUPT,     dmp_corruption, DEV_RDX, 32, DMP_NUMDEVICE,         "data corruption factor (0.1%)") },
++    { CRDATAD (PEER,              dmp_peer, DEV_RDX,  8, DMP_NUMDEVICE*PEERSIZE, "peer address:port") },
++    { CRDATAD (PORT,              dmp_port, DEV_RDX,  8, DMP_NUMDEVICE*PEERSIZE, "listen port") },
++    { BRDATAD (BASEADDR,      dmp_baseaddr, DEV_RDX, 32, DMP_NUMDEVICE,         "program set base address") },
++    { BRDATAD (BASESIZE,      dmp_basesize, DEV_RDX, 16, DMP_NUMDEVICE,         "program set base size") },
+     { BRDATAD (MODEM,            dmp_modem, DEV_RDX,  8, DMP_NUMDEVICE,         "modem control bits") },
+     { BRDATAD (E121,              dmp_e121, DEV_RDX, 10, DMP_NUMDEVICE,         "switch pack E121 (bit n-1 = switch n OFF)") },
+     { BRDATAD (E134,              dmp_e134, DEV_RDX, 10, DMP_NUMDEVICE,         "switch pack E134: tributary address/password, speed") },
+@@ -1649,17 +1769,17 @@ REG dmv_reg[] = {
+     { GRDATAD (RXINT,      dmc_ini_summary, DEV_RDX, 32, 0,                     "input interrupt summary") },
+     { GRDATAD (TXINT,     dmc_outi_summary, DEV_RDX, 32, 0,                     "output interrupt summary") },
+     { GRDATAD (POLL,      dmp_connect_poll, DEV_RDX, 32, 0,                     "connect poll interval") },
+-    { BRDATAD (SEL0,              dmp_sel0, DEV_RDX, 16, DMC_NUMDEVICE,         "Select 0 CSR") },
+-    { BRDATAD (SEL2,              dmp_sel2, DEV_RDX, 16, DMC_NUMDEVICE,         "Select 2 CSR") },
+-    { BRDATAD (SEL4,              dmp_sel4, DEV_RDX, 16, DMC_NUMDEVICE,         "Select 4 CSR") },
+-    { BRDATAD (SEL6,              dmp_sel6, DEV_RDX, 16, DMC_NUMDEVICE,         "Select 6 CSR") },
++    { BRDATAD (SEL0,              dmp_sel0, DEV_RDX, 16, DMP_NUMDEVICE,         "Select 0 CSR") },
++    { BRDATAD (SEL2,              dmp_sel2, DEV_RDX, 16, DMP_NUMDEVICE,         "Select 2 CSR") },
++    { BRDATAD (SEL4,              dmp_sel4, DEV_RDX, 16, DMP_NUMDEVICE,         "Select 4 CSR") },
++    { BRDATAD (SEL6,              dmp_sel6, DEV_RDX, 16, DMP_NUMDEVICE,         "Select 6 CSR") },
+     { BRDATAD (SEL10,            dmp_sel10, DEV_RDX, 16, DMP_NUMDEVICE,         "Select 10 CSR") },
+-    { BRDATAD (SPEED,            dmp_speed, DEV_RDX, 32, DMC_NUMDEVICE,         "line speed") },
+-    { BRDATAD (CORRUPT,     dmp_corruption, DEV_RDX, 32, DMC_NUMDEVICE,         "data corruption factor (0.1%)") },
+-    { CRDATAD (PEER,              dmp_peer, DEV_RDX,  8, DMC_NUMDEVICE*PEERSIZE, "peer address:port") },
+-    { CRDATAD (PORT,              dmp_port, DEV_RDX,  8, DMC_NUMDEVICE*PEERSIZE, "listen port") },
+-    { BRDATAD (BASEADDR,      dmp_baseaddr, DEV_RDX, 32, DMC_NUMDEVICE,         "program set base address") },
+-    { BRDATAD (BASESIZE,      dmp_basesize, DEV_RDX, 16, DMC_NUMDEVICE,         "program set base size") },
++    { BRDATAD (SPEED,            dmp_speed, DEV_RDX, 32, DMP_NUMDEVICE,         "line speed") },
++    { BRDATAD (CORRUPT,     dmp_corruption, DEV_RDX, 32, DMP_NUMDEVICE,         "data corruption factor (0.1%)") },
++    { CRDATAD (PEER,              dmp_peer, DEV_RDX,  8, DMP_NUMDEVICE*PEERSIZE, "peer address:port") },
++    { CRDATAD (PORT,              dmp_port, DEV_RDX,  8, DMP_NUMDEVICE*PEERSIZE, "listen port") },
++    { BRDATAD (BASEADDR,      dmp_baseaddr, DEV_RDX, 32, DMP_NUMDEVICE,         "program set base address") },
++    { BRDATAD (BASESIZE,      dmp_basesize, DEV_RDX, 16, DMP_NUMDEVICE,         "program set base size") },
+     { BRDATAD (MODEM,            dmp_modem, DEV_RDX,  8, DMP_NUMDEVICE,         "modem control bits") },
+     { BRDATAD (E101,              dmv_e101, DEV_RDX, 10, DMP_NUMDEVICE,         "switch pack E101 (bit n-1 = switch n OFF)") },
+     { BRDATAD (E113,              dmv_e113, DEV_RDX,  8, DMP_NUMDEVICE,         "switch pack E113: tributary address/password") },
+@@ -3243,9 +3363,7 @@ if (dmc_is_dmc(controller)) {
+     dmc_setreg(controller, 0, *controller->csrs->sel0 | DMC_SEL0_M_RDI, DBG_RGC);
+     if (controller->dev_type == DMR) {
+         dmc_setreg(controller, 4, *controller->modem | 0x0800, DBG_RGC);
+-        dmc_setreg(controller, 6,
+-                   (*controller->modem & DMC_SEL4_M_DTR) | DMC_SEL6_M_LMODEM,
+-                   DBG_RGC);
++        dmc_setreg(controller, 6, controller->dmcr.modem | DMC_SEL6_M_LMODEM, DBG_RGC);
+         }
+     }
+ else
+@@ -3255,8 +3373,11 @@ dmc_setinint(controller);
+ 
+ void dmc_clear_rdyi(CTLR *controller)
+ {
+-if (dmc_is_dmc(controller))
++if (dmc_is_dmc(controller)) {
+     dmc_setreg(controller, 0, *controller->csrs->sel0 & ~(DMC_SEL0_M_RDI|DMC_SEL0_M_ITYPE), DBG_RGC);
++    if ((controller->dev_type == DMR) && (*controller->csrs->sel0 & DMR_SEL0_M_IFREE))
++        dmc_setinint(controller);
++    }
+ else
+     dmc_setreg(controller, 2, *controller->csrs->sel2 & ~DMP_SEL2_M_RDI, DBG_RGC);
+ }
+@@ -3377,6 +3498,402 @@ void dmc_set_type_output(CTLR *controller, int type)
+ dmc_setreg(controller, 2, (*controller->csrs->sel2 & ~DMC_SEL2_M_CODE) | (type & DMC_SEL2_M_CODE), DBG_RGC);
+ }
+ 
++/* ---------------------------------------------------------------------------
++   DMC11/DMR11: base table, procedure errors, thresholds, Resume, DMR mode
++
++   Sources: DMC11: EK-DMCMP-TM-002 (sections 3.4.3, 3.5); DMR11:
++   EK-DMR11-UG-002 (sections 3.3-3.6), EK-DMR11-TM-002 (figure 4-2)
++   and DEC's functional diagnostic CZDMI, which uses commands and a control
++   out (DDCMP running) that the manuals do not mention.
++   Resume (BASE IN with SEL6 bit 12 after a shut down): the DDCMP state and
++   variables, the counters and up to 8 buffers of each kind come from the
++   base table.  How the board packs its state there is not documented; only
++   the board itself reads it.
++   --------------------------------------------------------------------------- */
++
++t_bool dmr_is_dmr (CTLR *controller)
++{
++return (controller->dev_type == DMR);
++}
++
++/* Master clear */
++void dmcr_init (CTLR *controller)
++{
++int i;
++
++memset (&controller->dmcr, 0, sizeof (controller->dmcr));
++controller->dmcr.modem = DMR_MODEM_DTR;
++for (i = 0; i < 4; i++)
++    controller->dmcr.level[i] = dmr_is_dmr (controller) ? DMR_THRESHOLD : DMC_THRESHOLD;
++*controller->modem &= ~DMC_SEL4_M_HDX;
++}
++
++static void dmcr_set_hdx (CTLR *controller, t_bool hdx)
++{
++if (hdx) {
++    controller->dmcr.modem = (controller->dmcr.modem | DMR_MODEM_HDX) & ~DMR_MODEM_RTSHOLD;
++    *controller->modem |= DMC_SEL4_M_HDX;
++    }
++else {
++    controller->dmcr.modem &= ~DMR_MODEM_HDX;
++    *controller->modem &= ~DMC_SEL4_M_HDX;
++    }
++}
++
++/* A fatal error: the board shuts down and reports it.  Only a HALT command
++   takes DTR off. */
++void dmc_fatal (CTLR *controller, uint16 sel6)
++{
++sim_debug(DBG_WRN, controller->device, "%s%d: Fatal error, shutting down: SEL6 = 0x%04X\n",
++          controller->device->name, controller->index, sel6);
++controller->dmcr.state = (uint8)controller->link.state;
++controller->state = Halted;
++ddcmp_dispatch (controller, 0);                 /* the link halts */
++if (sel6 != DMC_SEL6_M_NXM)
++    dmcr_write_base (controller, TRUE);
++controller->dmcr.base = FALSE;
++dmc_queue_control_out (controller, sel6);
++controller->transfer_state = (controller->transfer_state == InputTransfer) ? Idle : controller->transfer_state;
++dmc_process_command (controller);
++}
++
++/* An input command.  TRUE: it is done here (or it was a procedure error),
++   FALSE: the common code goes on. */
++t_bool dmcr_command (CTLR *controller, uint16 sel6)
++{
++uint16 sel4 = *controller->csrs->sel4;
++
++if (!dmr_is_dmr (controller)) {
++    /* The DMC11 looks at bits 1-0; bit 2 only tells transmit from receive
++       buffers.  2 is invalid: a procedure error, the way to shut it down
++       (reported like the DMR11's HALT command). */
++    if ((controller->transfer_type & 3) == 0)
++        controller->transfer_type &= 4;
++    else
++        controller->transfer_type &= 3;
++    }
++switch (controller->transfer_type) {
++    case DMC_C_TYPE_BASEIN:
++        if (controller->dmcr.base)               /* one base table until it halts */
++            break;
++        if (controller->state == Halted) {      /* after a shut down: a new start */
++            controller->state = Initialised;
++            controller->link.state = Halt;
++            controller->link.xmt_buffer = NULL;
++            controller->lu_loop_wait = FALSE;
++            if (dmc_is_looped (controller))
++                tmxr_flush_line_loopback (controller->line);
++            dmc_buffer_queue_init_all (controller);
++            dmcr_init (controller);
++            dmc_set_modem_dtr (controller);
++            }
++        if ((sel6 & 0x1000) &&                  /* Resume: read the table */
++            (Map_ReadB (dmc_get_addr (controller), DMR_BASE_SIZE, controller->dmcr.table) != 0) &&
++            dmr_is_dmr (controller)) {          /*   (the DMC11 does not check this) */
++            dmc_fatal (controller, DMC_SEL6_M_NXM);
++            return TRUE;
++            }
++        controller->dmcr.resume = ((sel6 & 0x1000) != 0);
++        controller->dmcr.base = TRUE;
++        controller->dmcr.mode = dmr_is_dmr (controller) && ((sel6 & 0377) == DMR_MODE_PASSWORD);
++        controller->dmcr.last = sim_os_msec ();
++        return FALSE;
++
++    case DMC_C_TYPE_CNTL:
++        if (!controller->dmcr.base)
++            break;
++        controller->dmcr.maint = ((sel6 & DMC_SEL6_M_MAINT) != 0);
++        dmcr_set_hdx (controller, (sel6 & DMC_SEL6_M_HDX) != 0);
++        if (controller->dmcr.resume)
++            dmcr_resume (controller);            /* CONTROL IN then finds the link running */
++        return FALSE;
++
++    case DMC_C_TYPE_XBACC:
++    case DMC_C_TYPE_RBACC:
++        if (!controller->dmcr.base || (dmr_is_dmr (controller) && ((sel6 & 0x3FFF) == 0)))
++            break;
++        return FALSE;
++
++    case DMC_C_TYPE_HALT:
++        return FALSE;
++
++    case DMR_C_TYPE_HALTDTR:
++        controller->dmcr.state = (uint8)controller->link.state;
++        controller->state = Halted;
++        ddcmp_dispatch (controller, 0);
++        dmcr_write_base (controller, TRUE);
++        dmc_queue_control_out (controller, DMC_SEL6_M_HALTCOMP);
++        controller->transfer_state = Idle;
++        dmc_process_command (controller);
++        return TRUE;
++
++    case DMR_C_TYPE_WMODEM:
++        controller->dmcr.modem = (uint8)(sel6 & (DMR_MODEM_DTR | 0357));
++        dmcr_set_hdx (controller, (sel6 & DMR_MODEM_HDX) != 0);
++        if (!controller->line->loopback_device) {   /* (in the loop the line is not touched) */
++            if (sel6 & DMR_MODEM_DTR)
++                dmc_set_modem_dtr (controller);
++            else
++                dmc_clr_modem_dtr (controller);
++            }
++        controller->transfer_state = Idle;
++        dmc_process_command (controller);
++        return TRUE;
++
++    case DMR_C_TYPE_EXTERR:
++    case DMR_C_TYPE_NOEXTERR:
++        controller->dmcr.exterr = (controller->transfer_type == DMR_C_TYPE_EXTERR);
++        controller->transfer_state = Idle;
++        dmc_process_command (controller);
++        return TRUE;
++
++    case DMR_C_TYPE_REPTIM:
++        controller->dmcr.pretim = (uint8)sel6;
++        controller->transfer_state = Idle;
++        dmc_process_command (controller);
++        return TRUE;
++
++    case DMR_C_TYPE_THRESH:
++        controller->dmcr.level[DMR_TH_NAKRCV] = (uint8)sel4;
++        controller->dmcr.level[DMR_TH_NAKSNT] = (uint8)(sel4 >> 8);
++        controller->dmcr.level[DMR_TH_REPSNT] = (uint8)sel6;
++        controller->dmcr.level[DMR_TH_NOBUF] = (uint8)(sel6 >> 8);
++        controller->transfer_state = Idle;
++        dmc_process_command (controller);
++        return TRUE;
++
++    case DMR_C_TYPE_INTERFACE:                  /* every interface is the same line here */
++    case DMR_C_TYPE_RMODEM:                     /* RDI has shown the modem status */
++    default:
++        controller->transfer_state = Idle;
++        dmc_process_command (controller);
++        return TRUE;
++    }
++sim_debug(DBG_WRN, controller->device, "%s%d: Procedure error: input command %o, SEL6 = 0x%04X\n",
++          controller->device->name, controller->index, controller->transfer_type, sel6);
++dmc_fatal (controller, DMC_SEL6_M_HALTCOMP);
++return TRUE;
++}
++
++static uint32 dmcr_get_descriptor (const uint8 *t, uint32 *addr)
++{
++*addr = t[0] | ((uint32)t[1] << 8) | (((uint32)t[3] & 0300) << 10);
++return t[2] | (((uint32)t[3] & 077) << 8);      /* the count */
++}
++
++static void dmcr_put_descriptor (uint8 *t, uint32 addr, uint32 count)
++{
++t[0] = (uint8)addr;
++t[1] = (uint8)(addr >> 8);
++t[2] = (uint8)count;
++t[3] = (uint8)(((addr >> 10) & 0300) | ((count >> 8) & 077));
++}
++
++/* Resume after a shut down: state, variables, counters and buffers from the
++   base table */
++void dmcr_resume (CTLR *controller)
++{
++const uint8 *t = controller->dmcr.table;
++uint8 num;
++int i;
++
++controller->dmcr.resume = FALSE;
++if ((t[DMR_BT_STATE] == Halt) || (t[DMR_BT_STATE] > Maintenance) ||
++    (t[DMR_BT_XEQ] > DMR_BT_NBUF) || (t[DMR_BT_REQ] > DMR_BT_NBUF))
++    return;                                     /* it was not running: a normal start */
++memcpy (controller->dmcr.cnt, t, DMR_BT_COUNTERS);
++controller->dmcr.xmbyt = controller->dmcr.rcbyt = 0;
++for (i = 3; i >= 0; i--) {
++    controller->dmcr.xmbyt = (controller->dmcr.xmbyt << 8) | t[DMR_BT_XMBYT + i];
++    controller->dmcr.rcbyt = (controller->dmcr.rcbyt << 8) | t[DMR_BT_RCBYT + i];
++    }
++controller->link.R = t[DMR_BT_VARS + 0];
++controller->link.N = t[DMR_BT_VARS + 1];
++controller->link.A = t[DMR_BT_VARS + 2];
++controller->link.X = t[DMR_BT_VARS + 4];
++controller->link.T = controller->link.A + 1;    /* what is not acknowledged goes out again */
++controller->link.SACK = controller->link.SNAK = controller->link.SREP = FALSE;
++controller->dmcr.pretim = t[DMR_BT_PRETIM];
++for (i = 0; i < 4; i++) {
++    controller->dmcr.level[i] = t[DMR_BT_TH + 2 * i];
++    controller->dmcr.count[i] = t[DMR_BT_TH + 2 * i + 1];
++    }
++controller->dmcr.exterr = ((t[DMR_BT_SP13] & DMR_SP13_M_EXTERR) != 0);
++for (i = 0; i < t[DMR_BT_REQ]; i++) {
++    uint32 addr, count = dmcr_get_descriptor (t + DMR_BT_RBF + 4 * i, &addr);
++
++    dmc_buffer_queue_add (controller->rcv_queue, addr, (uint16)count, Receive);
++    }
++num = controller->link.A;
++for (i = 0; i < t[DMR_BT_XEQ]; i++) {
++    uint32 addr, count = dmcr_get_descriptor (t + DMR_BT_XBF + 4 * i, &addr);
++    t_bool sent = (t[DMR_BT_STATE] == Run) && (num != controller->link.N);
++    BUFFER *buffer = dmc_buffer_queue_add (sent ? controller->ack_wait_queue : controller->xmt_queue,
++                                           addr, (uint16)count, TransmitData);
++
++    if (buffer == NULL)
++        break;
++    buffer->transfer_buffer = (uint8 *)realloc (buffer->transfer_buffer, buffer->count + DDCMP_HEADER_SIZE + DDCMP_CRC_SIZE);
++    memset (buffer->transfer_buffer, 0, DDCMP_HEADER_SIZE);
++    Map_ReadB (buffer->address, buffer->count, buffer->transfer_buffer + DDCMP_HEADER_SIZE);
++    buffer->count += DDCMP_HEADER_SIZE + DDCMP_CRC_SIZE;
++    if (sent)
++        ddcmp_build_data_packet (buffer->transfer_buffer, buffer->count - (DDCMP_HEADER_SIZE + DDCMP_CRC_SIZE),
++                                 DDCMP_FLAG_SELECT|DDCMP_FLAG_QSYNC, ++num, controller->link.R);
++    }
++controller->link.N = num;                       /* (more than 8 buffers: lost) */
++controller->state = Running;
++controller->link.state = (DDCMP_LinkState)t[DMR_BT_STATE];
++controller->link.TimerRunning = FALSE;
++if (controller->link.state == IStart)           /* still starting: ask again at once */
++    ddcmp_SendStrt (controller);
++if (controller->link.state == AStart)
++    ddcmp_SendStack (controller);
++sim_debug(DBG_INF, controller->device, "%s%d: Resumed, %d transmit and %d receive buffers\n",
++          controller->device->name, controller->index, t[DMR_BT_XEQ], t[DMR_BT_REQ]);
++}
++
++/* The base table in memory: the counters once a second, everything at a
++   shut down */
++void dmcr_write_base (CTLR *controller, t_bool shutdown)
++{
++uint8 t[DMR_BASE_SIZE];
++int i, n;
++size_t k;
++
++if (!dmc_is_dmc (controller) || !controller->dmcr.base)
++    return;
++controller->dmcr.last = sim_os_msec ();
++memset (t, 0, sizeof (t));
++memcpy (t, controller->dmcr.cnt, DMR_BT_COUNTERS);
++for (i = 0; i < 4; i++) {
++    t[DMR_BT_XMBYT + i] = (uint8)(controller->dmcr.xmbyt >> (8 * i));
++    t[DMR_BT_RCBYT + i] = (uint8)(controller->dmcr.rcbyt >> (8 * i));
++    }
++n = DMR_BT_COUNTERS;
++if (shutdown) {
++    t[DMR_BT_VARS + 0] = controller->link.R;
++    t[DMR_BT_VARS + 1] = controller->link.N;
++    t[DMR_BT_VARS + 2] = controller->link.A;
++    t[DMR_BT_VARS + 3] = controller->link.T ? controller->link.T : 1;   /* never started: 1 */
++    t[DMR_BT_VARS + 4] = controller->link.X;
++    t[DMR_BT_STATE] = controller->dmcr.state;
++    for (k = 0; k < controller->ack_wait_queue->count + controller->xmt_queue->count; k++) {
++        t_bool sent = (k < controller->ack_wait_queue->count);
++        BUFFER *b = (BUFFER *)(sent ? controller->ack_wait_queue : controller->xmt_queue)->hdr.next;
++        size_t j;
++
++        for (j = sent ? 0 : controller->ack_wait_queue->count; j < k; j++)
++            b = (BUFFER *)b->hdr.next;
++        if ((b->type == TransmitData) && (t[DMR_BT_XEQ] < DMR_BT_NBUF))
++            dmcr_put_descriptor (t + DMR_BT_XBF + 4 * t[DMR_BT_XEQ]++, b->address,
++                                (uint32)(b->count - (DDCMP_HEADER_SIZE + DDCMP_CRC_SIZE)));
++        }
++    for (k = 0; (k < controller->rcv_queue->count) && (k < DMR_BT_NBUF); k++) {
++        BUFFER *b = (BUFFER *)controller->rcv_queue->hdr.next;
++        size_t j;
++
++        for (j = 0; j < k; j++)
++            b = (BUFFER *)b->hdr.next;
++        dmcr_put_descriptor (t + DMR_BT_RBF + 4 * t[DMR_BT_REQ]++, b->address, b->count);
++        }
++    t[DMR_BT_NREAS] = controller->link.nak_reason;
++    t[DMR_BT_PRETIM] = controller->dmcr.pretim;
++    for (i = 0; i < 4; i++) {
++        t[DMR_BT_TH + 2 * i] = controller->dmcr.level[i];
++        t[DMR_BT_TH + 2 * i + 1] = controller->dmcr.count[i];
++        }
++    t[DMR_BT_SP07] = (controller->dmcr.mode ? DMR_SP07_M_DMR : 0) |
++                     (controller->dmcr.maint ? DMR_SP07_M_MAINT : 0);
++    t[DMR_BT_SP13] = controller->dmcr.exterr ? DMR_SP13_M_EXTERR : 0;
++    t[DMR_BT_MODEM] = *controller->modem;
++    n = DMR_BASE_SIZE;
++    }
++if (Map_WriteB (*controller->baseaddr, n, t) != 0) {
++    sim_debug(DBG_WRN, controller->device, "%s%d: Base table in non-existent memory\n",
++              controller->device->name, controller->index);
++    if (!shutdown && dmr_is_dmr (controller))   /* (a halt completes anyway) */
++        dmc_fatal (controller, DMC_SEL6_M_NXM);
++    }
++if (shutdown)
++    controller->dmcr.base = FALSE;               /* assigned until the board halts */
++}
++
++/* One more consecutive error of a kind; at its threshold it is reported
++   (not fatal) and the count starts again */
++void dmcr_threshold (CTLR *controller, int which)
++{
++static const uint16 code[4] = {DMC_SEL6_M_NAKTRSH, DMC_SEL6_M_NAKTRSH, DMC_SEL6_M_TIMEOUT, DMC_SEL6_M_NOBUF};
++
++if (!dmc_is_dmc (controller) || (!dmr_is_dmr (controller) && (which == DMR_TH_NAKRCV)))
++    return;
++if (++controller->dmcr.count[which] >= controller->dmcr.level[which]) {
++    controller->dmcr.count[which] = 0;
++    dmc_queue_control_out (controller, code[which]);
++    dmc_start_control_output_transfer (controller);
++    }
++}
++
++/* Error counters: a DDCMP message received or sent */
++static int dmcr_nak_counter (uint8 reason, t_bool sent)
++{
++switch (reason & 077) {
++    case 1:  return sent ? DMR_BT_NSHCE : DMR_BT_NRHCE;
++    case 2:  return sent ? DMR_BT_NSDCE : DMR_BT_NRDCE;
++    case 3:  return sent ? DMR_BT_NSREP : DMR_BT_NRREP;
++    case 8:  return sent ? DMR_BT_NSNBF : DMR_BT_NRNBF;
++    case 9:  return sent ? DMR_BT_NSROV : DMR_BT_NRROV;
++    case 16: return sent ? 0 : DMR_BT_NRMTL;
++    case 17: return sent ? DMR_BT_NSHFM : DMR_BT_NRHFM;
++    default: return 0;
++    }
++}
++
++void dmcr_packet_received (CTLR *controller, const uint8 *pkt, uint16 size)
++{
++if (pkt[0] != DDCMP_ENQ) {
++    if (size > (DDCMP_HEADER_SIZE + DDCMP_CRC_SIZE))
++        controller->dmcr.rcbyt += size - (DDCMP_HEADER_SIZE + DDCMP_CRC_SIZE);
++    return;
++    }
++if ((controller->link.state != Run) || (0 != ddcmp_crc16 (0, pkt, DDCMP_HEADER_SIZE)))
++    return;
++if (pkt[1] == DDCMP_CTL_REP)
++    ++controller->dmcr.cnt[DMR_BT_RRCV];
++if (pkt[1] == DDCMP_CTL_NAK) {
++    int c = dmr_is_dmr (controller) ? dmcr_nak_counter (pkt[2], FALSE) :
++                                      DMR_BT_NRDCE;     /* DMC11: one counter for all */
++
++    if (c)
++        ++controller->dmcr.cnt[c];
++    if ((pkt[2] & 077) != 8)
++        dmcr_threshold (controller, DMR_TH_NAKRCV);
++    else if (dmr_is_dmr (controller))           /* (DMC11: reported at the receiving end only) */
++        dmcr_threshold (controller, DMR_TH_NOBUF);
++    }
++}
++
++void dmcr_packet_sent (CTLR *controller, const uint8 *pkt, size_t size)
++{
++if (pkt[0] != DDCMP_ENQ) {
++    if (size > (DDCMP_HEADER_SIZE + DDCMP_CRC_SIZE))
++        controller->dmcr.xmbyt += (uint32)(size - (DDCMP_HEADER_SIZE + DDCMP_CRC_SIZE));
++    return;
++    }
++if (pkt[1] == DDCMP_CTL_REP) {
++    ++controller->dmcr.cnt[DMR_BT_RST];
++    dmcr_threshold (controller, DMR_TH_REPSNT);
++    }
++if (pkt[1] == DDCMP_CTL_NAK) {
++    int c = dmcr_nak_counter (pkt[2], TRUE);
++
++    if (c && (dmr_is_dmr (controller) || (c != DMR_BT_NSNBF)))
++        ++controller->dmcr.cnt[c];
++    if ((pkt[2] & 077) != 8)
++        dmcr_threshold (controller, DMR_TH_NAKSNT);
++    }
++}
++
+ void dmc_process_master_clear(CTLR *controller)
+ {
+ CONTROL_OUT *control;
+@@ -3448,7 +3965,11 @@ if (controller->dev_type == DMP) {
+    progress (possible with SET SPEED) would otherwise point into it. */
+ controller->link.xmt_buffer = NULL;
+ controller->link.xmt_done_buffer = NULL;
++controller->lu_loop_wait = FALSE;
++if (dmc_is_looped(controller))              /* what is still on its way round is lost */
++    tmxr_flush_line_loopback(controller->line);
+ dmc_buffer_queue_init_all(controller);
++dmcr_init(controller);
+ 
+ controller->transfer_state = Idle;
+ /* DMC11: the microprocessor sets RUN at the end of its initialisation,
+@@ -3517,6 +4038,8 @@ controller->link.xmt_done_buffer = NULL;
+ buffer = (BUFFER *)remqueue (&buffer->hdr);
+ buffer->actual_bytes_transferred = buffer->count;
+ controller->buffers_transmitted_to_net++;
++if (dmc_is_dmc(controller))
++    dmcr_packet_sent (controller, buffer->transfer_buffer, buffer->count);
+ if (buffer->type == TransmitData) {
+     buffer->actual_bytes_transferred = buffer->count - (DDCMP_HEADER_SIZE + DDCMP_CRC_SIZE);
+     /* A maintenance (MOP) message is never acknowledged: it is complete
+@@ -3560,7 +4083,7 @@ if (!dmc_is_dmc(controller) && (controller->dmp_loaded >= 0)) {
+ if (controller->dmc_wr_delay) {
+     controller->dmc_wr_delay = 0;
+     dmc_process_command(controller);
+-    if (controller->link.xmt_buffer) {
++    if (controller->link.xmt_buffer && !controller->lu_loop_wait) {
+         sim_activate_notbefore (uptr, controller->link.xmt_buffer->buffer_return_time);
+         return SCPE_OK;
+         }
+@@ -3577,10 +4100,33 @@ if (dmc_is_attached(controller->unit) ||
+         dmp_dispatch (controller, 0);
+         }
+     else {
++    if (controller->lu_loop_wait && (sim_gtime () < controller->lu_loop_due))
++        dmc_svc_within (controller, (int32)(controller->lu_loop_due - sim_gtime ()));
++    else if (controller->lu_loop_wait) {        /* line unit loop: take the message back */
++        int part;
++
++        for (part = 0; part < 4; part++) {      /* (a long message in several parts) */
++            tmxr_poll_tx (controller->line->mp);
++            tmxr_poll_rx (controller->line->mp);
++            dmc_buffer_fill_receive_buffers (controller);
++            }
++        if (controller->lu_loop_wait) {
++            if (tmxr_tpbusyln (controller->line))
++                dmc_svc_within (controller, DMC_LOOP_START);    /* still going out */
++            else {
++                controller->lu_loop_wait = FALSE;
++                if (controller->link.xmt_buffer)
++                    dmc_complete_transmit (controller);
++                dmc_ddcmp_start_transmitter (controller);
++                ddcmp_dispatch (controller, 0);     /* transmitter idle: a waiting ACK, NAK, REP */
++                }
++            }
++        }
+     /* Speed limited transmissions are completed here after the appropriate service delay */
+-    if (controller->link.xmt_buffer) {
++    if (controller->link.xmt_buffer && !controller->lu_loop_wait) {
+         dmc_complete_transmit(controller);
+         dmc_ddcmp_start_transmitter (controller);
++        ddcmp_dispatch (controller, 0);         /* transmitter idle: a waiting ACK, NAK, REP */
+         }
+ 
+     dmc_start_control_output_transfer(controller);
+@@ -3655,7 +4201,7 @@ for (dmc=active=attached=0; dmc < mp->lines; dmc++) {
+         }
+     else
+     if ((lp->xmte && tmxr_tpbusyln(lp)) ||
+-        (lp->xmte && controller->link.xmt_buffer) ||
++        (lp->xmte && controller->link.xmt_buffer && !controller->lu_loop_wait) ||
+         ddcmp_UserSendMessage(controller)) {
+         if (tmxr_tpbusyln(lp)) {
+             sim_debug(DBG_DAT, controller->device, "dmc_poll_svc(dmc=%d) - Packet Transmission of remaining %d bytes restarting...\n", dmc, tmxr_tpqln (lp));
+@@ -3664,6 +4210,9 @@ for (dmc=active=attached=0; dmc < mp->lines; dmc++) {
+         }
+     if (dmc_buffer_fill_receive_buffers(controller))
+         dmc_svc (&controller->device->units[dmc]);  /* return ACKed transmit packets */
++    if (controller->dmcr.base && (controller->state == Running) &&
++        ((sim_os_msec () - controller->dmcr.last) >= 1000))
++        dmcr_write_base (controller, FALSE);     /* DMC/DMR: the error counters, once a second */
+     }
+ if (active)
+     sim_clock_coschedule (uptr, tmxr_poll);         /* reactivate */
+@@ -3873,22 +4422,55 @@ if (dmp_multipoint(controller))             /* frames are routed by tributary ad
+     ans = dmp_mp_receive(controller);
+ else
+ if (controller->state == Running) {
+-    BUFFER *buffer = dmc_buffer_queue_head(controller->rcv_queue);
+-
+-    while (buffer) {
++    while (TRUE) {
++        /* In its own loop the board treats a message without a
++           buffer as DDCMP says: it NAKs it (reason 8). */
++        t_bool room = (dmc_buffer_queue_head(controller->rcv_queue) != NULL) ||
++                      dmc_is_looped(controller);
++
++        if (!room) {
++            /* Without a receive buffer from the host the board still takes
++               the protocol's control messages (STRT, STACK, ACK, NAK, REP),
++               so DDCMP starts and transmissions complete.  A data or
++               maintenance message waits for a buffer; with remote load
++               detect it waits for one poll only, the other station sends
++               it again (an Enter MOP Mode message must get through). */
++            if (controller->link.state == Halt)
++                break;
++            if (controller->dmv_held_valid) {
++                if (!dmv_remote_load_watch(controller))
++                    break;
++                controller->dmv_held_valid = FALSE;
++                sim_debug(DBG_INF, controller->device, "%s%d: Message dropped: no receive buffer\n",
++                          controller->device->name, controller->index);
++                }
++            }
+         dmv_get_packet (controller, controller->line, (const uint8 **)&controller->link.rcv_pkt, &controller->link.rcv_pkt_size);
+         if (!controller->link.rcv_pkt)
+             break;
+         ans = TRUE;
++        if (!room && (controller->link.rcv_pkt[0] != DDCMP_ENQ)) {
++            dmv_hold_packet (controller, controller->link.rcv_pkt, controller->link.rcv_pkt_size);
++            controller->link.rcv_pkt = NULL;
++            break;
++            }
++        if (dmc_is_dmc(controller)) {
++            if (dmc_is_looped (controller) && (controller->dmcr.modem & DMR_MODEM_HDX))
++                continue;                       /* half duplex: deaf while it sends, so its */
++                                                /*   own messages are lost (CZDMI test 10) */
++            dmcr_packet_received(controller, controller->link.rcv_pkt, controller->link.rcv_pkt_size);
++            }
+         controller->buffers_received_from_net++;
+         controller->ddcmp_control_packets_received += (controller->link.rcv_pkt[0] == DDCMP_ENQ) ? 1 : 0;
+         ddcmp_dispatch(controller, DDCMP_EVENT_PKT_RCVD);
+-        buffer = dmc_buffer_queue_head(controller->rcv_queue);
++        if (controller->state != Running)       /* a fatal error stopped the board */
++            break;
+         }
+     }
+ /* DMV11 remote load detect: watch for an Enter MOP Mode message also
+-   while the host gives no receive buffer (its system may have stopped). */
+-if (dmv_remote_load_watch(controller) && dmv_peek(controller))
++   while the host does not run the board (its system may have stopped). */
++if (((controller->state != Running) || (controller->link.state == Halt)) &&
++    dmv_remote_load_watch(controller) && dmv_peek(controller))
+     ans = TRUE;
+ return ans;
+ }
+@@ -5161,6 +5743,14 @@ return connected;
+ void dmc_process_input_transfer_completion(CTLR *controller)
+ {
+ if (dmc_is_dmc(controller)) {
++    if (dmc_is_rqi_set(controller) &&
++        !(*controller->csrs->sel0 & DMC_SEL0_M_RDI)) {
++        /* The host has written BSEL0 over RDI with RQI on: it gives the
++           transfer up and asks for another command (CZDMI test 6). */
++        controller->transfer_state = Idle;
++        dmc_start_input_transfer(controller);
++        return;
++        }
+     if (dmc_is_run_set(controller) && 
+         (!dmc_is_rqi_set(controller))) {
+         /* Time to decode input command arguments */
+@@ -5170,6 +5760,8 @@ if (dmc_is_dmc(controller)) {
+ 
+         controller->transfer_type = dmc_get_input_transfer_type(controller);
+         dmc_clear_rdyi(controller);
++        if (dmcr_command(controller, sel6))
++            return;                                 /* done, or a procedure error */
+         switch (controller->transfer_type) {
+             case DMC_C_TYPE_BASEIN:
+                 *controller->baseaddr = dmc_get_addr(controller);
+@@ -5191,7 +5783,9 @@ if (dmc_is_dmc(controller)) {
+                     memset (buffer->transfer_buffer, 0, DDCMP_HEADER_SIZE);
+                     n = Map_ReadB (buffer->address, buffer->count, buffer->transfer_buffer + DDCMP_HEADER_SIZE);
+                     if (n > 0) {
+-                        sim_debug(DBG_WRN, controller->device, "%s%d: DMA error\n", controller->device->name, controller->index);
++                        sim_debug(DBG_WRN, controller->device, "%s%d: Transmit buffer in non-existent memory\n", controller->device->name, controller->index);
++                        dmc_fatal (controller, DMC_SEL6_M_NXM); /* nothing is sent, the board stops */
++                        return;
+                         }
+                     buffer->count += DDCMP_HEADER_SIZE + DDCMP_CRC_SIZE;
+                     controller->transmit_buffer_input_transfers_completed++;
+@@ -5228,11 +5822,13 @@ if (dmc_is_dmc(controller)) {
+                 return;
+             case DMC_C_TYPE_HALT:
+                 sim_debug(DBG_INF, controller->device, "%s%d: Halt Command Received\n", controller->device->name, controller->index);
++                controller->dmcr.state = (uint8)controller->link.state;
+                 controller->state = Halted;
+                 ddcmp_dispatch(controller, 0);
+                 dmc_clr_modem_dtr(controller);
++                dmcr_write_base(controller, TRUE);   /* base table to memory */
+                 dmc_queue_control_out(controller, DMC_SEL6_M_HALTCOMP);
+-                return;
++                break;                              /* and report it at once */
+             }
+         controller->transfer_state = Idle;
+         dmc_process_command (controller);
+@@ -5315,6 +5911,14 @@ void ddcmp_StartTimer             (CTLR *controller)
+ {
+ controller->link.TimerRunning = TRUE;
+ controller->link.TimeRemaining = DDCMP_PACKET_TIMEOUT;
++if (controller->dmcr.pretim && (controller->link.state == Run)) {
++    /* DMR11: the REP timer the program has set.  The unit is not documented:
++       1/8 s fits CZDMI test 10, which sets 8 and expects between about 0.6
++       and 3.9 s on a PDP-11/40. */
++    controller->link.TimeRemaining = 1;
++    sim_activate_after_abs (controller->device->units+(controller->device->numunits-1), (uint32)controller->dmcr.pretim * 125000);
++    return;
++    }
+ sim_activate_after (controller->device->units+(controller->device->numunits-1), controller->link.TimeRemaining*1000000);
+ }
+ void ddcmp_StopTimer              (CTLR *controller)
+@@ -5539,6 +6143,17 @@ int remaining;
+ if (!buffer) {
+     ddcmp_SetSNAK (controller);
+     controller->link.nak_reason = 8;    /* buffer temporarily unavailable */
++    if (dmc_is_dmc(controller) && !dmr_is_dmr(controller))
++        ++controller->dmcr.cnt[DMR_BT_NSNBF];   /* the DMC11 counts it here (CZDMH test 2) */
++    dmcr_threshold (controller, DMR_TH_NOBUF);
++    return;
++    }
++if (dmc_is_dmc(controller) && (payload > buffer->count)) {
++    /* DMC11/DMR11: a message longer than the buffer ("lost data", "message
++       too long") is fatal; nothing is written behind the buffer */
++    sim_debug(DBG_WRN, controller->device, "%s%d: Message of %d bytes for a buffer of %d\n",
++              controller->device->name, controller->index, payload, (int)buffer->count);
++    dmc_fatal (controller, DMC_SEL6_M_LOSTDATA);
+     return;
+     }
+ if (!dmc_is_dmc(controller) && (payload > buffer->count)) {
+@@ -5565,6 +6180,14 @@ if ((remaining > 0) && !dmc_is_dmc(controller)) {
+     controller->link.nak_reason = 8;    /* treat as no buffer: the peer resends */
+     return;
+     }
++if (remaining > 0) {                    /* DMC11/DMR11: fatal */
++    sim_debug(DBG_WRN, controller->device, "%s%d: Receive buffer in non-existent memory\n",
++              controller->device->name, controller->index);
++    ASSURE (insqueue (&buffer->hdr, controller->free_queue->hdr.prev));
++    dmc_fatal (controller, DMC_SEL6_M_NXM);
++    return;
++    }
++controller->dmcr.count[DMR_TH_NAKSNT] = controller->dmcr.count[DMR_TH_NOBUF] = 0;
+ ASSURE (insqueue (&buffer->hdr, controller->completion_queue->hdr.prev));     /* Insert at tail */
+ dmp_count_event(controller, DMP_TSS_RCV_MSGS, FALSE);     /* DMP/DMV: TSS 010 */
+ ddcmp_IncrementR (controller);
+@@ -5583,12 +6206,15 @@ while (buffer != NULL) {
+         break;
+     buffer = (BUFFER *)remqueue (&buffer->hdr);
+     ASSURE (insqueue (&buffer->hdr, controller->completion_queue->hdr.prev)); /* Insert at tail */
++    controller->dmcr.count[DMR_TH_NAKRCV] = controller->dmcr.count[DMR_TH_REPSNT] = 0;
++    controller->dmcr.count[DMR_TH_NOBUF] = 0;    /* DMR11: errors no longer consecutive */
+     buffer = dmc_buffer_queue_head(controller->ack_wait_queue);
+     }
+ }
+ void ddcmp_ReTransmitMessageT (CTLR *controller)
+ {
+ BUFFER *buffer = dmc_buffer_queue_head(controller->ack_wait_queue);
++BUFFER *next;
+ size_t i;
+ uint8 T = controller->link.T;
+ 
+@@ -5600,7 +6226,21 @@ for (i=0; i < controller->ack_wait_queue->count; ++i) {
+         }
+     ddcmp_build_data_packet (buffer->transfer_buffer, buffer->count - (DDCMP_HEADER_SIZE + DDCMP_CRC_SIZE), DDCMP_FLAG_SELECT|DDCMP_FLAG_QSYNC, T, controller->link.R);
+     buffer = (BUFFER *)remqueue (&buffer->hdr);
+-    ASSURE (insqueue (&buffer->hdr, controller->xmt_queue->hdr.prev)); /* Insert at tail */
++    /* It goes before the messages that have not been sent yet: behind them
++       it would arrive after a message with a higher number */
++    next = dmc_buffer_queue_head(controller->xmt_queue);
++    for (i = 0; i < controller->xmt_queue->count; ++i) {
++        if (next->transfer_buffer && (next->transfer_buffer[0] == 0))
++            break;
++        next = (BUFFER *)next->hdr.next;
++        }
++    if (i < controller->xmt_queue->count) {
++        ASSURE (insqueue (&buffer->hdr, next->hdr.prev));
++        }
++    else {
++        ASSURE (insqueue (&buffer->hdr, controller->xmt_queue->hdr.prev)); /* Insert at tail */
++        }
++    dmc_ddcmp_start_transmitter (controller);   /* as every other message: go now */
+     break;
+     }
+ }
+@@ -5917,6 +6557,8 @@ for (table=DDCMP_TABLE; table->Conditions[0] != NULL; ++table) {
+             sim_debug (DBG_INF, controller->device, "%s%d: ddcmp_dispatch(%X) - state changing from %s to %s\n", controller->device->name, controller->index, EventMask, states[controller->link.state], states[table->NewState]);
+             if ((table->NewState == Run) && !dmc_is_dmc(controller))
+                 dmp_link_running(controller);       /* DMP/DMV: "DDCMP running" response */
++            if ((table->NewState == Run) && dmr_is_dmr(controller) && controller->dmcr.mode)
++                dmc_queue_control_out(controller, DMC_SEL6_M_DMRRUN);
+             if ((table->NewState == IStart) || (table->NewState == AStart))
+                 controller->dmp_xmt_errors = 0;     /* DMP/DMV: threshold count restarts (5.3.3.1) */
+             controller->link.state = table->NewState;
+@@ -5938,6 +6580,20 @@ if (controller->link.RecurseScan) {
+ }
+ 
+ 
++/* DMC11/DMR11 that hears itself: line unit loop or a loopback connector */
++t_bool dmc_is_looped (CTLR *controller)
++{
++return dmc_is_dmc (controller) && controller->line->loopback;
++}
++
++/* Service the unit after at most delay instructions (it may be waiting for
++   a clock tick) */
++void dmc_svc_within (CTLR *controller, int32 delay)
++{
++if (!sim_is_active (controller->unit) || (sim_activate_time (controller->unit) > delay))
++    sim_activate_abs (controller->unit, delay);
++}
++
+ void dmc_ddcmp_start_transmitter (CTLR *controller)
+ {
+ BUFFER *buffer = dmc_buffer_queue_head(controller->xmt_queue);
+@@ -5948,6 +6604,8 @@ if (dmp_multipoint(controller)) {           /* per tributary session and drop li
+     return;
+     }
+ 
++if (dmc_is_looped(controller) && (controller->line->loopback_device || (*controller->modem & DMC_SEL4_M_DTR)))
++    tmxr_connect_line_loopback (controller->line);  /* no need to wait for a poll */
+ if ((controller->link.xmt_buffer) ||        /* if Already Transmitting */
+     (!buffer) ||                            /*    or nothing pending */
+     (!controller->line->conn))              /*    or not connected */
+@@ -5964,6 +6622,15 @@ while (buffer) {
+     if (r == SCPE_OK) {
+         controller->link.xmt_buffer = buffer;
+         controller->ddcmp_control_packets_sent += (buffer->transfer_buffer[0] == DDCMP_ENQ) ? 1 : 0;
++        if (dmc_is_looped(controller)) {
++            /* Line unit loop: the message runs through the receiver while it
++               is sent, so what the receiver reports comes before the end of
++               the transmission (CZDMI test 8) */
++            controller->lu_loop_wait = TRUE;
++            controller->lu_loop_due = sim_gtime () + DMC_LOOP_START + DMC_LOOP_BYTE * buffer->count;
++            dmc_svc_within (controller, DMC_LOOP_START + DMC_LOOP_BYTE * (int32)buffer->count);
++            break;
++            }
+         if (controller->byte_wait) {  /* Speed limited? */
+             buffer->buffer_return_time = buffer->count*controller->byte_wait + sim_grtime();
+             sim_activate (controller->unit, buffer->count*controller->byte_wait);
+@@ -7057,6 +7724,18 @@ else
+ return TRUE;
+ }
+ 
++/* Keep a packet for the next dmv_get_packet of this controller's line */
++t_bool dmv_hold_packet (CTLR *controller, const uint8 *pkt, uint16 size)
++{
++controller->dmv_held = (uint8 *)realloc (controller->dmv_held, size);
++if (controller->dmv_held == NULL)
++    return FALSE;
++memcpy (controller->dmv_held, pkt, size);
++controller->dmv_held_size = size;
++controller->dmv_held_valid = TRUE;
++return TRUE;
++}
++
+ /* Remote load detect: read one packet ahead while the host takes none.
+    An Enter MOP Mode for this station starts the boot; any other packet is
+    held for the host, and dropped if it is still not taken at the next
+@@ -7078,13 +7757,7 @@ if (!pkt)
+     return FALSE;
+ if (dmv_enter_mop (controller, pkt, size))
+     return TRUE;
+-controller->dmv_held = (uint8 *)realloc (controller->dmv_held, size);
+-if (controller->dmv_held == NULL)
+-    return FALSE;
+-memcpy (controller->dmv_held, pkt, size);
+-controller->dmv_held_size = size;
+-controller->dmv_held_valid = TRUE;
+-return TRUE;
++return dmv_hold_packet (controller, pkt, size);
+ }
+ 
+ static uint32 dmv_le32 (const uint8 *p)
+diff --git a/sim_tmxr.c b/sim_tmxr.c
+index 940abc49..3a0d0220 100644
+--- a/sim_tmxr.c
++++ b/sim_tmxr.c
+@@ -26,6 +26,9 @@
+    Based on the original DZ11 simulator by Thord Nilson, as updated by
+    Arthur Krewat.
+ 
++   29-Dec-26    Claude  The break flags of a new receive buffer are cleared (stale
++                        memory made the first characters breaks);
++                        tmxr_connect_line_loopback, tmxr_flush_line_loopback
+    01-Dec-26    Claude  A line's loopback has two sources: the loopback
+                         connector of ATTACH ...,Loopback and the device's own
+                         maintenance loop (tmxr_set_line_loopback).  The line is
+@@ -98,6 +101,8 @@
+    tmxr_clear_line_port_speed_control - Declare that tmxr_set_config_line is not used for line
+    tmxr_set_get_modem_bits -            set and/or get a line modem bits
+    tmxr_set_line_loopback -             enable or disable loopback mode on a line
++   tmxr_connect_line_loopback -         connect a looped line now, not at the next poll
++   tmxr_flush_line_loopback -           drop the data that is on its way round
+    tmxr_get_line_loopback -             returns the current loopback status of a line
+    tmxr_set_line_halfduplex -           enable or disable halfduplex mode on a line
+    tmxr_get_line_halfduplex -           returns the current halfduplex status of a line
+@@ -2031,6 +2036,35 @@ lp->loopback_device = (enable_loopback != FALSE);
+ return _tmxr_update_loopback (lp);
+ }
+ 
++/* A looped line is "connected" at the next connection poll after DTR comes
++   on.  A device whose loop is inside the board does not have to wait for
++   that.  Returns TRUE if the line is connected now. */
++
++t_bool tmxr_connect_line_loopback (TMLN *lp)
++{
++if (lp->loopback && lp->ser_connect_pending) {
++    lp->ser_connect_pending = FALSE;
++    lp->conn = TRUE;
++    }
++return (lp->conn != FALSE);
++}
++
++/* Drop everything that is on its way round a looped line, partly received
++   packets included (the device has been reset) */
++
++void tmxr_flush_line_loopback (TMLN *lp)
++{
++if (!lp->loopback)
++    return;
++lp->lpbcnt = lp->lpbpi = lp->lpbpr = 0;
++lp->rxbpi = lp->rxbpr = 0;
++lp->txbpi = lp->txbpr = 0;
++lp->txppsize = lp->txppoffset = 0;
++lp->rxpboffset = 0;
++if (lp->rbr)
++    memset (lp->rbr, 0, lp->rxbsz);
++}
++
+ /* The loopback connector: ATTACH ...,Loopback, removed by DETACH */
+ 
+ static t_stat _tmxr_set_line_loopback_connector (TMLN *lp, t_bool enable_loopback)
+@@ -3363,6 +3397,7 @@ while (*tptr) {
+             lp->txb = (char *)realloc(lp->txb, lp->txbsz);
+             lp->rxb = (char *)realloc(lp->rxb, lp->rxbsz);
+             lp->rbr = (char *)realloc(lp->rbr, lp->rxbsz);
++            memset (lp->rbr, 0, lp->rxbsz);             /* no breaks in the new buffer */
+             }
+         if (nolog) {
+             mp->logfiletmpl[0] = '\0';
+@@ -3586,6 +3621,7 @@ while (*tptr) {
+         lp->txb = (char *)realloc (lp->txb, lp->txbsz);
+         lp->rxb = (char *)realloc(lp->rxb, lp->rxbsz);
+         lp->rbr = (char *)realloc(lp->rbr, lp->rxbsz);
++        memset (lp->rbr, 0, lp->rxbsz);                 /* no breaks in the new buffer */
+         lp->packet = packet;
+         if (nolog) {
+             free(lp->txlogname);
+diff --git a/sim_tmxr.h b/sim_tmxr.h
+index 25d293d3..119959a0 100644
+--- a/sim_tmxr.h
++++ b/sim_tmxr.h
+@@ -276,6 +276,8 @@ t_stat tmxr_set_line_port_speed_control (TMXR *mp, int line);
+ t_stat tmxr_clear_line_port_speed_control (TMXR *mp, int line);
+ t_stat tmxr_set_get_modem_bits (TMLN *lp, int32 bits_to_set, int32 bits_to_clear, int32 *incoming_bits);
+ t_stat tmxr_set_line_loopback (TMLN *lp, t_bool enable_loopback);
++t_bool tmxr_connect_line_loopback (TMLN *lp);
++void tmxr_flush_line_loopback (TMLN *lp);
+ t_bool tmxr_get_line_loopback (TMLN *lp);
+ t_bool tmxr_get_line_loopback_connector (TMLN *lp);
+ t_stat tmxr_set_line_halfduplex (TMLN *lp, t_bool enable_loopback);
+
+From 7deb5040e4057c1d2da000d6d842d18f88b594c9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 21:21:28 +0100
+Subject: [PATCH 3/8] DMP11/DMV11: DEC's diagnostic CZDMT passes (known issues
+ 266-270)
+
+- several responses in a row: the next one comes out between two commands
+  even while the program keeps RQI set (test 15)
+- a second mode definition may change half/full duplex (test 16)
+- DMP11: request key 022, run interface diagnostic (test 11)
+- control messages are taken without a receive buffer; only a data message
+  waits for one (tests 23, 30)
+- the tributary status shows the tributary address and the latched polling
+  state (tests 24, 29)
+---
+ PDP11/pdp11_dmc.c | 205 +++++++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 174 insertions(+), 31 deletions(-)
+
+diff --git a/PDP11/pdp11_dmc.c b/PDP11/pdp11_dmc.c
+index d30d7cb2..ce2de079 100644
+--- a/PDP11/pdp11_dmc.c
++++ b/PDP11/pdp11_dmc.c
+@@ -299,6 +299,7 @@ extern int32 tmr_poll;                                  /* instructions per tick
+ #define DMP_KEY_HALT        005     /* halt tributary, or all with address 0 */
+ #define DMP_KEY_READ_MODEM  020     /* read modem signals */
+ #define DMP_KEY_WRITE_MODEM 021     /* write modem outputs (DTR, RTS) */
++#define DMP_KEY_DIAG        022     /* DMP11: run interface diagnostic */
+ #define DMP_STATUS_READ     0040    /* status access: read */
+ #define DMP_STATUS_CLEAR    0100    /* status access: read and clear (counters) */
+ #define DMP_STATUS_WRITE    0200    /* status access: write (parameters) */
+@@ -949,6 +950,7 @@ typedef struct dmc_controller {
+                                        bit 1 tributary, bit 0 full duplex */
+     uint16 dmp_gss[DMP_STATUS_WORDS];/* global status slot */
+     DMP_TRIB dmp_trib[DMP_MAX_TRIBS];/* established tributaries */
++    t_bool dmp_after_input;         /* a command has just been taken */
+     uint8 dmp_xmt_errors;           /* consecutive transmit errors (output code 004) */
+     /* Multipoint (modes 4-7): one DDCMP session per tributary */
+     int dmp_loaded;                 /* tributary slot whose session is in the
+@@ -960,6 +962,12 @@ typedef struct dmc_controller {
+         ControllerState state;
+         uint8 xmt_errors;
+         } dmp_own;
++    struct {                        /* per line: a message that waits for a receive */
++        uint8   *buf;               /*   buffer of its tributary */
++        uint16  size;
++        t_bool  valid;
++        } dmp_hold[DMP_MAX_TRIBS + 1];
++    int dmp_diag;                   /* DMP11 interface diagnostic: the test that runs */
+     BUFFER_QUEUE *dmp_pool;         /* common receive pool (receive buffers given
+                                        for tributary 0) */
+     TMXR *dmp_hub;                  /* DMP/DMV attached without a PEER: the
+@@ -1471,6 +1479,7 @@ void dmc_fatal (CTLR *controller, uint16 sel6);
+ void dmc_complete_transmit (CTLR *controller);
+ t_bool dmc_is_looped (CTLR *controller);
+ void dmc_svc_within (CTLR *controller, int32 delay);
++static void dmp_interface_diag (CTLR *controller);
+ void dmc_start_control_output_transfer (CTLR *controller);
+ uint8 dmp_buffer_station (CTLR *controller, BUFFER *buffer);
+ void dmp_count_event (CTLR *controller, int word, t_bool low_byte);
+@@ -4080,9 +4089,16 @@ if (!dmc_is_dmc(controller) && (controller->dmp_loaded >= 0)) {
+     }
+ 
+ /* Perform delayed register actions */
++if (controller->dmp_diag) {                     /* DMP11 interface diagnostic: nothing else runs */
++    controller->dmc_wr_delay = 0;
++    dmp_interface_diag(controller);
++    return SCPE_OK;
++    }
+ if (controller->dmc_wr_delay) {
+     controller->dmc_wr_delay = 0;
+     dmc_process_command(controller);
++    if (controller->dmp_diag)                   /* the command has just started it */
++        return SCPE_OK;
+     if (controller->link.xmt_buffer && !controller->lu_loop_wait) {
+         sim_activate_notbefore (uptr, controller->link.xmt_buffer->buffer_return_time);
+         return SCPE_OK;
+@@ -4416,6 +4432,8 @@ t_bool dmc_buffer_fill_receive_buffers(CTLR *controller)
+ {
+ int ans = FALSE;
+ 
++if (!controller->line->conn)                /* a message that waits for a buffer belongs to */
++    controller->dmv_held_valid = FALSE;     /*   the old connection */
+ if (dmv_boot_active(controller))            /* DMV11 booting its host: MOP only */
+     return dmv_boot_receive(controller);
+ if (dmp_multipoint(controller))             /* frames are routed by tributary address */
+@@ -4469,7 +4487,8 @@ if (controller->state == Running) {
+     }
+ /* DMV11 remote load detect: watch for an Enter MOP Mode message also
+    while the host does not run the board (its system may have stopped). */
+-if (((controller->state != Running) || (controller->link.state == Halt)) &&
++if (!dmp_multipoint(controller) &&
++    ((controller->state != Running) || (controller->link.state == Halt)) &&
+     dmv_remote_load_watch(controller) && dmv_peek(controller))
+     ans = TRUE;
+ return ans;
+@@ -4572,6 +4591,8 @@ dmc_process_command(controller); // check for any other transfers
+ /* Forget the mode and every tributary (master clear). */
+ void dmp_reset_host_state(CTLR *controller)
+ {
++int i;
++
+ controller->dmp_station_known = FALSE;
+ controller->dmp_station_type = 0;
+ memset(controller->dmp_gss, 0, sizeof(controller->dmp_gss));
+@@ -4579,6 +4600,9 @@ memset(controller->dmp_trib, 0, sizeof(controller->dmp_trib));
+ controller->dmp_xmt_errors = 0;
+ controller->dmp_loaded = -1;                /* the sessions went with the tributaries */
+ controller->dmp_down_reported = FALSE;
++for (i = 0; i <= DMP_MAX_TRIBS; i++)
++    controller->dmp_hold[i].valid = FALSE;
++controller->dmp_diag = 0;
+ /* Default global parameters (Table 4-3): NUMSYNC, streaming tributary
+    timer, DELTA T, DEAD T, poll delay */
+ controller->dmp_gss[033] = 010;
+@@ -4984,6 +5008,95 @@ if (sel6 & (DMP_CTL_POOL_ENABLE|DMP_CTL_POOL_DISABLE)) {
+ }
+ 
+ /* Control command (type 1). */
++/* Latch or unlatch the polling state of a tributary.  TSS word 2 shows it.
++   The manuals leave its layout to an Appendix G that is not in the known
++   copies; the two values here are the ones that CZDMT test 29 checks (state
++   3 "dead" latched, and unlatched, which is "active"). */
++static void dmp_polling_control(CTLR *controller, uint8 station, uint16 sel6)
++{
++int slot = station ? dmp_find_trib(controller, station) : -1;
++uint16 level = *controller->csrs->sel4 & 3;
++
++sim_debug(DBG_INF, controller->device, "%s%d: Tributary %d polling state %s\n",
++          controller->device->name, controller->index, station, (sel6 & DMP_CTL_LATCH) ? "latched" : "unlatched");
++if (slot < 0)
++    return;
++if (sel6 & DMP_CTL_LATCH)
++    controller->dmp_trib[slot].tss[2] = 0220 | ((level == 3) ? 0100000 : 0);
++if (sel6 & DMP_CTL_UNLATCH)
++    controller->dmp_trib[slot].tss[2] = 0600;
++}
++
++/* DMP11 interface diagnostic (request key 022, EK-DMP11-TM-001 Appendix E):
++   the microcode and a program check the CSRs, both interrupt vectors and
++   the DMA path together, step by step.  Called when BSEL0 or BSEL3 has been
++   written. */
++#define DMP_DIAG_ONES   1       /* A done: CSRs all ones, waits for BSEL0 = 0 */
++#define DMP_DIAG_ZEROS  2       /* B done: CSRs all zero, BSEL0 = 200: again, 377: go on */
++#define DMP_DIAG_INTIN  3       /* C: BSEL3 = 377 asks for the input interrupt */
++#define DMP_DIAG_INTOUT 4       /* D: BSEL3 = 0 asks for the output interrupt */
++#define DMP_DIAG_NPR    5       /* E: BSEL0 = 0 copies a word, 200 ends the diagnostic */
++
++static void dmp_diag_csrs(CTLR *controller, uint16 value)
++{
++dmc_setreg(controller, 0, (*controller->csrs->sel0 & 0xFF00) | (value & 0377), DBG_RGC);   /* not BSEL1 */
++dmc_setreg(controller, 2, value, DBG_RGC);
++dmc_setreg(controller, 4, value, DBG_RGC);
++dmc_setreg(controller, 6, value, DBG_RGC);
++}
++
++static void dmp_interface_diag(CTLR *controller)
++{
++uint8 bsel0 = (uint8)(*controller->csrs->sel0 & 0377);
++uint8 bsel2 = (uint8)(*controller->csrs->sel2 & 0377);
++uint8 bsel3 = (uint8)(*controller->csrs->sel2 >> 8);
++
++switch (controller->dmp_diag) {
++    case DMP_DIAG_ONES:
++        if (bsel0 == 0) {
++            dmp_diag_csrs(controller, 0);
++            controller->dmp_diag = DMP_DIAG_ZEROS;
++            }
++        break;
++    case DMP_DIAG_ZEROS:
++        if (bsel0 == 0200) {
++            dmp_diag_csrs(controller, 0xFFFF);
++            controller->dmp_diag = DMP_DIAG_ONES;
++            }
++        else if (bsel0 == 0377)
++            controller->dmp_diag = DMP_DIAG_INTIN;
++        break;
++    case DMP_DIAG_INTIN:
++        if (bsel3 == 0377) {
++            dmc_setreg(controller, 0, *controller->csrs->sel0 | DMP_SEL0_M_IEI, DBG_RGC);
++            dmc_setinint(controller);
++            controller->dmp_diag = DMP_DIAG_INTOUT;
++            }
++        break;
++    case DMP_DIAG_INTOUT:
++        if (bsel3 == 0) {
++            dmc_setreg(controller, 0, *controller->csrs->sel0 | DMP_SEL0_M_IEO, DBG_RGC);
++            dmc_setoutint(controller);
++            controller->dmp_diag = DMP_DIAG_NPR;
++            }
++        break;
++    case DMP_DIAG_NPR:
++        if (bsel0 == 0200)                      /* the end: as after a master clear */
++            dmc_process_master_clear(controller);
++        else if (bsel0 == 0) {
++            uint32 from = *controller->csrs->sel4 | ((uint32)(bsel2 & 014) << 14);
++            uint32 to = *controller->csrs->sel6 | ((uint32)(bsel3 & 014) << 14);
++            uint16 word = 0;
++
++            if ((Map_ReadW(from, 2, &word) == 0) && (Map_WriteW(to, 2, &word) == 0))
++                dmc_setreg(controller, 0, (*controller->csrs->sel0 & 0xFF00) | 0377, DBG_RGC);
++            }
++        break;
++    default:
++        break;
++    }
++}
++
+ static void dmp_control_command(CTLR *controller, uint8 station)
+ {
+ uint16 sel6 = *controller->csrs->sel6;
+@@ -5001,16 +5114,15 @@ if (sel6 & DMP_STATUS_MASK) {
+ /* BSEL7 tributary controls (Table 3-5), allowed with keys 000-004:
+    enable the common receive pool with a quota increment in BSEL4 (0377 =
+    unlimited, a sum of 0377 or more is error 140 and leaves 0376), disable
+-   it, or latch/unlatch the polling state (multipoint polling is not
+-   emulated, so those are accepted and ignored).  Reserved bits: error 134,
++   it, or latch/unlatch the polling state (shown in the TSS; the polling
++   itself does not change).  Reserved bits: error 134,
+    and the command is ignored. */
+ if (sel6 & DMP_CTL_RESERVED) {
+     dmp_procedural_error(controller, station, DMP_ERR_BSEL7);
+     return;
+     }
+ if (sel6 & (DMP_CTL_LATCH|DMP_CTL_UNLATCH))
+-    sim_debug(DBG_INF, controller->device, "%s%d: Tributary %d polling state control 0%o ignored\n",
+-              controller->device->name, controller->index, station, sel6 >> 8);
++    dmp_polling_control(controller, station, sel6);
+ switch (key) {
+     case DMP_KEY_NOP:
+         dmp_pool_controls(controller, station, sel6);
+@@ -5031,6 +5143,7 @@ switch (key) {
+                 controller->dmp_trib[slot].in_use = TRUE;
+                 controller->dmp_trib[slot].address = station;
+                 dmp_tss_defaults(&controller->dmp_trib[slot]);
++                controller->dmp_trib[slot].tss[1] = (uint16)station << 8;   /* (CZDMT test 24) */
+                 if (dmp_multipoint(controller)) {   /* its own DDCMP session */
+                     DMP_TRIB *trib = &controller->dmp_trib[slot];
+ 
+@@ -5105,6 +5218,16 @@ switch (key) {
+             }
+         dmp_return_buffers(controller, station);/* global: the common pool */
+         return;
++    case DMP_KEY_DIAG:                          /* DMP11: run interface diagnostic */
++        if (dmv_is_dmv(controller)) {
++            dmp_procedural_error(controller, station, DMP_ERR_BAD_KEY);
++            return;
++            }
++        sim_debug(DBG_INF, controller->device, "%s%d: Interface diagnostic\n",
++                  controller->device->name, controller->index);
++        dmp_diag_csrs(controller, 0xFFFF);
++        controller->dmp_diag = DMP_DIAG_ONES;
++        return;
+     case DMP_KEY_READ_MODEM:
+         dmp_info_response(controller, 0, dmc_get_modem(controller) |
+                           ((dmp_hub_mp(controller) && dmc_is_attached(controller->unit)) ? (DMC_SEL4_M_DSR|DMC_SEL4_M_CAR) : 0),
+@@ -5220,7 +5343,9 @@ switch (controller->transfer_type) {
+            station type can only be changed by a master clear, on the DMV11
+            also by a mode definition with the diagnostic mode bit (BSEL1
+            bit 3), which overrides the mode switches (manual Table 3-1). */
+-        if (controller->dmp_station_known && (controller->dmp_station_type != mode) &&
++#define DMP_STATION_KIND(m) (((m) & 4) ? ((m) & 6) : 0) /* half or full duplex may change */
++        if (controller->dmp_station_known &&    /*   (CZDMT tests 15 and 16) */
++            (DMP_STATION_KIND (controller->dmp_station_type) != DMP_STATION_KIND (mode)) &&
+             !(dmv_is_dmv(controller) && (*controller->csrs->sel0 & DMV_SEL0_M_DIAG)))
+             dmp_procedural_error(controller, station, DMP_ERR_BAD_MODE);
+         else {
+@@ -5428,27 +5553,6 @@ return ((trib->ses.rcv.count > 0) ||
+         (trib->pool_enabled && trib->pool_quota && (controller->dmp_pool->count > 0)));
+ }
+ 
+-/* Read from a line only while a tributary heard on it has a receive buffer,
+-   as the point-to-point code does: otherwise the peer is held off by TCP
+-   instead of by a stream of "no buffer" NAKs.  A line no tributary has been
+-   heard on yet is always read (to learn who is there). */
+-static t_bool dmp_line_may_receive(CTLR *controller, TMLN *lp)
+-{
+-int slot;
+-t_bool bound = FALSE;
+-
+-for (slot = 0; slot < DMP_MAX_TRIBS; slot++) {
+-    DMP_TRIB *trib = &controller->dmp_trib[slot];
+-
+-    if (!trib->in_use || (controller->dmp_hub && (trib->ses.drop != lp)))
+-        continue;
+-    bound = TRUE;
+-    if (dmp_has_receive_buffer(controller, trib))
+-        return TRUE;
+-    }
+-return !bound;
+-}
+-
+ /* Pick the receive queue for a message to the loaded tributary (manual
+    4.6.2.2): the common pool when the tributary may use it and its next
+    buffer is big enough, else the private queue (whose next buffer may be
+@@ -5481,20 +5585,52 @@ if ((controller->dmp_loaded >= 0) || !dmc_is_attached(controller->unit))
+ for (i = 0; i < nlines; i++) {
+     TMLN *lp = controller->dmp_hub ? &controller->dmp_hub->ldsc[i] : controller->line;
+ 
+-    while (lp->conn && dmp_line_may_receive(controller, lp)) {
++    if (!lp->conn)                              /* what waited belongs to the old connection */
++        controller->dmp_hold[i].valid = FALSE;
++    while (lp->conn) {
+         const uint8 *pkt = NULL;
+         uint16 size = 0;
+         int slot;
+         DMP_TRIB *trib;
+         size_t pool_before;
++        t_bool held = controller->dmp_hold[i].valid;
+ 
+-        dmv_get_packet (controller, lp, &pkt, &size);
++        if (held) {
++            pkt = controller->dmp_hold[i].buf;
++            size = controller->dmp_hold[i].size;
++            }
++        else
++            dmv_get_packet (controller, lp, &pkt, &size);
+         if (!pkt)
+             break;
++        slot = dmp_find_trib(controller, pkt[5]);
++        /* A data or maintenance message for a tributary without a receive
++           buffer waits, and with it what comes behind it on this line: the
++           peer is held off by TCP instead of by a stream of "no buffer"
++           NAKs.  (With remote load detect it waits for one poll only: an
++           Enter MOP Mode message must get through.  In its own loop the
++           board sends the NAK.)  Control messages need no buffer. */
++        if ((slot >= 0) && (pkt[0] != DDCMP_ENQ) &&
++            !dmp_has_receive_buffer(controller, &controller->dmp_trib[slot]) && !lp->loopback) {
++            if (!held) {
++                controller->dmp_hold[i].buf = (uint8 *)realloc (controller->dmp_hold[i].buf, size);
++                memcpy (controller->dmp_hold[i].buf, pkt, size);
++                controller->dmp_hold[i].size = size;
++                controller->dmp_hold[i].valid = TRUE;
++                break;
++                }
++            if (!dmv_remote_load_watch(controller))
++                break;
++            controller->dmp_hold[i].valid = FALSE;
++            sim_debug(DBG_INF, controller->device, "%s%d: Message dropped: no receive buffer\n",
++                      controller->device->name, controller->index);
++            continue;
++            }
++        controller->dmp_hold[i].valid = FALSE;
+         ans = TRUE;
+         controller->buffers_received_from_net++;
+         controller->ddcmp_control_packets_received += (pkt[0] == DDCMP_ENQ) ? 1 : 0;
+-        if ((slot = dmp_find_trib(controller, pkt[5])) < 0) {
++        if (slot < 0) {
+             sim_debug(DBG_INF, controller->device, "%s%d: Message for tributary %d ignored (not established here)\n",
+                       controller->device->name, controller->index, pkt[5]);
+             continue;
+@@ -5841,6 +5977,7 @@ else {  /* DMP/DMV */
+         controller->transfer_type = dmc_get_input_transfer_type(controller);
+         dmp_process_command(controller);
+         controller->transfer_state = Idle;
++        controller->dmp_after_input = TRUE;
+         dmc_process_command(controller);            /* start any pending output */
+         }
+     }
+@@ -6716,10 +6853,16 @@ if (controller->transfer_state == OutputControl) {
+    finds the dead board and the start of the line fails (known issue 256). */
+ if (dmc_is_dmc(controller) && !dmc_is_run_set(controller) && dmc_is_rqi_set(controller))
+     return;
+-if (dmc_is_rqi_set(controller)) {
++/* DMP11/DMV11: a program that leaves RQI set to issue several commands gets
++   the registers again after the next response (EK-DMP11-TM-001 4.2.1): a
++   response that is ready goes out between two commands. */
++if (dmc_is_rqi_set(controller) &&
++    !(!dmc_is_dmc(controller) && controller->dmp_after_input &&
++      (controller->control_out || dmc_buffer_queue_head(controller->completion_queue)))) {
+     dmc_start_input_transfer(controller);
+     return;
+     }
++controller->dmp_after_input = FALSE;
+ if (!dmc_is_dmc (controller) ||
+     (*controller->csrs->sel0 & DMC_SEL0_M_ROMI) == 0) {
+     if (dmc_is_run_set(controller)) {
+
+From 73357588c6e761d789f60ff73871add3bcea70b0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 21:25:44 +0100
+Subject: [PATCH 4/8] KMC11: byte writes to SEL4 and SEL6 go to their own byte
+ (known issue 271)
+
+---
+ PDP11/pdp11_kmc.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/PDP11/pdp11_kmc.c b/PDP11/pdp11_kmc.c
+index 622de03a..54fcf7ab 100644
+--- a/PDP11/pdp11_kmc.c
++++ b/PDP11/pdp11_kmc.c
+@@ -939,10 +939,20 @@ static t_stat kmc_writeCsr (int32 data, int32 PA, int32 access) {
+         }
+         break;
+     case 02: /* SEL4 */
++        if (access == WRITEB) {
++            data = (PA & 1)
++                ? (((data & 0377) << 8) | (sel4 & 0377))
++                : ((data & 0377) | (sel4 & 0177400));
++        }
+         mna = data & (KMC_CRAMSIZE -1);
+         sel4 = (uint16)data;
+         break;
+     case 03: /* SEL6 */
++        if (access == WRITEB) {
++            data = (PA & 1)
++                ? (((data & 0377) << 8) | (sel6 & 0377))
++                : ((data & 0377) | (sel6 & 0177400));
++        }
+         if (sel0 & SEL0_RMI) {
+             mni = (uint16)data;
+         }
+
+From 9445774e82dc1358218d4fcae9d9d14a1c6090b6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 21:57:37 +0100
+Subject: [PATCH 5/8] DUP11: the maintenance modes work bit by bit; DEC's
+ diagnostics CZDPB to CZDPE pass (known issue 272)
+
+- internal, system test and external maintenance mode follow the board's
+  logic: SDLC and DEC mode, flags, aborts, zero stuffing, both CRCs, station
+  address, single step clock, maintenance bits in TXCSR and TXDBUF
+- H325 loopback connector: SEC TX comes back as SEC RX
+- device reset and BUS INIT drop DTR and RTS on the line, too
+- a character still waiting requests its interrupt again after a read of
+  RXCSR; reading RXDBUF withdraws the request
+---
+ PDP11/pdp11_dup.c | 549 ++++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 528 insertions(+), 21 deletions(-)
+
+diff --git a/PDP11/pdp11_dup.c b/PDP11/pdp11_dup.c
+index 456570eb..e8770df8 100644
+--- a/PDP11/pdp11_dup.c
++++ b/PDP11/pdp11_dup.c
+@@ -757,6 +757,475 @@ DEVICE dpv_dev = {
+ 
+ #define DUPDPTR ((UNIBUS) ? &dup_dev : &dpv_dev)
+ 
++/* DUP11 maintenance modes: the board bit by bit
++
++   In user mode (TXCSR bits 12-11 clear) this device works with whole
++   messages.  The three maintenance modes, where the board hears itself,
++   follow the board's logic (M7867, EK-DUP11-MM chapter 4) bit by bit, so
++   that both protocol families, zero stuffing, flags, aborts, both CRCs,
++   the station address and every state bit are there, as DEC's diagnostics
++   CZDPB to CZDPE check them:
++
++     SELB SELA (bits 12, 11)
++       0    1   system test            clock of the board, about 5 kHz
++       1    0   external maintenance   clock of the board, about 10 kHz,
++                                       through the H325 loopback connector
++       1    1   internal maintenance   clock is TXCSR bit 13 (MAI SS CLK)
++
++   (The bit description of TXCSR in both manuals lists the modes in
++   another order; the logic of chapter 4 and the diagnostics agree on the
++   one above.)
++
++   A bit time has two halves.  At the leading edge of the clock (bit 13: 0
++   to 1) the transmitter puts the next bit on its line and the receiver
++   finishes the bit before: it stores a complete character and sets RXDONE.
++   At the trailing edge the receiver takes the bit and the transmitter
++   counts it.  The names of the state follow the signals in the manual. */
++
++#define DUP_HALF_BIT    50                              /* instructions, 5 kHz clock */
++
++typedef struct {
++    uint32  active;                                     /* a maintenance mode is on */
++    uint32  clock;                                      /* level of the clock */
++    uint32  timer;                                      /* free-running clock (TXDBUF bit 11) */
++    /* transmitter: "bit sync buffer", clocked at the end of a character */
++    uint32  ssom;                                       /* TSOM, synchronized */
++    uint32  sflg;                                       /* a flag or SYNC character goes out */
++    uint32  scrc;                                       /* the CRC goes out */
++    uint32  space;                                      /* 16 zeros go out */
++    uint32  sabort;                                     /* an abort (DEC mode: marks) goes out */
++    uint32  sentxac;                                    /* transmitter works */
++    uint32  smark;                                      /* DEC mode: marks after the CRC */
++    uint32  skpseq;                                     /* TXDBUF was not loaded in time */
++    uint32  last;                                       /* the additional last flag */
++    uint32  tcsc;                                       /* bit counter, 15 = last bit */
++    uint32  t1bc;                                       /* consecutive ones sent */
++    uint32  txsr;                                       /* shift register */
++    uint32  txcrc;
++    uint32  txdat;                                      /* the bit on the line */
++    /* receiver */
++    uint32  enr1bc;                                     /* a zero was seen: count ones */
++    uint32  r1bc;                                       /* the last bits, 1s counter */
++    uint32  rxsr;                                       /* shift register */
++    uint32  rcsc;                                       /* bits of this character */
++    uint32  frm;                                        /* framed */
++    uint32  mesg;                                       /* message active */
++    uint32  rxcrc;
++    } DUP_BITS;
++
++static DUP_BITS dup_bits[DUP_LINES];
++
++#define CRC_DEC     0x8005                              /* CRC-16 */
++#define CRC_SDLC    0x1021                              /* CRC-CCITT */
++#define CRC_SDLC_OK 016417                              /* receiver's CRC after a good frame */
++
++static uint32 dup_bit_crc (uint32 crc, uint32 bit, t_bool dec)
++{
++return (((crc << 1) & 0177777) ^ ((((crc >> 15) ^ bit) & 1) ? (dec ? CRC_DEC : CRC_SDLC) : 0));
++}
++
++static void dup_bits_rxclear (int32 dup)                /* RCVEN clear, or an abort */
++{
++DUP_BITS *b = &dup_bits[dup];
++
++b->enr1bc = b->r1bc = b->rxsr = b->rcsc = b->frm = b->mesg = 0;
++b->rxcrc = (dup_parcsr[dup] & PARCSR_M_DECMODE) ? 0 : 0177777;
++dup_rxcsr[dup] &= ~RXCSR_M_RXACT;
++}
++
++static void dup_bits_reset (int32 dup)                  /* device reset */
++{
++DUP_BITS *b = &dup_bits[dup];
++
++if (b->active && !(DUPDPTR->flags & DEV_DIS))
++    sim_cancel (dup_units+dup);
++memset (b, 0, sizeof (*b));
++}
++
++/* The transmitter chooses its next character */
++
++static void dup_bits_txload (int32 dup)
++{
++DUP_BITS *b = &dup_bits[dup];
++t_bool dec = (dup_parcsr[dup] & PARCSR_M_DECMODE) != 0;
++t_bool crc = !(dup_parcsr[dup] & PARCSR_M_NOCRC);
++t_bool send = (dup_txcsr[dup] & TXCSR_M_SEND) != 0;
++t_bool tsom = (dup_txdbuf[dup] & TXDBUF_M_TSOM) != 0;
++t_bool teom = (dup_txdbuf[dup] & TXDBUF_M_TEOM) != 0;
++t_bool fresh = !(dup_txcsr[dup] & TXCSR_M_TXDONE);
++uint32 ssom = b->ssom, sflg = b->sflg, scrc = b->scrc, smark = b->smark;
++
++b->ssom = tsom ? ((ssom < 2) ? ssom + 1 : 2) : 0;
++if (!b->sentxac) {                                      /* idle */
++    /* TSOM starts it.  A flag comes two bit times later, a SYNC character
++       or zeros one (CZDPB test 141, CZDPD test 24, CZDPC test 17) */
++    if (!(send && tsom && (ssom >= ((teom || dec) ? 1u : 2u))))
++        return;
++    b->sentxac = 1;
++    if (teom)                                           /* TSOM and TEOM: 16 zeros first (CZDPC test 17) */
++        b->scrc = b->space = 1;
++    else
++        b->sflg = 1;
++    }
++else {
++    t_bool wasabort = (b->sabort != 0);
++
++    b->sabort = send && ((dup_txdbuf[dup] & TXDBUF_M_TABRT) || (dup_txcsr[dup] & TXCSR_M_TXDLAT));
++    b->sflg = b->scrc = b->smark = b->space = 0;
++    if (b->sabort)
++        ;
++    else if (scrc && !dec)                              /* after the CRC: a flag */
++        b->sflg = 1;
++    else if (scrc || smark)                             /* DEC mode: the next message, or marks */
++        if (!send)
++            b->sentxac = 0;
++        else if (tsom)
++            b->sflg = 1;
++        else if (teom || !fresh)
++            b->smark = 1;
++        else
++            ;                                           /* data without another SYNC (CZDPD test 27) */
++    else if (teom && !sflg && !wasabort && !(tsom && send))
++        if (crc)
++            b->scrc = 1;
++        else if (!dec)
++            b->sflg = 1;
++        else if (send)
++            b->smark = 1;
++        else
++            b->sentxac = 0;
++    else if (!send)
++        /* SEND was cleared while flags are idled: when TXDONE was not
++           cleared for the last one, one more goes out (CZDPB test 144) */
++        if (!dec && teom && sflg && b->skpseq && !b->last)
++            b->sflg = b->last = 1;
++        else
++            b->sentxac = b->last = 0;
++    else if (tsom || (teom && !dec && sflg) || (sflg && !fresh))
++        b->sflg = 1;
++    else if (teom && dec && sflg)
++        b->smark = 1;
++    }
++b->skpseq = !fresh;
++if (scrc || b->ssom)                                    /* clear the CRC register */
++    b->txcrc = dec ? 0 : 0177777;
++if (b->sentxac && !b->scrc && !b->sabort && !b->smark)
++    b->txsr = dup_txdbuf[dup] & TXDBUF_M_TXDBUF;
++if (send && fresh) {                                    /* TXDBUF is free */
++    dup_txcsr[dup] |= TXCSR_M_TXDONE;
++    if (dup_txcsr[dup] & TXCSR_M_TXIE)
++        dup_set_txint (dup);
++    }
++}
++
++/* The transmitter's output flip-flop is held clear while the board neither
++   sends nor may send (the modem sees marks) */
++
++static void dup_bits_endata (int32 dup)
++{
++if (!(dup_txcsr[dup] & (TXCSR_M_TXACT|TXCSR_M_SEND)))
++    dup_bits[dup].txdat = 0;
++}
++
++/* The receiver has a clock: enabled, and not (external mode only) a half
++   duplex line that sends */
++
++static t_bool dup_bits_rxclock (int32 dup)
++{
++if (!(dup_rxcsr[dup] & RXCSR_M_RCVEN))
++    return FALSE;
++return ((TXCSR_GETMAISEL (dup_txcsr[dup]) & 1) ||
++        ((dup_txcsr[dup] & (TXCSR_M_HALFDUP|TXCSR_M_SEND)) != (TXCSR_M_HALFDUP|TXCSR_M_SEND)));
++}
++
++/* Leading edge of the clock */
++
++static void dup_bits_lead (int32 dup)
++{
++DUP_BITS *b = &dup_bits[dup];
++t_bool dec = (dup_parcsr[dup] & PARCSR_M_DECMODE) != 0;
++t_bool stuff, load;
++uint32 bit;
++
++/* Receiver: the end of the last bit */
++
++if (dup_bits_rxclock (dup)) {
++    uint32 flag = !dec && ((b->r1bc & 0377) == 0176);
++    uint32 stuffed = !dec && ((b->r1bc & 0177) == 0076);
++    uint32 match = ((b->rxsr ^ dup_parcsr[dup]) & 0377) == 0;
++    uint32 max = b->frm && !stuffed && (b->rcsc == 8);
++    uint32 act = dup_rxcsr[dup] & RXCSR_M_RXACT;
++    t_bool store = FALSE;
++    uint32 rstr = 0, rend = 0, crcflag = 0;
++
++    if (dup_rxdbuf[dup] & RXDBUF_M_RABRT) {             /* abort: until RXDBUF is read */
++        dup_rxcsr[dup] |= RXCSR_M_RXDONE;
++        if (dup_rxcsr[dup] & RXCSR_M_RXIE)
++            dup_set_rxint (dup);
++        }
++    else if (dec) {
++        if (!b->frm) {                                  /* hunting, bit by bit */
++            if (match && (b->rcsc == 0)) {
++                b->frm = 1;
++                b->rcsc = 0;
++                }
++            }
++        else if (max) {
++            if (!b->mesg) {                             /* the second SYNC */
++                if (match)
++                    b->mesg = 1;
++                else
++                    b->frm = 0;
++                }
++            else if (act || !match || !(dup_rxcsr[dup] & RXCSR_M_STRSYN)) {
++                store = TRUE;
++                act = RXCSR_M_RXACT;
++                crcflag = (b->rxcrc == 0);
++                }
++            }
++        }
++    else if (flag) {
++        if (act && b->mesg) {                           /* the closing flag */
++            store = TRUE;
++            rend = RXDBUF_M_RENDMSG;
++            crcflag = (b->rxcrc != CRC_SDLC_OK);
++            }
++        act = 0;
++        b->mesg = 0;
++        b->frm = 1;
++        b->rcsc = 0;
++        max = 0;
++        }
++    else if (max) {
++        if (!act && (dup_parcsr[dup] & PARCSR_M_SECMODE)) { /* secondary station: its address? */
++            if (match)
++                act = RXCSR_M_RXACT;
++            else {
++                b->frm = 0;
++                dup_rxdbuf[dup] &= ~RXDBUF_M_RXDBUF;
++                }
++            }
++        else {
++            store = TRUE;
++            rstr = b->mesg ? 0 : RXDBUF_M_RSTRMSG;
++            act = RXCSR_M_RXACT;
++            b->mesg = 1;
++            }
++        }
++    if (store) {
++        uint32 data = (b->rxsr & 0377) | rstr | rend;
++
++        if (crcflag && !(dup_parcsr[dup] & PARCSR_M_NOCRC))
++            data |= RXDBUF_M_RCRCER | (dec ? 0 : RXDBUF_M_RXERR);
++        if (dup_rxcsr[dup] & RXCSR_M_RXDONE)
++            data |= RXDBUF_M_RXOVR | RXDBUF_M_RXERR;
++        dup_rxdbuf[dup] = (uint16)data;
++        dup_rxcsr[dup] |= RXCSR_M_RXDONE;
++        if (dup_rxcsr[dup] & RXCSR_M_RXIE)
++            dup_set_rxint (dup);
++        }
++    dup_rxcsr[dup] = (dup_rxcsr[dup] & ~RXCSR_M_RXACT) | (uint16)act;
++    if (max) {
++        b->rcsc = 0;
++        if (!act)                                       /* SYNCs are not part of the CRC */
++            b->rxcrc = dec ? 0 : 0177777;
++        }
++    if (!(b->r1bc & 1))
++        b->r1bc = 0;
++    }
++
++/* Transmitter: the next bit */
++
++stuff = !dec && !b->sflg && !b->sabort && ((b->t1bc & 037) == 037);
++load = !(dup_txcsr[dup] & TXCSR_M_TXACT) || ((b->tcsc == 15) && !stuff);
++if (load) {
++    if (b->sentxac && !b->scrc && !b->sflg)
++        b->txsr >>= 1;
++    dup_bits_txload (dup);
++    }
++stuff = !dec && b->sentxac && !b->sflg && !b->sabort && ((b->t1bc & 037) == 037);
++if (!b->sentxac || b->sabort || b->smark)
++    bit = 1;
++else if (b->space)
++    bit = 0;
++else if (b->scrc) {
++    bit = (b->txcrc >> 15) & 1;
++    if (!dec)
++        bit ^= 1;                                       /* complemented */
++    if (stuff)
++        bit = 0;
++    else
++        b->txcrc = (b->txcrc << 1) & 0177777;
++    }
++else if (b->sflg && !dec)
++    bit = !load && ((b->t1bc & 077) != 077);
++else if (stuff)
++    bit = 0;
++else {
++    if (!load)
++        b->txsr >>= 1;
++    bit = b->txsr & 1;
++    if (!b->sflg)
++        b->txcrc = dup_bit_crc (b->txcrc, bit, dec);
++    }
++b->txdat = bit;
++dup_bits_endata (dup);
++}
++
++/* Trailing edge of the clock */
++
++static void dup_bits_trail (int32 dup)
++{
++DUP_BITS *b = &dup_bits[dup];
++t_bool dec = (dup_parcsr[dup] & PARCSR_M_DECMODE) != 0;
++
++/* Transmitter: count the bit */
++
++if (!(dup_txcsr[dup] & TXCSR_M_TXACT) || (b->tcsc == 15))
++    if (!dec && b->sentxac && !b->sflg && !b->sabort && (b->tcsc == 15) &&
++        (dup_txcsr[dup] & TXCSR_M_TXACT) && ((b->t1bc & 037) == 037))
++        ;                                               /* a stuffed zero before the next character */
++    else
++        b->tcsc = b->scrc ? 0 : 8;
++else if (dec || b->sflg || b->sabort || ((b->t1bc & 037) != 037))
++    b->tcsc++;                                          /* stuffed zeros do not count */
++b->t1bc = b->txdat ? ((b->t1bc << 1) | 1) & 0377 : 0;
++if (b->sentxac)
++    dup_txcsr[dup] |= TXCSR_M_TXACT;
++else if (dup_txcsr[dup] & TXCSR_M_TXACT) {              /* the end sets TXDONE */
++    dup_txcsr[dup] &= ~TXCSR_M_TXACT;
++    if (!(dup_txcsr[dup] & TXCSR_M_TXDONE)) {
++        dup_txcsr[dup] |= TXCSR_M_TXDONE;
++        if (dup_txcsr[dup] & TXCSR_M_TXIE)
++            dup_set_txint (dup);
++        }
++    dup_bits_endata (dup);
++    }
++if ((b->tcsc == 15) && (dup_txcsr[dup] & TXCSR_M_TXDONE) && !b->sabort && !b->sflg && !b->smark &&
++    !(dup_txdbuf[dup] & (TXDBUF_M_TEOM|TXDBUF_M_TSOM)) &&
++    (dup_txcsr[dup] & TXCSR_M_SEND) && (dup_txcsr[dup] & TXCSR_M_TXACT))
++    dup_txcsr[dup] |= TXCSR_M_TXDLAT;
++
++/* Receiver: take the bit */
++
++if (dup_bits_rxclock (dup) && !(dup_rxdbuf[dup] & RXDBUF_M_RABRT)) {
++    uint32 bit = b->txdat;
++
++    if ((TXCSR_GETMAISEL (dup_txcsr[dup]) & 1) && (dup_txcsr[dup] & TXCSR_M_MAIDATA))
++        bit = 1;
++    if (dec || !bit)
++        b->enr1bc = 1;
++    if (b->enr1bc)
++        b->r1bc = (b->r1bc << 1) | bit;
++    if (!dec && b->frm && (b->r1bc & 0200)) {           /* abort */
++        dup_bits_rxclear (dup);
++        dup_rxdbuf[dup] = (dup_rxdbuf[dup] & RXDBUF_M_RXDBUF) | RXDBUF_M_RABRT | RXDBUF_M_RXERR;
++        return;
++        }
++    if (dec || !((b->r1bc & 0177) == 0076)) {           /* not a stuffed zero */
++        if (!dec)
++            b->rxcrc = dup_bit_crc (b->rxcrc, b->rxsr & 1, FALSE);
++        else
++            b->rxcrc = dup_bit_crc (b->rxcrc, bit, TRUE);
++        if (!dec && !(dup_rxcsr[dup] & RXCSR_M_RXACT))
++            b->rxcrc = 0177777;
++        b->rxsr = (b->rxsr >> 1) | (bit << 7);
++        if (b->frm)
++            b->rcsc++;
++        }
++    }
++}
++
++/* The clock changes its level */
++
++static void dup_bits_clock (int32 dup, uint32 level)
++{
++if (dup_bits[dup].clock == level)
++    return;
++dup_bits[dup].clock = level;
++if (level)
++    dup_bits_lead (dup);
++else
++    dup_bits_trail (dup);
++}
++
++/* TXCSR written: mode and single step clock */
++
++static void dup_bits_mode (int32 dup)
++{
++DUP_BITS *b = &dup_bits[dup];
++uint32 sel = TXCSR_GETMAISEL (dup_txcsr[dup]);
++
++if ((sel == 0) || dup_kmc[dup]) {                       /* user mode: whole messages */
++    if (b->active) {
++        dup_txcsr[dup] &= ~TXCSR_M_TXACT;
++        dup_bits_rxclear (dup);
++        dup_bits_reset (dup);
++        }
++    return;
++    }
++if (!b->active) {
++    sim_cancel (dup_units+dup);
++    dup_rcvpkinoff[dup] = dup_rcvpkbytes[dup] = 0;
++    dup_xmtpkoffset[dup] = 0;
++    memset (b, 0, sizeof (*b));
++    dup_bits_rxclear (dup);
++    dup_txcsr[dup] &= ~TXCSR_M_TXACT;
++    b->active = 1;
++    }
++dup_bits_endata (dup);
++if (sel == 3) {                                         /* internal: the program's clock */
++    sim_cancel (dup_units+dup);
++    b->timer = 0;
++    dup_bits_clock (dup, (dup_txcsr[dup] & TXCSR_M_MAISSCLK) ? 1 : 0);
++    }
++else if (!sim_is_active (dup_units+dup))
++    sim_activate (dup_units+dup, DUP_HALF_BIT);
++}
++
++/* The free-running clock of the board */
++
++static void dup_bits_svc (int32 dup)
++{
++DUP_BITS *b = &dup_bits[dup];
++uint32 sel = TXCSR_GETMAISEL (dup_txcsr[dup]);
++
++b->timer ^= 1;
++if ((sel == 1) || dup_desc.ldsc[dup].loopback_connector) /* external: only with the H325 */
++    dup_bits_clock (dup, b->timer);
++sim_activate (dup_units+dup, (sel == 1) ? DUP_HALF_BIT : DUP_HALF_BIT / 2);
++}
++
++/* What the program reads: the bits that maintenance modes add */
++
++static uint16 dup_bits_txcsr (int32 dup)
++{
++DUP_BITS *b = &dup_bits[dup];
++
++if (b->active && (TXCSR_GETMAISEL (dup_txcsr[dup]) == 3) &&
++    (b->txdat || (dup_txcsr[dup] & TXCSR_M_MAIDATA)))
++    return dup_txcsr[dup] | TXCSR_M_TXMNTOUT;
++return dup_txcsr[dup];
++}
++
++static uint16 dup_bits_txdbuf (int32 dup)
++{
++DUP_BITS *b = &dup_bits[dup];
++t_bool dec = (dup_parcsr[dup] & PARCSR_M_DECMODE) != 0;
++uint16 data = dup_txdbuf[dup];
++
++if (!b->active)
++    return data;
++if (TXCSR_GETMAISEL (dup_txcsr[dup]) != 3)
++    return data | (b->timer ? TXDBUF_M_MAINTT : 0);
++/* input of the CRC registers: data XOR bit 15 (SDLC: a CRC 1 is low) */
++if (((b->txsr ^ (b->txcrc >> 15) ^ (dec ? 0 : 1)) & 1))
++    data |= TXDBUF_M_TCRCTIN;
++if ((((dec ? b->r1bc : b->rxsr) ^ (b->rxcrc >> 15) ^ (dec ? 0 : 1)) & 1))
++    data |= TXDBUF_M_RCRCTIN;
++return data;
++}
++
+ /* Register names for Debug tracing */
+ static const char *dup_rd_regs[] =
+     {"RXCSR ", "RXDBUF", "TXCSR ", "TXDBUF" };
+@@ -793,8 +1262,14 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+     case 00:                                            /* RXCSR */
+         dup_get_modem (dup);
+         *data = dup_rxcsr[dup];
+-        if (UNIBUS)
++        if (UNIBUS) {
+             dup_rxcsr[dup] &= ~(RXCSR_M_DSCHNG|RXCSR_M_BDATSET);
++            /* The read holds the receiver's interrupt request off for a
++               moment: a character still waiting requests again (EK-DUP11-MM
++               4.2.1.8, CZDPC test 33) */
++            if ((dup_rxcsr[dup] & (RXCSR_M_RXDONE|RXCSR_M_RXIE)) == (RXCSR_M_RXDONE|RXCSR_M_RXIE))
++                dup_set_rxint (dup);
++            }
+         else
+             dup_rxcsr[dup] &= ~(RXCSR_M_DPV_DSCHNG);
+         break;
+@@ -802,18 +1277,27 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+     case 01:                                            /* RXDBUF */
+         *data = dup_rxdbuf[dup];
+         dup_rxcsr[dup] &= ~RXCSR_M_RXDONE;
+-        if (!UNIBUS)
++        if (UNIBUS) {                                   /* its request ends with it */
++            if (!((dup_rxcsr[dup] & RXCSR_M_DSCHNG) && (dup_rxcsr[dup] & RXCSR_M_DSCIE)))
++                dup_clr_rxint (dup);
++            }
++        else
+             dup_rxcsr[dup] &= ~RXCSR_M_DPV_RSTARY;
++        if (dup_bits[dup].active) {
++            if (dup_rxdbuf[dup] & RXDBUF_M_RABRT)
++                dup_rxdbuf[dup] &= ~(RXDBUF_M_RABRT | ((dup_rxdbuf[dup] & RXDBUF_M_RXOVR) ? 0 : RXDBUF_M_RXERR));
++            break;
++            }
+         if (dup_rxcsr[dup] & RXCSR_M_RXACT)
+             sim_activate (dup_units+dup, dup_wait[dup]);
+         break;
+ 
+     case 02:                                            /* TXCSR */
+-        *data = dup_txcsr[dup];
++        *data = dup_bits_txcsr (dup);
+         break;
+ 
+     case 03:                                            /* TXDBUF */
+-        *data = dup_txdbuf[dup];
++        *data = dup_bits_txdbuf (dup);
+         break;
+     }
+ 
+@@ -859,6 +1343,7 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+             if ((dup_rxcsr[dup] & RXCSR_M_RTS) &&           /* Upward transition of RTS */
+                 (!(orig_val & RXCSR_M_RTS)) &&              /* while receiver is enabled and */
+                 (dup_rxcsr[dup] & RXCSR_M_RCVEN) &&         /* not stripping sync characters */
++                (!dup_bits[dup].active) &&
+                 (!(dup_rxcsr[dup] & RXCSR_M_STRSYN)) ) {    /* Receive a SYNC character */
+                 dup_rxcsr[dup] |= RXCSR_M_RXDONE;
+                 dup_rxdbuf[dup] &= ~RXDBUF_M_RXDBUF;
+@@ -876,12 +1361,17 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+         }
+         if ((dup_rxcsr[dup] & RXCSR_M_RCVEN) && 
+             (!(orig_val & RXCSR_M_RCVEN))) {            /* Upward transition of receiver enable */
+-            dup_rcv_byte (dup);                         /* start any pending receive */
++            if (!dup_bits[dup].active)
++                dup_rcv_byte (dup);                     /* start any pending receive */
+             }
+         if ((!(dup_rxcsr[dup] & RXCSR_M_RCVEN)) && 
+             (orig_val & RXCSR_M_RCVEN)) {               /* Downward transition of receiver enable */
+             dup_rxdbuf[dup] &= ~RXDBUF_M_RXDBUF;
+             dup_rxcsr[dup] &= ~(RXCSR_M_RXACT|RXCSR_M_RXDONE);    /* also clear RXDONE per DUP11 spec. */
++            if (dup_bits[dup].active) {
++                dup_rxdbuf[dup] = 0;
++                dup_bits_rxclear (dup);
++                }
+             if ((dup_rcvpkinoff[dup] != 0) || 
+                 (dup_rcvpkbytes[dup] != 0))
+                 dup_rcvpkinoff[dup] = dup_rcvpkbytes[dup] = 0;
+@@ -911,24 +1401,14 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+                 tmxr_set_line_loopback (&dup_desc.ldsc[dup], FALSE);
+                 break;
+             }
+-            if (TXCSR_GETMAISEL(dup_txcsr[dup]) != TXCSR_GETMAISEL(orig_val)) { /* Maint Select Changed */
+-                switch (TXCSR_GETMAISEL(dup_txcsr[dup])) {
+-                case 0:  /* User/Normal Mode */
+-                    tmxr_set_line_loopback (&dup_desc.ldsc[dup], FALSE);
+-                    break;
+-                case 1:  /* External Loopback Mode */
+-                case 2:  /* Internal Loopback Mode */
+-                    tmxr_set_line_loopback (&dup_desc.ldsc[dup], TRUE);
+-                    break;
+-                case 3:  /* System Test Mode */
+-                    break;
+-                }
+-            }
+             if ((dup_txcsr[dup] & TXCSR_M_TXACT) &&  
+                 (!(orig_val & TXCSR_M_TXACT))    && 
+                 (orig_val & TXCSR_M_TXDONE)) {
+                 dup_txcsr[dup] &= ~TXCSR_M_TXDONE;
+             }
++            if (dup_bits[dup].active || TXCSR_GETMAISEL (dup_txcsr[dup]))
++                dup_bits_mode (dup);                    /* maintenance modes: bit by bit */
++            else
+             if ((!(dup_txcsr[dup] & TXCSR_M_SEND)) && 
+                 (orig_val & TXCSR_M_SEND)) {
+                 dup_txcsr[dup] &= ~TXCSR_M_TXACT;
+@@ -972,6 +1452,11 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+             dup_txdbuf[dup] |= (data & TXDBUF_WRITEABLE);
+             dup_txcsr[dup] &= ~TXCSR_M_TXDONE;
+             dup_clr_txint (dup);  /* clear any pending interrupts */
++            if (dup_bits[dup].active) {
++                if (data & TXDBUF_M_TSOM)
++                    dup_txcsr[dup] &= ~TXCSR_M_TXDLAT;
++                }
++            else
+             if (dup_txcsr[dup] & TXCSR_M_SEND) {
+                 dup_txcsr[dup] |= TXCSR_M_TXACT;
+                 sim_activate (dup_units+dup, dup_wait[dup]);
+@@ -1040,7 +1525,20 @@ if (UNIBUS) {
+                                   ((modem_bits & TMXR_MDM_DCD) ? RXCSR_M_DCD : 0));
+     else
+         new_rxcsr_b_modem_bits = 0;
+-    dup_rxcsr[dup] &= ~(RXCSR_A_MODEM_BITS | RXCSR_B_MODEM_BITS);
++    if (lp->loopback_connector && (dup_W5[dup] || dup_W6[dup])) {
++        /* the H325 also returns the secondary channel (SEC TX to SEC RX) */
++        int32 sec = (dup_rxcsr[dup] & RXCSR_M_SECXMT) ? RXCSR_M_SECRCV : 0;
++
++        if (dup_W6[dup]) {
++            old_rxcsr_b_modem_bits |= dup_rxcsr[dup] & RXCSR_M_SECRCV;
++            new_rxcsr_b_modem_bits |= sec;
++            }
++        if (dup_W5[dup]) {
++            old_rxcsr_a_modem_bits |= dup_rxcsr[dup] & RXCSR_M_SECRCV;
++            new_rxcsr_a_modem_bits |= sec;
++            }
++        }
++    dup_rxcsr[dup] &= ~(RXCSR_A_MODEM_BITS | RXCSR_B_MODEM_BITS | RXCSR_M_SECRCV);
+     dup_rxcsr[dup] |= new_rxcsr_a_modem_bits | new_rxcsr_b_modem_bits;
+     if (old_rxcsr_a_modem_bits != new_rxcsr_a_modem_bits) {
+         dup_rxcsr[dup] |= RXCSR_M_DSCHNG;
+@@ -1456,6 +1954,10 @@ TMLN *lp = &dup_desc.ldsc[dup];
+ t_bool txdone;
+ 
+ sim_debug(DBG_TRC, DUPDPTR, "dup_svc(dup=%d)\n", dup);
++if (dup_bits[dup].active) {                             /* a maintenance mode of the DUP11 */
++    dup_bits_svc (dup);
++    return SCPE_OK;
++    }
+ if (UNIBUS) {
+     txdone = !(dup_txcsr[dup] & TXCSR_M_TXDONE);
+     charmode = (dup_parcsr[dup] & PARCSR_M_DECMODE);
+@@ -1542,7 +2044,7 @@ for (dup=active=attached=0; dup < dup_desc.lines; dup++) {
+         sim_debug(DBG_PKT, DUPDPTR, "dup_poll_svc(dup=%d) - Packet Transmission of remaining %d bytes restarting...\n", dup, tmxr_tpqln (lp));
+         dup_svc (&dup_units[dup]);              /* Flush pending output */
+         }
+-    if (!(dup_rxcsr[dup] & RXCSR_M_RXACT)) {
++    if (!(dup_rxcsr[dup] & RXCSR_M_RXACT) && !dup_bits[dup].active) {
+         const uint8 *buf;
+         uint16 size;
+         t_stat r;
+@@ -1674,14 +2176,19 @@ static t_stat dup_clear (int32 dup, t_bool flag)
+ {
+ sim_debug(DBG_TRC, DUPDPTR, "dup_clear(dup=%d,flag=%d)\n", dup, flag);
+ 
++dup_bits_reset (dup);
+ dup_rxdbuf[dup] = 0;                                    /* silo empty */
+ dup_txdbuf[dup] = 0;
+ dup_parcsr[dup] = 0;                                    /* no params */
+ dup_txcsr[dup] = ((UNIBUS) ? TXCSR_M_TXDONE : TXCSR_M_DPV_TBEMPTY);    /* clear CSR */
+ dup_wait[dup] = DUP_WAIT;                               /* initial/default byte delay */
+ if (flag) {                                             /* INIT? clr all */
++    dup_set_modem (dup, 0);                             /* push change out to line */
+     dup_rxcsr[dup] = 0;
+-    dup_set_modem (dup, dup_rxcsr[dup]);                /* push change out to line */
++    if (dup_units[dup].flags & UNIT_ATT) {
++        dup_get_modem (dup);                            /* no change flags left over */
++        dup_rxcsr[dup] &= ~(RXCSR_M_DSCHNG | (UNIBUS ? RXCSR_M_BDATSET : 0));
++        }
+     }
+ else                                                    /* W3 removed: keep the modem */
+     dup_rxcsr[dup] &= (RXCSR_M_DTR|RXCSR_M_RTS|RXCSR_M_SECXMT); /* control bits (known issue 134) */
+
+From 50f56ad8c6cf406e711c08b9121e41909e286466 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 22:18:48 +0100
+Subject: [PATCH 6/8] DPV11: maintenance mode and loopback connector work bit
+ by bit; DEC's diagnostic CVDPV passes (known issue 273)
+
+---
+ PDP11/pdp11_dup.c | 591 +++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 585 insertions(+), 6 deletions(-)
+
+diff --git a/PDP11/pdp11_dup.c b/PDP11/pdp11_dup.c
+index e8770df8..2a4df373 100644
+--- a/PDP11/pdp11_dup.c
++++ b/PDP11/pdp11_dup.c
+@@ -107,6 +107,7 @@ static t_bool dup_W5[DUP_LINES];
+ static t_bool dup_W6[DUP_LINES];
+ static t_bool dup_kmc[DUP_LINES];                       /* being used by a kmc or other internal simulator device */
+ static uint32 dup_rxi = 0;                                     /* rcv interrupts */
++static uint32 dpv_dsci = 0;                                    /* DPV11: receive interrupt for a modem change */
+ static uint32 dup_txi = 0;                                     /* xmt interrupts */
+ static uint32 dup_wait[DUP_LINES];                             /* rcv/xmt byte delay */
+ static uint32 dup_speed[DUP_LINES];                            /* line speed (bits/sec) */
+@@ -1226,6 +1227,549 @@ if ((((dec ? b->r1bc : b->rxsr) ^ (b->rxcrc >> 15) ^ (dec ? 0 : 1)) & 1))
+ return data;
+ }
+ 
++/* DPV11: maintenance mode and loopback connector, bit by bit
++
++   The DPV11 does its serial work in a USYNRT chip (SMC's COM 5025).  In
++   maintenance mode (PCSCR bit 3) the chip hears itself; with a loopback
++   connector (H3259 or H3260) the whole board does, clocked by its own
++   null modem clock.  There this model of the chip works: bit-oriented
++   protocols (flags, aborts, go-aheads, zero stuffing, secondary and all
++   parties address, characters of 1 to 8 bits, assembled bit count) and
++   character-oriented ones (SYNC characters of the board or the program,
++   strip SYNC, CRC or parity), after chapter 3 of EK-DPV11-TM.  DEC's
++   diagnostic CVDPV checks it. */
++
++#define DPV_BIT_TIME    60                              /* instructions */
++
++enum dpv_tx { DPV_TXIDLE, DPV_TXSYNC, DPV_TXDATA, DPV_TXCRC, DPV_TXSPACE, DPV_TXABORT, DPV_TXMARK };
++
++typedef struct {
++    uint32  active;                                     /* this model works */
++    /* transmitter */
++    uint32  tstate;                                     /* what is on the line */
++    uint32  tleft;                                      /* its bits left */
++    uint32  tsr;                                        /* shift register */
++    uint32  tones;                                      /* consecutive ones */
++    uint32  tcrc;
++    uint32  tparity;
++    uint32  tchars;                                     /* characters since the flag (BOP) */
++    uint32  tused;                                      /* TDSR's contents went out */
++    uint32  tlast;                                      /* TEOM came with this character */
++    uint32  tended;                                     /* TEOM done, CRC sent */
++    /* receiver */
++    uint32  ron;                                        /* synchronized */
++    uint32  rones;                                      /* consecutive ones */
++    uint32  rsync;                                      /* last bits, for flag and SYNC */
++    uint32  ra, racnt;                                  /* the last 8 bits: maybe a flag */
++    uint32  rb, rbcnt;                                  /* the last 16 bits: maybe the CRC */
++    uint32  rc, rccnt;                                  /* the character */
++    uint32  rcrc;
++    uint32  rchars;                                     /* characters of this message */
++    uint32  raddr;                                      /* still in the address field */
++    uint32  rctl;                                       /* control bytes to come */
++    uint32  rlast, rlcnt;                               /* COP with CRC: two characters wait */
++    uint32  rsfd;                                       /* SFD is on for one bit */
++    } DPV_BITS;
++
++static DPV_BITS dpv_bits[DUP_LINES];
++
++#define DPV_BOP(dup)    (!(dup_parcsr[dup] & PARCSR_M_DPV_PROTSEL))
++#define DPV_ERRSEL(dup) ((dup_parcsr[dup] & PARCSR_M_DPV_ERRDET) >> PARCSR_V_DPV_ERRDET)
++#define DPV_ISCRC(sel)  ((sel) < 4)                     /* CCITT ones, zeros, -, CRC-16 */
++#define DPV_ISVRC(sel)  (((sel) == 4) || ((sel) == 5))  /* odd, even parity */
++#define DPV_TLEN(dup)   (((dup_txcsr[dup] >> TXCSR_V_DPV_TXCHARSIZE) & 7) ? ((dup_txcsr[dup] >> TXCSR_V_DPV_TXCHARSIZE) & 7) : 8u)
++#define DPV_RLEN(dup)   (((dup_txcsr[dup] >> TXCSR_V_DPV_RXCHARSIZE) & 7) ? ((dup_txcsr[dup] >> TXCSR_V_DPV_RXCHARSIZE) & 7) : 8u)
++#define DPV_IDLE(dup)   (dup_parcsr[dup] & PARCSR_M_DPV_IDLEMODE)
++
++static uint32 dpv_crcinit (uint32 sel)
++{
++return (sel == 0) ? 0177777 : 0;
++}
++
++static void dpv_empty (int32 dup)                       /* TDSR is free */
++{
++if (dup_txcsr[dup] & TXCSR_M_DPV_TBEMPTY)
++    return;
++dpv_bits[dup].tused = 1;
++if (!(dup_txcsr[dup] & TXCSR_M_DPV_SEND) && (dpv_bits[dup].tstate != DPV_TXIDLE))
++    return;                                             /* TXENA is off: when all is sent */
++dup_txcsr[dup] |= TXCSR_M_DPV_TBEMPTY;
++if (dup_txcsr[dup] & TXCSR_M_DPV_TXIE)
++    dup_set_txint (dup);
++}
++
++/* A flag, go-ahead or SYNC character */
++
++static void dpv_txsync (int32 dup)
++{
++DPV_BITS *b = &dpv_bits[dup];
++uint32 sel = DPV_ERRSEL (dup);
++
++b->tstate = DPV_TXSYNC;
++b->tchars = 0;
++b->tparity = 0;
++b->tcrc = dpv_crcinit (sel);
++if (DPV_BOP (dup)) {
++    b->tsr = (dup_txdbuf[dup] & TXDBUF_M_DPV_GOAHEAD) ? 0376 : 0176;
++    b->tleft = 8;
++    }
++else {
++    b->tsr = (DPV_IDLE (dup) ? dup_txdbuf[dup] : dup_parcsr[dup]) & 0377;
++    b->tleft = DPV_TLEN (dup) + (DPV_ISVRC (sel) ? 1 : 0);
++    }
++}
++
++/* The transmitter's next character */
++
++static void dpv_txnext (int32 dup)
++{
++DPV_BITS *b = &dpv_bits[dup];
++t_bool bop = DPV_BOP (dup);
++uint32 sel = DPV_ERRSEL (dup);
++uint16 td = dup_txdbuf[dup];
++t_bool send = (dup_txcsr[dup] & TXCSR_M_DPV_SEND) != 0;
++t_bool fresh = !(dup_txcsr[dup] & TXCSR_M_DPV_TBEMPTY) && !b->tused;
++uint32 was = b->tstate;
++
++if (was == DPV_TXIDLE) {
++    if (!send || !(td & (TXDBUF_M_DPV_TSOM | (bop ? TXDBUF_M_DPV_TABRT : 0))))
++        return;
++    dup_txcsr[dup] |= TXCSR_M_DPV_TXACT;
++    b->tended = 0;
++    if ((td & TXDBUF_M_DPV_TSOM) && (td & TXDBUF_M_DPV_TEOM)) {
++        b->tstate = DPV_TXSPACE;                        /* 16 zeros */
++        b->tleft = 16;
++        dpv_empty (dup);
++        return;
++        }
++    }
++if (b->tlast) {                                         /* TEOM came with the character just */
++    b->tlast = 0;                                       /*   sent: the CRC, whatever TDSR has now */
++    b->tended = 1;
++    if (DPV_ISCRC (sel)) {
++        b->tstate = DPV_TXCRC;
++        b->tleft = 16;
++        return;
++        }
++    }
++if (td & TXDBUF_M_DPV_TSOM) {
++    dup_txdbuf[dup] &= ~TXDBUF_M_DPV_TERR;
++    if (send || fresh) {
++        b->tended = 0;
++        dpv_txsync (dup);
++        dpv_empty (dup);
++        return;
++        }
++    }
++else if (bop && (td & TXDBUF_M_DPV_TABRT) && (send || fresh)) {
++    if (DPV_IDLE (dup))
++        dpv_txsync (dup);
++    else {
++        b->tstate = DPV_TXABORT;
++        b->tleft = 8;
++        }
++    b->tended = 1;
++    dpv_empty (dup);
++    return;
++    }
++else if ((td & TXDBUF_M_DPV_TEOM) && !(fresh && !b->tended)) {
++    if (!b->tended) {
++        b->tended = 1;
++        if (DPV_ISCRC (sel)) {
++            b->tstate = DPV_TXCRC;
++            b->tleft = 16;
++            dpv_empty (dup);
++            return;
++            }
++        }
++    if (send || (bop && ((was == DPV_TXCRC) || (was == DPV_TXDATA)))) {
++        if (bop || !DPV_IDLE (dup))                     /* flags or SYNCs, or marks */
++            dpv_txsync (dup);
++        else {
++            b->tstate = DPV_TXMARK;
++            b->tleft = DPV_TLEN (dup);
++            }
++        dpv_empty (dup);
++        return;
++        }
++    }
++else if (fresh) {                                       /* data; with TEOM: the last character */
++    if (b->tended) {                                    /* a new message */
++        b->tended = 0;
++        b->tchars = 0;
++        b->tcrc = dpv_crcinit (sel);
++        }
++    b->tstate = DPV_TXDATA;
++    b->tlast = (td & TXDBUF_M_DPV_TEOM) != 0;
++    b->tsr = td & 0377;
++    b->tparity = 0;
++    b->tleft = (bop && (b->tchars < 2)) ? 8 : DPV_TLEN (dup) + ((!bop && DPV_ISVRC (sel)) ? 1 : 0);
++    b->tchars++;
++    dpv_empty (dup);
++    return;
++    }
++else if (send) {                                        /* nothing to send: underrun */
++    if (was == DPV_TXDATA)
++        dup_txdbuf[dup] |= TXDBUF_M_DPV_TERR;
++    b->tended = 1;
++    if (bop ? DPV_IDLE (dup) : !DPV_IDLE (dup))
++        dpv_txsync (dup);
++    else {
++        b->tstate = bop ? DPV_TXABORT : DPV_TXMARK;
++        b->tleft = bop ? 8 : DPV_TLEN (dup);
++        }
++    return;
++    }
++b->tstate = DPV_TXIDLE;
++b->tended = b->tlast = 0;
++dup_txcsr[dup] &= ~TXCSR_M_DPV_TXACT;
++dpv_empty (dup);
++}
++
++/* The next bit of the transmitter */
++
++static uint32 dpv_txbit (int32 dup)
++{
++DPV_BITS *b = &dpv_bits[dup];
++t_bool bop = DPV_BOP (dup);
++uint32 sel = DPV_ERRSEL (dup);
++uint32 bit;
++
++if (bop && (b->tones == 5) && ((b->tstate == DPV_TXDATA) || (b->tstate == DPV_TXCRC))) {
++    b->tones = 0;                                       /* stuffed zero */
++    return 0;
++    }
++if (b->tleft == 0)
++    dpv_txnext (dup);
++switch (b->tstate) {
++    default:
++    case DPV_TXIDLE:
++        b->tones = 0;
++        return 1;
++    case DPV_TXMARK:
++    case DPV_TXABORT:
++        b->tleft--;
++        b->tones = 0;
++        return 1;
++    case DPV_TXSPACE:
++        b->tleft--;
++        b->tones = 0;
++        return 0;
++    case DPV_TXSYNC:
++    case DPV_TXDATA:
++        if (!bop && DPV_ISVRC (sel) && (b->tleft == 1))
++            bit = (b->tparity ^ ((sel == 4) ? 1 : 0)) & 1;  /* parity bit */
++        else {
++            bit = b->tsr & 1;
++            b->tsr >>= 1;
++            b->tparity ^= bit;
++            if ((b->tstate == DPV_TXDATA) && DPV_ISCRC (sel))
++                b->tcrc = dup_bit_crc (b->tcrc, bit, sel == 3);
++            }
++        break;
++    case DPV_TXCRC:
++        bit = ((b->tcrc >> 15) ^ ((sel == 0) ? 1 : 0)) & 1;
++        b->tcrc = (b->tcrc << 1) & 0177777;
++        break;
++    }
++b->tleft--;
++b->tones = (bit && (b->tstate != DPV_TXSYNC)) ? b->tones + 1 : 0;
++return bit;
++}
++
++/* The receiver has a character or status for RDSR */
++
++static void dpv_store (int32 dup, uint32 data)
++{
++if ((dup_rxcsr[dup] & RXCSR_M_DPV_RXDONE))
++    data |= RXDBUF_M_DPV_RXOVR;
++dup_rxdbuf[dup] = (uint16)data;
++dup_rxcsr[dup] |= RXCSR_M_DPV_RXDONE | RXCSR_M_DPV_RXACT;
++if ((data & (RXDBUF_M_DPV_RENDMSG|RXDBUF_M_DPV_RXOVR|RXDBUF_M_DPV_RABRT)) ||
++    (!DPV_BOP (dup) && DPV_ISVRC (DPV_ERRSEL (dup)) && (data & RXDBUF_M_DPV_RCRCER)))
++    dup_rxcsr[dup] |= RXCSR_M_DPV_RSTARY;
++if (dup_rxcsr[dup] & RXCSR_M_DPV_RXIE)
++    dup_set_rxint (dup);
++}
++
++static void dpv_rxhunt (int32 dup)
++{
++DPV_BITS *b = &dpv_bits[dup];
++
++b->ron = b->racnt = b->rbcnt = b->rccnt = b->rchars = b->rlcnt = 0;
++b->ra = b->rb = b->rc = 0;
++}
++
++static void dpv_rxclear (int32 dup)                     /* RXENA off, reset */
++{
++DPV_BITS *b = &dpv_bits[dup];
++
++dpv_rxhunt (dup);
++b->rones = 0;
++b->rsync = DPV_BOP (dup) ? 0177777 : 0;
++b->rsfd = 0;
++dup_rxcsr[dup] &= ~(RXCSR_M_DPV_RXACT | RXCSR_M_DPV_DETSYN | RXCSR_M_DPV_RSTARY | RXCSR_M_DPV_RXDONE);
++}
++
++/* Bit-oriented: a data bit has passed the flag and CRC delays */
++
++static uint32 dpv_rxlen (int32 dup)                     /* bits of the current character */
++{
++DPV_BITS *b = &dpv_bits[dup];
++
++return (b->raddr || b->rctl) ? 8 : DPV_RLEN (dup);      /* address and control: 8 bits */
++}
++
++static t_bool dpv_rxchar (int32 dup, uint32 status)     /* FALSE: not for this station */
++{
++DPV_BITS *b = &dpv_bits[dup];
++uint32 data = b->rc;
++
++b->rc = b->rccnt = 0;
++if (b->rchars++ == 0) {
++    t_bool apa = (dup_parcsr[dup] & PARCSR_M_DPV_APA) != 0;
++    t_bool sec = (dup_parcsr[dup] & PARCSR_M_DPV_SECMODE) != 0;
++
++    if ((apa || sec) && !(apa && (data == 0377)) &&
++        !(sec && (data == (dup_parcsr[dup] & 0377u)))) {
++        dpv_rxhunt (dup);
++        return FALSE;
++        }
++    status |= RXDBUF_M_DPV_RSTRMSG;
++    }
++if (b->raddr) {
++    if (!((dup_txcsr[dup] & TXCSR_M_DPV_EXTADDR) && !(data & 1)))
++        b->raddr = 0;
++    }
++else if (b->rctl)
++    b->rctl--;
++dpv_store (dup, data | status);
++return TRUE;
++}
++
++static void dpv_rxcbit (int32 dup, uint32 bit)
++{
++DPV_BITS *b = &dpv_bits[dup];
++
++if ((b->rccnt == dpv_rxlen (dup)) && !dpv_rxchar (dup, 0))
++    return;
++b->rc |= bit << b->rccnt;
++b->rccnt++;
++}
++
++static void dpv_rxbbit (int32 dup, uint32 bit)
++{
++DPV_BITS *b = &dpv_bits[dup];
++uint32 sel = DPV_ERRSEL (dup);
++
++if (!DPV_ISCRC (sel)) {
++    dpv_rxcbit (dup, bit);
++    return;
++    }
++b->rcrc = dup_bit_crc (b->rcrc, bit, sel == 3);
++if (b->rbcnt == 16) {
++    uint32 old = b->rb & 1;
++
++    b->rb = (b->rb >> 1) | (bit << 15);
++    dpv_rxcbit (dup, old);
++    }
++else
++    b->rb |= bit << b->rbcnt++;
++}
++
++static void dpv_rxstart (int32 dup)                     /* after a flag */
++{
++DPV_BITS *b = &dpv_bits[dup];
++
++dpv_rxhunt (dup);
++b->ron = 1;
++b->raddr = 1;
++b->rctl = (dup_txcsr[dup] & TXCSR_M_DPV_EXTCONT) ? 2 : 1;
++b->rcrc = dpv_crcinit (DPV_ERRSEL (dup));
++}
++
++static void dpv_rxbop (int32 dup, uint32 bit)
++{
++DPV_BITS *b = &dpv_bits[dup];
++t_bool loop = (dup_parcsr[dup] & PARCSR_M_DPV_STRSYN) != 0;
++t_bool flag, goahead, abrt;
++
++b->rsync = ((b->rsync << 1) | bit) & 0177777;
++flag = ((b->rsync & 0377) == 0176);
++goahead = loop && ((b->rsync & 0377) == 0177);
++abrt = !goahead && ((b->rsync & 0177) == 0177);
++if (flag || goahead) {
++    b->rsfd = 1;
++    dup_rxcsr[dup] |= RXCSR_M_DPV_DETSYN;
++    if (b->ron) {
++        uint32 sel = DPV_ERRSEL (dup);
++
++        while (b->racnt > 7) {                          /* all but the 7 bits of the flag */
++            uint32 old = b->ra & 1;
++
++            b->ra >>= 1;
++            b->racnt--;
++            dpv_rxbbit (dup, old);
++            }
++        if (b->ron && b->rccnt && (b->rchars || (b->rccnt == 8))) {
++            uint32 status = RXDBUF_M_DPV_RENDMSG;
++
++            if (b->rccnt != dpv_rxlen (dup))
++                status |= b->rccnt << RXDBUF_V_DPV_ABC;
++            if (DPV_ISCRC (sel) && (b->rcrc != ((sel == 0) ? CRC_SDLC_OK : 0u)))
++                status |= RXDBUF_M_DPV_RCRCER;
++            if (goahead)
++                status |= RXDBUF_M_DPV_RABRT;
++            dpv_rxchar (dup, status);
++            }
++        dup_rxcsr[dup] &= ~RXCSR_M_DPV_RXACT;
++        }
++    dpv_rxstart (dup);
++    b->rones = 0;
++    return;
++    }
++if (abrt) {
++    if (b->ron && (dup_rxcsr[dup] & RXCSR_M_DPV_RXACT)) {
++        dpv_store (dup, RXDBUF_M_DPV_RABRT | RXDBUF_M_DPV_RENDMSG);
++        dup_rxcsr[dup] &= ~RXCSR_M_DPV_RXACT;
++        }
++    dpv_rxhunt (dup);
++    return;
++    }
++if (!b->ron)
++    return;
++if (((b->rsync & 077) == 076))                          /* stuffed zero */
++    return;
++if (b->racnt == 8) {
++    uint32 old = b->ra & 1;
++
++    b->ra = (b->ra >> 1) | (bit << 7);
++    dpv_rxbbit (dup, old);
++    }
++else
++    b->ra |= bit << b->racnt++;
++}
++
++/* Character-oriented */
++
++static void dpv_rxcop (int32 dup, uint32 bit)
++{
++DPV_BITS *b = &dpv_bits[dup];
++uint32 sel = DPV_ERRSEL (dup);
++uint32 len = DPV_RLEN (dup), mask = (1u << len) - 1, sync = dup_parcsr[dup] & mask;
++uint32 tot = len + (DPV_ISVRC (sel) ? 1 : 0);
++uint32 data, status = 0;
++
++if (b->ron == 0) {                                      /* the first SYNC, bit by bit */
++    b->rc = (b->rc >> 1) | (bit << (tot - 1));
++    if (b->rccnt < tot)
++        b->rccnt++;
++    if ((b->rccnt == tot) && ((b->rc & mask) == sync)) {
++        b->ron = 1;
++        b->rc = b->rccnt = 0;
++        b->rsfd = 1;
++        dup_rxcsr[dup] |= RXCSR_M_DPV_DETSYN;
++        }
++    return;
++    }
++if ((b->ron == 3) && DPV_ISCRC (sel))
++    b->rcrc = dup_bit_crc (b->rcrc, bit, sel == 3);
++b->rc |= bit << b->rccnt;
++if (++b->rccnt < tot)
++    return;
++data = b->rc & mask;
++if (DPV_ISVRC (sel)) {
++    uint32 p, x;
++
++    for (p = 0, x = b->rc; x; x >>= 1)
++        p ^= x & 1;
++    if (p != ((sel == 4) ? 1u : 0u))
++        status = RXDBUF_M_DPV_RCRCER;
++    }
++if (data == sync) {
++    b->rsfd = 1;
++    dup_rxcsr[dup] |= RXCSR_M_DPV_DETSYN;
++    }
++if (b->ron == 1) {                                      /* the second SYNC */
++    if (data != sync) {
++        dpv_rxhunt (dup);
++        return;
++        }
++    b->ron = 2;
++    b->rc = b->rccnt = b->rlcnt = 0;
++    b->rcrc = dpv_crcinit (sel);
++    return;
++    }
++if (b->ron == 2) {
++    if ((data == sync) && (dup_parcsr[dup] & PARCSR_M_DPV_STRSYN)) {
++        b->rc = b->rccnt = 0;
++        return;
++        }
++    b->ron = 3;
++    if (DPV_ISCRC (sel)) {                              /* the first character's bits */
++        uint32 i;
++
++        for (i = 0; i < len; i++)
++            b->rcrc = dup_bit_crc (b->rcrc, (data >> i) & 1, sel == 3);
++        }
++    }
++b->rc = b->rccnt = 0;
++if (DPV_ISCRC (sel)) {                                  /* the CRC is 2 characters ahead */
++    if (b->rlcnt < 2) {
++        b->rlast |= data << (8 * b->rlcnt);
++        if (b->rlcnt++ == 0)
++            b->rlast = data;
++        return;
++        }
++    status = (b->rcrc == 0) ? RXDBUF_M_DPV_RCRCER : 0;
++    dpv_store (dup, (b->rlast & 0377) | status);
++    b->rlast = (b->rlast >> 8) | (data << 8);
++    }
++else
++    dpv_store (dup, data | status);
++}
++
++/* The mode may have changed */
++
++static void dpv_bits_mode (int32 dup)
++{
++DPV_BITS *b = &dpv_bits[dup];
++uint32 active = (dup_txcsr[dup] & TXCSR_M_DPV_MAINT) || dup_desc.ldsc[dup].loopback_connector;
++
++if (active != b->active) {
++    sim_cancel (dup_units+dup);
++    memset (b, 0, sizeof (*b));
++    b->active = active;
++    dup_rcvpkinoff[dup] = dup_rcvpkbytes[dup] = 0;
++    dup_xmtpkoffset[dup] = 0;
++    dup_txcsr[dup] &= ~TXCSR_M_DPV_TXACT;
++    dpv_rxclear (dup);
++    }
++if (b->active && !sim_is_active (dup_units+dup) &&
++    ((dup_txcsr[dup] & TXCSR_M_DPV_SEND) || (dup_txcsr[dup] & TXCSR_M_DPV_TXACT)))
++    sim_activate (dup_units+dup, DPV_BIT_TIME);
++}
++
++/* One bit time */
++
++static void dpv_bits_svc (int32 dup)
++{
++DPV_BITS *b = &dpv_bits[dup];
++uint32 bit = dpv_txbit (dup);
++
++if (b->rsfd) {
++    b->rsfd = 0;
++    dup_rxcsr[dup] &= ~RXCSR_M_DPV_DETSYN;
++    }
++if (dup_rxcsr[dup] & RXCSR_M_DPV_RCVEN) {
++    if (DPV_BOP (dup))
++        dpv_rxbop (dup, bit);
++    else
++        dpv_rxcop (dup, bit);
++    }
++sim_activate (dup_units+dup, DPV_BIT_TIME);
++}
++
+ /* Register names for Debug tracing */
+ static const char *dup_rd_regs[] =
+     {"RXCSR ", "RXDBUF", "TXCSR ", "TXDBUF" };
+@@ -1281,8 +1825,15 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+             if (!((dup_rxcsr[dup] & RXCSR_M_DSCHNG) && (dup_rxcsr[dup] & RXCSR_M_DSCIE)))
+                 dup_clr_rxint (dup);
+             }
+-        else
++        else {
+             dup_rxcsr[dup] &= ~RXCSR_M_DPV_RSTARY;
++            if (dpv_bits[dup].active) {
++                dup_rxdbuf[dup] = 0;
++                if (!(dpv_dsci & (1u << dup)))          /* its request ends, a modem change's does not */
++                    dup_clr_rxint (dup);
++                break;
++                }
++            }
+         if (dup_bits[dup].active) {
+             if (dup_rxdbuf[dup] & RXDBUF_M_RABRT)
+                 dup_rxdbuf[dup] &= ~(RXDBUF_M_RABRT | ((dup_rxdbuf[dup] & RXDBUF_M_RXOVR) ? 0 : RXDBUF_M_RXERR));
+@@ -1294,6 +1845,8 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+ 
+     case 02:                                            /* TXCSR */
+         *data = dup_bits_txcsr (dup);
++        if (!UNIBUS && dup_desc.ldsc[dup].loopback_connector && (dup_rxcsr[dup] & RXCSR_M_DPV_SFRL))
++            *data |= TXCSR_M_DPV_SQTM;                  /* H3259/H3260: remote loop to test mode */
+         break;
+ 
+     case 03:                                            /* TXDBUF */
+@@ -1361,7 +1914,7 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+         }
+         if ((dup_rxcsr[dup] & RXCSR_M_RCVEN) && 
+             (!(orig_val & RXCSR_M_RCVEN))) {            /* Upward transition of receiver enable */
+-            if (!dup_bits[dup].active)
++            if (!dup_bits[dup].active && !dpv_bits[dup].active)
+                 dup_rcv_byte (dup);                     /* start any pending receive */
+             }
+         if ((!(dup_rxcsr[dup] & RXCSR_M_RCVEN)) && 
+@@ -1372,6 +1925,10 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+                 dup_rxdbuf[dup] = 0;
+                 dup_bits_rxclear (dup);
+                 }
++            if (dpv_bits[dup].active) {
++                dup_rxdbuf[dup] = 0;
++                dpv_rxclear (dup);
++                }
+             if ((dup_rcvpkinoff[dup] != 0) || 
+                 (dup_rcvpkbytes[dup] != 0))
+                 dup_rcvpkinoff[dup] = dup_rcvpkbytes[dup] = 0;
+@@ -1430,8 +1987,10 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+                 tmxr_set_line_loopback (&dup_desc.ldsc[dup], FALSE);
+                 break;
+             }
+-            if ((dup_txcsr[dup] & TXCSR_M_DPV_MAINT) ^ (orig_val & TXCSR_M_DPV_MAINT))   /* maint mode change */
+-                tmxr_set_line_loopback (&dup_desc.ldsc[dup], dup_txcsr[dup] & TXCSR_M_DPV_MAINT );
++            dpv_bits_mode (dup);                        /* maintenance mode or connector */
++            if (dpv_bits[dup].active)
++                ;
++            else
+             if ((!(dup_txcsr[dup] & TXCSR_M_DPV_SEND)) && 
+                 (orig_val & TXCSR_M_DPV_SEND)) {
+                 dup_txcsr[dup] &= ~TXCSR_M_DPV_TXACT;
+@@ -1466,6 +2025,13 @@ switch ((PA >> 1) & 03) {                               /* case on PA<2:1> */
+             dup_txdbuf[dup] |= (data & TXDBUF_DPV_WRITEABLE);
+             dup_txcsr[dup] &= ~TXCSR_M_DPV_TBEMPTY;
+             dup_clr_txint (dup);  /* clear any pending interrupts */
++            if (dpv_bits[dup].active) {
++                if (data & TXDBUF_M_DPV_TSOM)
++                    dup_txdbuf[dup] &= ~TXDBUF_M_DPV_TERR;
++                dpv_bits[dup].tused = 0;
++                dpv_bits_mode (dup);
++                }
++            else
+             if (dup_txcsr[dup] & TXCSR_M_DPV_SEND) {
+                 dup_txcsr[dup] |= TXCSR_M_DPV_TXACT;
+                 sim_activate (dup_units+dup, dup_wait[dup]);
+@@ -1565,6 +2131,8 @@ if (UNIBUS) {
+                               ((modem_bits & TMXR_MDM_CTS) ? RXCSR_M_DPV_CTS : 0) |
+                               ((modem_bits & TMXR_MDM_DSR) ? RXCSR_M_DPV_DSR : 0) |
+                               ((modem_bits & TMXR_MDM_DCD) ? RXCSR_M_DCD : 0));
++    if (lp->loopback_connector && (dup_rxcsr[dup] & RXCSR_M_DPV_LL))
++        new_rxcsr_a_modem_bits |= RXCSR_M_DPV_DSR;      /* H3259/H3260: local loop to data mode */
+     dup_rxcsr[dup] &= ~(RXCSR_DPV_MODEM_BITS);
+     dup_rxcsr[dup] |= new_rxcsr_a_modem_bits;
+     if (old_rxcsr_a_modem_bits != new_rxcsr_a_modem_bits) {
+@@ -1579,8 +2147,10 @@ if (UNIBUS) {
+         dup_modem_change_callback[dup](dup);
+     if ((dup_rxcsr[dup] & RXCSR_M_DPV_DSCHNG) &&
+         ((dup_rxcsr[dup] & RXCSR_M_DPV_DSCHNG) != (old_rxcsr & RXCSR_M_DPV_DSCHNG)) &&
+-        (dup_rxcsr[dup] & RXCSR_M_DPV_DSCIE))
++        ((dup_rxcsr[dup] & (RXCSR_M_DPV_DSCIE|RXCSR_M_DPV_RXIE)) == (RXCSR_M_DPV_DSCIE|RXCSR_M_DPV_RXIE))) {     /* the DPV11 needs both enables */
++        dpv_dsci |= 1u << dup;
+         dup_set_rxint (dup);
++        }
+ }
+ return SCPE_OK;
+ }
+@@ -1954,6 +2524,10 @@ TMLN *lp = &dup_desc.ldsc[dup];
+ t_bool txdone;
+ 
+ sim_debug(DBG_TRC, DUPDPTR, "dup_svc(dup=%d)\n", dup);
++if (dpv_bits[dup].active) {                             /* a DPV11 that hears itself */
++    dpv_bits_svc (dup);
++    return SCPE_OK;
++    }
+ if (dup_bits[dup].active) {                             /* a maintenance mode of the DUP11 */
+     dup_bits_svc (dup);
+     return SCPE_OK;
+@@ -2044,7 +2618,7 @@ for (dup=active=attached=0; dup < dup_desc.lines; dup++) {
+         sim_debug(DBG_PKT, DUPDPTR, "dup_poll_svc(dup=%d) - Packet Transmission of remaining %d bytes restarting...\n", dup, tmxr_tpqln (lp));
+         dup_svc (&dup_units[dup]);              /* Flush pending output */
+         }
+-    if (!(dup_rxcsr[dup] & RXCSR_M_RXACT) && !dup_bits[dup].active) {
++    if (!(dup_rxcsr[dup] & RXCSR_M_RXACT) && !dup_bits[dup].active && !dpv_bits[dup].active) {
+         const uint8 *buf;
+         uint16 size;
+         t_stat r;
+@@ -2133,6 +2707,7 @@ for (dup = 0; dup < dup_desc.lines; dup++) {            /* find 1st mux */
+     if (dup_rxi & (1 << dup)) {
+         sim_debug(DBG_INT, DUPDPTR, "dup_rxinta(dup=%d)\n", dup);
+         dup_clr_rxint (dup);                            /* clear intr */
++        dpv_dsci &= ~(1u << dup);
+         return (dup_dib.vec + (dup * 010));             /* return vector */
+         }
+     }
+@@ -2177,6 +2752,10 @@ static t_stat dup_clear (int32 dup, t_bool flag)
+ sim_debug(DBG_TRC, DUPDPTR, "dup_clear(dup=%d,flag=%d)\n", dup, flag);
+ 
+ dup_bits_reset (dup);
++dpv_dsci &= ~(1u << dup);
++if (dpv_bits[dup].active)
++    sim_cancel (dup_units+dup);
++memset (&dpv_bits[dup], 0, sizeof (dpv_bits[dup]));
+ dup_rxdbuf[dup] = 0;                                    /* silo empty */
+ dup_txdbuf[dup] = 0;
+ dup_parcsr[dup] = 0;                                    /* no params */
+
+From 59b1bd5e06409a8f9bb69800475dd37fe0bb1168 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 22:19:13 +0100
+Subject: [PATCH 7/8] DUP11/DPV11, DMC, KMC11: help, history, SAVE/RESTORE
+
+---
+ PDP11/pdp11_dmc.c |   5 ++
+ PDP11/pdp11_dup.c | 140 ++++++++++++++++++++++++++--------------------
+ PDP11/pdp11_kmc.c |   2 +
+ 3 files changed, 86 insertions(+), 61 deletions(-)
+
+diff --git a/PDP11/pdp11_dmc.c b/PDP11/pdp11_dmc.c
+index ce2de079..849b7e6d 100644
+--- a/PDP11/pdp11_dmc.c
++++ b/PDP11/pdp11_dmc.c
+@@ -40,6 +40,11 @@
+                   BOOTOFFSET, PASSWORD, CORRUPTION), as the DUP and DU show
+                   theirs; the DMC's SHOW name CORRUPTION (was CORRUPT, while
+                   SET takes CORRUPTION); no stray line ends (known issue 154)
++  29-Dec-26  Ulli DMP11/DMV11: DEC's CZDMT passes (known issues 266-270):
++                  several responses in a row, half/full duplex in a second
++                  mode definition, interface diagnostic of the DMP11,
++                  control messages without a receive buffer, station and
++                  polling state in the tributary status.
+   29-Dec-26  Ulli DMC11/DMR11: DEC's CZDMI (DMR11) and CZDMH (DMC11) pass (known
+                   issues 260-265): base table in memory (error counters,
+                   shut down), Resume, procedure errors, thresholds, DMR mode,
+diff --git a/PDP11/pdp11_dup.c b/PDP11/pdp11_dup.c
+index 2a4df373..3d6c6587 100644
+--- a/PDP11/pdp11_dup.c
++++ b/PDP11/pdp11_dup.c
+@@ -36,6 +36,11 @@
+    characters both initially and between DDCMP packets.
+ 
+    15-May-13    MP      Initial implementation
++   29-Dec-26    Ulli    DUP11 maintenance modes and DPV11 maintenance mode and
++                        loopback connector work bit by bit, SDLC, DEC mode and
++                        BISYNC-like protocols included; DEC's diagnostics
++                        CZDPB-CZDPE and CVDPV pass (known issues 272, 273).
++                        A device reset drops DTR and RTS on the line, too
+    01-Dec-26    Ulli    HELP Attach: ATTACH %U LOOPBACK (loopback test
+                         connector), which a device reset or the maintenance
+                         modes no longer remove (sim_tmxr; known issues 148, 151)
+@@ -583,6 +588,71 @@ static UNIT dup_poll_unit_template = {
+ 
+ static UNIT dup_units[DUP_LINES+1];    /* One unit per line and a polling unit */
+ 
++/* State of the DUP11's maintenance modes (see dup_bits_... below) */
++
++typedef struct {
++    uint32  active;                                     /* a maintenance mode is on */
++    uint32  clock;                                      /* level of the clock */
++    uint32  timer;                                      /* free-running clock (TXDBUF bit 11) */
++    /* transmitter: "bit sync buffer", clocked at the end of a character */
++    uint32  ssom;                                       /* TSOM, synchronized */
++    uint32  sflg;                                       /* a flag or SYNC character goes out */
++    uint32  scrc;                                       /* the CRC goes out */
++    uint32  space;                                      /* 16 zeros go out */
++    uint32  sabort;                                     /* an abort (DEC mode: marks) goes out */
++    uint32  sentxac;                                    /* transmitter works */
++    uint32  smark;                                      /* DEC mode: marks after the CRC */
++    uint32  skpseq;                                     /* TXDBUF was not loaded in time */
++    uint32  last;                                       /* the additional last flag */
++    uint32  tcsc;                                       /* bit counter, 15 = last bit */
++    uint32  t1bc;                                       /* consecutive ones sent */
++    uint32  txsr;                                       /* shift register */
++    uint32  txcrc;
++    uint32  txdat;                                      /* the bit on the line */
++    /* receiver */
++    uint32  enr1bc;                                     /* a zero was seen: count ones */
++    uint32  r1bc;                                       /* the last bits, 1s counter */
++    uint32  rxsr;                                       /* shift register */
++    uint32  rcsc;                                       /* bits of this character */
++    uint32  frm;                                        /* framed */
++    uint32  mesg;                                       /* message active */
++    uint32  rxcrc;
++    } DUP_BITS;
++
++static DUP_BITS dup_bits[DUP_LINES];
++
++/* State of the DPV11's model of its USYNRT chip (see dpv_... below) */
++
++typedef struct {
++    uint32  active;                                     /* this model works */
++    /* transmitter */
++    uint32  tstate;                                     /* what is on the line */
++    uint32  tleft;                                      /* its bits left */
++    uint32  tsr;                                        /* shift register */
++    uint32  tones;                                      /* consecutive ones */
++    uint32  tcrc;
++    uint32  tparity;
++    uint32  tchars;                                     /* characters since the flag (BOP) */
++    uint32  tused;                                      /* TDSR's contents went out */
++    uint32  tlast;                                      /* TEOM came with this character */
++    uint32  tended;                                     /* TEOM done, CRC sent */
++    /* receiver */
++    uint32  ron;                                        /* synchronized */
++    uint32  rones;                                      /* consecutive ones */
++    uint32  rsync;                                      /* last bits, for flag and SYNC */
++    uint32  ra, racnt;                                  /* the last 8 bits: maybe a flag */
++    uint32  rb, rbcnt;                                  /* the last 16 bits: maybe the CRC */
++    uint32  rc, rccnt;                                  /* the character */
++    uint32  rcrc;
++    uint32  rchars;                                     /* characters of this message */
++    uint32  raddr;                                      /* still in the address field */
++    uint32  rctl;                                       /* control bytes to come */
++    uint32  rlast, rlcnt;                               /* COP with CRC: two characters wait */
++    uint32  rsfd;                                       /* SFD is on for one bit */
++    } DPV_BITS;
++
++static DPV_BITS dpv_bits[DUP_LINES];
++
+ static REG dup_reg[] = {
+     { BRDATADF (RXCSR,          dup_rxcsr,  DEV_RDX, 16, DUP_LINES, "receive control/status register",  dup_rxcsr_bits) },
+     { BRDATADF (RXDBUF,        dup_rxdbuf,  DEV_RDX, 16, DUP_LINES, "receive data buffer",              dup_rxdbuf_bits) },
+@@ -602,6 +672,7 @@ static REG dup_reg[] = {
+     { BRDATAD  (TPSTART,   dup_xmtpkstart,  DEV_RDX, 32, DUP_LINES, "transmit digest packet start time") },
+     { BRDATAD  (RPINOFF,   dup_rcvpkinoff,  DEV_RDX, 16, DUP_LINES, "receive digest packet offset") },
+     { BRDATAD  (CORRUPT,   dup_corruption,  DEV_RDX, 32, DUP_LINES, "data corruption factor (0.1%)") },
++    { SAVEDATA (BITS,            dup_bits) },
+     { NULL }
+     };
+ 
+@@ -623,6 +694,7 @@ static REG dpv_reg[] = {
+     { BRDATAD  (TPSTART,   dup_xmtpkstart,  DEV_RDX, 32, DUP_LINES, "transmit digest packet start time") },
+     { BRDATAD  (RPINOFF,   dup_rcvpkinoff,  DEV_RDX, 16, DUP_LINES, "receive digest packet offset") },
+     { BRDATAD  (CORRUPT,   dup_corruption,  DEV_RDX, 32, DUP_LINES, "data corruption factor (0.1%)") },
++    { SAVEDATA (BITS,            dpv_bits) },
+     { NULL }
+     };
+ 
+@@ -785,37 +857,6 @@ DEVICE dpv_dev = {
+ 
+ #define DUP_HALF_BIT    50                              /* instructions, 5 kHz clock */
+ 
+-typedef struct {
+-    uint32  active;                                     /* a maintenance mode is on */
+-    uint32  clock;                                      /* level of the clock */
+-    uint32  timer;                                      /* free-running clock (TXDBUF bit 11) */
+-    /* transmitter: "bit sync buffer", clocked at the end of a character */
+-    uint32  ssom;                                       /* TSOM, synchronized */
+-    uint32  sflg;                                       /* a flag or SYNC character goes out */
+-    uint32  scrc;                                       /* the CRC goes out */
+-    uint32  space;                                      /* 16 zeros go out */
+-    uint32  sabort;                                     /* an abort (DEC mode: marks) goes out */
+-    uint32  sentxac;                                    /* transmitter works */
+-    uint32  smark;                                      /* DEC mode: marks after the CRC */
+-    uint32  skpseq;                                     /* TXDBUF was not loaded in time */
+-    uint32  last;                                       /* the additional last flag */
+-    uint32  tcsc;                                       /* bit counter, 15 = last bit */
+-    uint32  t1bc;                                       /* consecutive ones sent */
+-    uint32  txsr;                                       /* shift register */
+-    uint32  txcrc;
+-    uint32  txdat;                                      /* the bit on the line */
+-    /* receiver */
+-    uint32  enr1bc;                                     /* a zero was seen: count ones */
+-    uint32  r1bc;                                       /* the last bits, 1s counter */
+-    uint32  rxsr;                                       /* shift register */
+-    uint32  rcsc;                                       /* bits of this character */
+-    uint32  frm;                                        /* framed */
+-    uint32  mesg;                                       /* message active */
+-    uint32  rxcrc;
+-    } DUP_BITS;
+-
+-static DUP_BITS dup_bits[DUP_LINES];
+-
+ #define CRC_DEC     0x8005                              /* CRC-16 */
+ #define CRC_SDLC    0x1021                              /* CRC-CCITT */
+ #define CRC_SDLC_OK 016417                              /* receiver's CRC after a good frame */
+@@ -1243,36 +1284,6 @@ return data;
+ 
+ enum dpv_tx { DPV_TXIDLE, DPV_TXSYNC, DPV_TXDATA, DPV_TXCRC, DPV_TXSPACE, DPV_TXABORT, DPV_TXMARK };
+ 
+-typedef struct {
+-    uint32  active;                                     /* this model works */
+-    /* transmitter */
+-    uint32  tstate;                                     /* what is on the line */
+-    uint32  tleft;                                      /* its bits left */
+-    uint32  tsr;                                        /* shift register */
+-    uint32  tones;                                      /* consecutive ones */
+-    uint32  tcrc;
+-    uint32  tparity;
+-    uint32  tchars;                                     /* characters since the flag (BOP) */
+-    uint32  tused;                                      /* TDSR's contents went out */
+-    uint32  tlast;                                      /* TEOM came with this character */
+-    uint32  tended;                                     /* TEOM done, CRC sent */
+-    /* receiver */
+-    uint32  ron;                                        /* synchronized */
+-    uint32  rones;                                      /* consecutive ones */
+-    uint32  rsync;                                      /* last bits, for flag and SYNC */
+-    uint32  ra, racnt;                                  /* the last 8 bits: maybe a flag */
+-    uint32  rb, rbcnt;                                  /* the last 16 bits: maybe the CRC */
+-    uint32  rc, rccnt;                                  /* the character */
+-    uint32  rcrc;
+-    uint32  rchars;                                     /* characters of this message */
+-    uint32  raddr;                                      /* still in the address field */
+-    uint32  rctl;                                       /* control bytes to come */
+-    uint32  rlast, rlcnt;                               /* COP with CRC: two characters wait */
+-    uint32  rsfd;                                       /* SFD is on for one bit */
+-    } DPV_BITS;
+-
+-static DPV_BITS dpv_bits[DUP_LINES];
+-
+ #define DPV_BOP(dup)    (!(dup_parcsr[dup] & PARCSR_M_DPV_PROTSEL))
+ #define DPV_ERRSEL(dup) ((dup_parcsr[dup] & PARCSR_M_DPV_ERRDET) >> PARCSR_V_DPV_ERRDET)
+ #define DPV_ISCRC(sel)  ((sel) < 4)                     /* CCITT ones, zeros, -, CRC-16 */
+@@ -3299,6 +3310,13 @@ const char helpString[] =
+     " carrier).  The connector stays until DETACH, also through a device\n"
+     " reset and the board's maintenance modes (TXCSR bits 12-11).\n"
+     "\n"
++    " Where the board hears itself, it works bit by bit as the hardware\n"
++    " does, with bit-oriented protocols, too: in the DUP11's internal,\n"
++    " system test and (with the connector only) external maintenance modes,\n"
++    " in the DPV11's maintenance mode, and on a DPV11 with the connector\n"
++    " (DEC's H3259 or H3260).  DEC's diagnostics CZDPB to CZDPE and CVDPV\n"
++    " run there.\n"
++    "\n"
+     " Communicate via the synchronous DDCMP framer interface \"ifname\", \n"
+     " and framer mode \"mode\" -- one of INTEGRAL, RS232_DTE, or\n"
+     " RS232_DCE.  The \"speed\" argument is the bit rate for the line.\n"
+diff --git a/PDP11/pdp11_kmc.c b/PDP11/pdp11_kmc.c
+index 54fcf7ab..16626508 100644
+--- a/PDP11/pdp11_kmc.c
++++ b/PDP11/pdp11_kmc.c
+@@ -17,6 +17,8 @@
+ 
+   Modification history:
+ 
++  29-Dec-26  Ulli A byte write to SEL4 or SEL6 changes that byte only (CZKCC
++                 test 26; known issue 271).
+   29-Nov-26  Ulli The DIB's vector count is per KMC (2): the I/O library
+                  multiplies it by the number of KMCs (lnt/ulnt).  SET KDP
+                  DEVICES=n set it to 2n, so the conflict check, SHOW and the
+
+From cf03f5ef58dfbd44709af13a2dfe022b44ff7e8d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 23:02:15 +0100
+Subject: [PATCH 8/8] README: DEC's XXDP diagnostics (branch xxdp-fixes)
+
+---
+ README.md | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/README.md b/README.md
+index 44df679f..a485e807 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,4 @@
+-<!-- open-simh-extended/README.md  v42 (v42: SET PCL SPEED; v41: XPDRIVER and DECnet over the PCL11; v40: PCL11-B corrected with DEC's diagnostics; v39: branch pcl11: PCL11-B Parallel Communications Link; v38: branch dmc-unattached: a DMC11 that is not attached; v37: branch fload-message: FLOAD reports the bytes loaded; v36: branch uba-odd: Unibus DMA to odd addresses; v35: SET CPU VMB= on all VAXen whose BOOT starts VMB, branches io-abort (a cancelled disk or tape transfer) and vmb-option; v34: branch bad-block: the bad block table fills the whole last track; v33: Ulli's T10 on a 4-core host; v32: the multiprocessing paragraph brought up to date (step S9): hosts, interprocessor interrupts, breakpoints, user guide; v31: SET CPU MPIDLE for MP=TURNS; v30: MP=PROCESSES on the VAX 6600 too, the time window (MPWINDOW); v29: MP=PROCESSES on the VAX 8300 (VMS V4.7 multiprocessing) and with VMS V4.7 on the 8800; v28: MP=PROCESSES runs VMS V5.5 SMP on the VAX 6200-6500 too (with the FV64A), debug file per CPU process; v27: MP=PROCESSES runs VMS V5.5 SMP on the VAX 8800 family; v26: multiprocessor VAXen: SET CPU MP=PROCESSES (experimental, first steps), branch mp-processes; v25: vax6000: a DWMBA/DWMBB only with VAXBI devices, SET XBI DISABLED; v24: up to six DEMNAs (EX, EXB-EXF); v23: vax6000: DEMNA XMI Ethernet adapter (EX); v22: vax6000: tapes on the KDM70 (KDMT-KDMDT, TA81/TA90); v21: new simulator vax6000 (VAX 6200, 6300, 6400, 6500, 6600; FV64A vector processors; MS62A/MS65A memory; DWMBA/DWMBB with the VAXBI devices; KDM70; native console; VMS V5.5 SMP); shared SSC module; branches ssc-shared, vax6000; v20: SET CPU PRIMARY: another CPU of a VAX 8800/8820-8840 as the primary; v19: the two generations Nautilus and Polarstar, VAX 8810, 8820N/8810N; v18: VAX 8820/8830/8840 models of vax8800; v17: VAX 8800 with two NBIs and four VAXBIs; v16: new simulator vax8800 (VAX 8500/8550/8700/8800, two CPUs, NBI, VAXBI devices, console storage); branches bi-shared, vax8800; v15: VAX 8200/8300 battery-backed watch chip, no date prompt at every boot; branch ka820-toy; v14: VMS SHUTDOWN from the KDB50 no longer hangs at OPCCRASH (crash dump of physical page 0); branch rq-map0; v13: a saved KA820 EEPROM image (DEC's EBUCA EEPROM.IMA) attaches as it is, the console RCX50 as the diagnostics check it; v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
++<!-- open-simh-extended/README.md  v43 (v43: branch xxdp-fixes: DEC's XXDP diagnostics pass on the synchronous interfaces; v42: SET PCL SPEED; v41: XPDRIVER and DECnet over the PCL11; v40: PCL11-B corrected with DEC's diagnostics; v39: branch pcl11: PCL11-B Parallel Communications Link; v38: branch dmc-unattached: a DMC11 that is not attached; v37: branch fload-message: FLOAD reports the bytes loaded; v36: branch uba-odd: Unibus DMA to odd addresses; v35: SET CPU VMB= on all VAXen whose BOOT starts VMB, branches io-abort (a cancelled disk or tape transfer) and vmb-option; v34: branch bad-block: the bad block table fills the whole last track; v33: Ulli's T10 on a 4-core host; v32: the multiprocessing paragraph brought up to date (step S9): hosts, interprocessor interrupts, breakpoints, user guide; v31: SET CPU MPIDLE for MP=TURNS; v30: MP=PROCESSES on the VAX 6600 too, the time window (MPWINDOW); v29: MP=PROCESSES on the VAX 8300 (VMS V4.7 multiprocessing) and with VMS V4.7 on the 8800; v28: MP=PROCESSES runs VMS V5.5 SMP on the VAX 6200-6500 too (with the FV64A), debug file per CPU process; v27: MP=PROCESSES runs VMS V5.5 SMP on the VAX 8800 family; v26: multiprocessor VAXen: SET CPU MP=PROCESSES (experimental, first steps), branch mp-processes; v25: vax6000: a DWMBA/DWMBB only with VAXBI devices, SET XBI DISABLED; v24: up to six DEMNAs (EX, EXB-EXF); v23: vax6000: DEMNA XMI Ethernet adapter (EX); v22: vax6000: tapes on the KDM70 (KDMT-KDMDT, TA81/TA90); v21: new simulator vax6000 (VAX 6200, 6300, 6400, 6500, 6600; FV64A vector processors; MS62A/MS65A memory; DWMBA/DWMBB with the VAXBI devices; KDM70; native console; VMS V5.5 SMP); shared SSC module; branches ssc-shared, vax6000; v20: SET CPU PRIMARY: another CPU of a VAX 8800/8820-8840 as the primary; v19: the two generations Nautilus and Polarstar, VAX 8810, 8820N/8810N; v18: VAX 8820/8830/8840 models of vax8800; v17: VAX 8800 with two NBIs and four VAXBIs; v16: new simulator vax8800 (VAX 8500/8550/8700/8800, two CPUs, NBI, VAXBI devices, console storage); branches bi-shared, vax8800; v15: VAX 8200/8300 battery-backed watch chip, no date prompt at every boot; branch ka820-toy; v14: VMS SHUTDOWN from the KDB50 no longer hangs at OPCCRASH (crash dump of physical page 0); branch rq-map0; v13: a saved KA820 EEPROM image (DEC's EBUCA EEPROM.IMA) attaches as it is, the console RCX50 as the diagnostics check it; v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
+ # open-simh-extended
+ 
+ **A fork of [Open SIMH](https://github.com/open-simh/simh) with new devices and
+@@ -38,6 +38,11 @@ The work is by Ulli (vaxorcist), developed with Claude (Anthropic).
+   (exerciser, two and three simulators); DEC's driver XPDRIVER and DECnet run
+   over it on VMS V3.7. `SET PCL SPEED` limits it to the bandwidth
+   of the real bus.
++- **DEC's XXDP+ diagnostics** run without errors on the DU11, DUV11, DMC11,
++  DMR11, DUP11, DPV11, DMP11, DMV11 and PCL11, except for tests that need the
++  board's own ROM or microprocessor. The DUP11's maintenance modes and the DPV11's
++  maintenance mode work bit by bit, SDLC included; the DMC11 and DMR11 have their
++  base table in memory with the error counters, Resume, and their error messages.
+ - **Loopback test connectors** for DEC diagnostics and DECnet's LOOP CIRCUIT:
+   `ATTACH <unit> LOOPBACK` stays until DETACH (also through resets and the
+   board's maintenance modes), loops the modem leads like DEC's H325 (DU11:
+@@ -163,7 +168,7 @@ The work is by Ulli (vaxorcist), developed with Claude (Anthropic).
+ | Branch | Content |
+ |---|---|
+ | `integration` | everything below, together (default branch) |
+-| `dmv11-dmp11`, `dmf32`, `dmc-ultrix`, `vax8200-uba`, `rb730`, `sound`, `vax8300-mp`, `dmb32`, `kdb50`, `debna`, `klesib`, `dmb32-sync`, `realism`, `vaxbi-config`, `ka820-clock`, `dmb32-trib`, `ts-online`, `dmv-boot`, `rq-xtime`, `help-boot`, `dmp-dmr-boot`, `m9312-roms`, `deuna-boot`, `dmc-bootstrap`, `tmxr-peer`, `wait-interrupt`, `xq-boot`, `dup-boot`, `dmv-mp-boot`, `nopeer`, `listen-reuse`, `duv11`, `rsx-sync`, `loopback`, `help-show`, `ka820-vds`, `rq-map0`, `ka820-toy`, `bi-shared`, `vax8800`, `ssc-shared`, `vax6000`, `mp-processes`, `bad-block`, `io-abort`, `vmb-option`, `uba-odd`, `fload-message`, `dmc-unattached` | one topic each (`vax8800` builds on `bi-shared`, `vax6000` on `ssc-shared`, `mp-processes` on `integration`, `bad-block` on `mp-processes`) |
++| `dmv11-dmp11`, `dmf32`, `dmc-ultrix`, `vax8200-uba`, `rb730`, `sound`, `vax8300-mp`, `dmb32`, `kdb50`, `debna`, `klesib`, `dmb32-sync`, `realism`, `vaxbi-config`, `ka820-clock`, `dmb32-trib`, `ts-online`, `dmv-boot`, `rq-xtime`, `help-boot`, `dmp-dmr-boot`, `m9312-roms`, `deuna-boot`, `dmc-bootstrap`, `tmxr-peer`, `wait-interrupt`, `xq-boot`, `dup-boot`, `dmv-mp-boot`, `nopeer`, `listen-reuse`, `duv11`, `rsx-sync`, `loopback`, `help-show`, `ka820-vds`, `rq-map0`, `ka820-toy`, `bi-shared`, `vax8800`, `ssc-shared`, `vax6000`, `mp-processes`, `bad-block`, `io-abort`, `vmb-option`, `uba-odd`, `fload-message`, `dmc-unattached` | one topic each (`vax8800` builds on `bi-shared`, `vax6000` on `ssc-shared`, `mp-processes` on `integration`, `bad-block` on `mp-processes`, `xxdp-fixes` on `integration`) |
+ | `notes` | documentation, tools, test scripts and the same work as patch files |
+ | `master` | Open SIMH, unchanged |
+ 
