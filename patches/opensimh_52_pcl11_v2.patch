@@ -1,8 +1,8 @@
 From d70737a3b8c0a8431393e3923f6429389259ec77 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 28 Dec 2026 21:48:31 +0100
-Subject: [PATCH] PCL11-B Parallel Communications Link for the PDP-11 and the
- Unibus VAXen
+Subject: [PATCH 1/2] PCL11-B Parallel Communications Link for the PDP-11 and
+ the Unibus VAXen
 
 New device PCL (off by default), up to 4 units: transmitter, receiver and
 master section of the PCL11-B, NPR and program transfers, CRC, reject and
@@ -2937,6 +2937,290 @@ index 35bbd181..d130f8aa 100644
  void sim_init_sock (void);
  void sim_cleanup_sock (void);
  
+-- 
+2.43.0
+
+
+From bebab8408410dee3a7b242f08fd614c72292452b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 09:27:15 +0100
+Subject: [PATCH 2/2] PCL11-B: corrections found with DEC's own diagnostics
+ (XXDP CZPLBC0, CZPLAC0)
+
+- CRC: DEC's polynomial 1+X+X^8+X^15, the word added after the division
+- receiver: input not ready after 200 (octal) words, until the CRC
+- receiver with a full silo answers the first word with a null cycle; a
+  first null cycle is not an error; null cycle when the transmitter fails;
+  a bad last CRC is reported even while the silo holds words
+- REJ COM clears REJ; REJ within a message empties the silo at once
+- a word taken out of the transmitter's silo opens the channel; output not
+  ready when a CRC is due; CRC readable after an error
+- address silo circulates while the unit is master without AUT ADR
+- NPR starts within three instructions
+
+CZPLBC0 passes all three tests, CZPLAC0 (exerciser) runs without errors on
+two and on three simulators.
+---
+ PDP11/pdp11_pcl.c | 94 ++++++++++++++++++++++++++++++-----------------
+ 1 file changed, 60 insertions(+), 34 deletions(-)
+
+diff --git a/PDP11/pdp11_pcl.c b/PDP11/pdp11_pcl.c
+index 7f22937a..e5783e7e 100644
+--- a/PDP11/pdp11_pcl.c
++++ b/PDP11/pdp11_pcl.c
+@@ -54,11 +54,7 @@
+      each transmitter, are not modelled (a transmitter that is not in the
+      silo's list gets no timeslice, as on the real bus);
+    - the receiver sets SUC TXF with the acknowledgement of the last CRC, not
+-     one timeslice later;
+-   - the CRC character is computed least significant bit first (the manual
+-     gives the polynomial, X^16+X^15+X^2+1, but not the bit order);
+-   - removing a word from the transmitter's silo with RD SILO does not set
+-     CHN OPN (on the board it does, as a side effect).
++     one timeslice later.
+ */
+ 
+ #if defined (VM_VAX)                                    /* VAX version */
+@@ -278,6 +274,7 @@ static int32 pcl_tmmr[PCL_MAXU];                        /* master section */
+ static uint8 pcl_asil[PCL_MAXU * PCL_SILO];
+ static int32 pcl_arp[PCL_MAXU];
+ static int32 pcl_an[PCL_MAXU];
++static int32 pcl_acir[PCL_MAXU];                        /* address silo circulating */
+ static int32 pcl_epoch[PCL_MAXU];
+ static int32 pcl_rcr[PCL_MAXU];                         /* receiver */
+ static int32 pcl_rsr[PCL_MAXU];
+@@ -376,6 +373,7 @@ static REG pcl_reg[] = {
+     { BRDATAD (ASILO,   pcl_asil, DEV_RDX, 5, PCL_MAXU * PCL_SILO, "address silo") },
+     { BRDATAD (ASILOP,  pcl_arp,  10, 7, PCL_MAXU, "address silo output position") },
+     { BRDATAD (ASILON,  pcl_an,   10, 7, PCL_MAXU, "addresses in the address silo") },
++    { BRDATAD (ACIRC,   pcl_acir, 2, 1, PCL_MAXU, "address silo: output ready at the last read") },
+     { BRDATAD (TCNT,    pcl_tcnt, 10, 8, PCL_MAXU, "words sent since the last CRC character") },
+     { BRDATAD (TCHN,    pcl_tchn, 2, 1, PCL_MAXU, "transmitter channel open") },
+     { BRDATAD (TBCB,    pcl_tbcb, 2, 1, PCL_MAXU, "TSBC loaded and not overflowed") },
+@@ -457,23 +455,25 @@ DEVICE pcl_dev = {
+     &pcl_description
+     };
+ 
+-/* CRC-16 of a 16 bit word, least significant bit first */
++/* CRC character: the old one goes through 16 steps of the division, most
++   significant bit first, then the word is added.  Polynomial and order are
++   derived from the table of 64 words and CRCs in DEC's stand-alone diagnostic
++   (CZPLBC0, errors 121 and 262), which agrees with nothing else. */
+ 
+ static int32 pcl_crc (int32 crc, int32 data)
+ {
+ int32 i;
+ 
+-crc = crc ^ (data & 0177777);
+ for (i = 0; i < 16; i++)
+-    crc = (crc & 1) ? ((crc >> 1) ^ 0120001) : (crc >> 1);
+-return crc;
++    crc = ((crc << 1) & 0177777) ^ ((crc & 0100000) ? 01006 : 0);
++return crc ^ (data & 0177777);
+ }
+ 
+-/* Run the unit soon */
++/* Run the unit soon: DEC's diagnostic wants an NPR within three instructions */
+ 
+ static void pcl_kick (int32 u)
+ {
+-sim_activate_abs (&pcl_unit[u], 10);
++sim_activate_abs (&pcl_unit[u], 2);
+ }
+ 
+ /* Time outs: restarted by every word transferred, off when not busy.  The
+@@ -715,7 +715,10 @@ while ((pcl_tcr[u] & TCR_NPR) && pcl_tbcb[u] && (pcl_tn[u] < PCL_SILO) &&
+     }
+ }
+ 
+-/* Receiver data silo and NPR: silo to memory */
++/* Receiver data silo and NPR: silo to memory.  After 200 (octal) words the
++   receiver expects a CRC character: the input is not ready for a word. */
++
++#define PCL_RXRDY(u)    ((pcl_rn[u] < PCL_SILO) && (pcl_rcnt[u] < PCL_BLOCK))
+ 
+ static void pcl_rx_push (int32 u, int32 data)
+ {
+@@ -807,7 +810,8 @@ pcl_tsr[u] |= bits;
+ if (bits & SR_SUCTXF)
+     pcl_tsr[u] &= ~(SR_RSPA | SR_RSPB);
+ pcl_tcr[u] &= ~(TCR_STTXM | TCR_SNDWD);
+-pcl_tcrc[u] = pcl_tcnt[u] = pcl_thd[u] = pcl_tcrd[u] = 0;
++if (bits & SR_SUCTXF)                                   /* (after an error it can be read) */
++    pcl_tcrc[u] = pcl_tcnt[u] = pcl_thd[u] = pcl_tcrd[u] = 0;
+ pcl_timer (u, PCL_UTMRT, FALSE);
+ sim_debug (DBG_TDM, &pcl_dev, "PCL%d: transmitter channel closed, TSR=%06o\n", u, pcl_tsr[u]);
+ pcl_irq (u);
+@@ -819,6 +823,8 @@ pcl_rsr[u] = (pcl_rsr[u] & ~RSR_CHNOPN) | bits;
+ if (bits & SR_SUCTXF)
+     pcl_rsr[u] &= ~(SR_RSPA | SR_RSPB);
+ pcl_rcr[u] &= ~(RCR_RCVDAT | RCR_RCVWD);
++if (bits & RSR_REJCOM)
++    pcl_rcr[u] &= ~RCR_REJ;
+ pcl_rtrn[u] = pcl_rfrz[u] = pcl_rdat[u] = 0;
+ pcl_rcrc[u] = pcl_rcnt[u] = 0;
+ pcl_timer (u, PCL_UTMRR, FALSE);
+@@ -839,20 +845,14 @@ for (i = 0; i < n; i++) {
+     int32 kind = sl[i].kind;
+ 
+     if (!(pcl_rsr[u] & RSR_CHNOPN)) {                   /* no channel */
+-        if (kind == RSPA_OFF)                           /* nobody is sending */
++        if (kind != RSPA_DATA)                          /* only a word opens it */
+             return RSPB_OFF;
+         if (!(pcl_rcr[u] & RCR_RCVWD) || (pcl_rsr[u] & SR_ERRS))
+             return RSPB_OFF;                            /* not set up to open one */
+         pcl_rcr[u] = (pcl_rcr[u] & ~(037 << RCR_V_IB)) | (from << RCR_V_IB);
+         pcl_rcrc[u] = pcl_rcnt[u] = 0;
+-        if (kind != RSPA_DATA) {                        /* not a word: failed to open */
+-            pcl_rsr[u] = (pcl_rsr[u] & ~(SR_RSPA | SR_RSPB)) |
+-                SL_RSPA (kind) | (RSPB_NULL << SR_V_RSPB);
+-            pcl_rx_close (u, SR_TXMERR);
+-            return RSPB_NULL;
+-            }
+-        if (pcl_rn[u] >= PCL_SILO)
+-            return RSPB_OFF;
++        if (!PCL_RXRDY (u))                             /* no room: null cycle, the */
++            return RSPB_NULL;                           /* transmitter takes it as error */
+         pcl_rsr[u] |= RSR_CHNOPN;
+         pcl_rdat[u] = pcl_rtrn[u] = pcl_rfrz[u] = 0;
+         sim_debug (DBG_TDM, &pcl_dev, "PCL%d: receiver channel open with %d\n", u, from);
+@@ -875,7 +875,7 @@ for (i = 0; i < n; i++) {
+             }
+         *flags = RF_TRUNC;                              /* truncate */
+         pcl_rtrn[u] = 1;
+-        pcl_rn[u] = pcl_rrp[u] = 0;
++        pcl_rn[u] = pcl_rrp[u] = pcl_rcrc[u] = pcl_rcnt[u] = 0;
+         pcl_timer (u, PCL_UTMRR, TRUE);
+         sim_debug (DBG_TDM, &pcl_dev, "PCL%d: receiver truncates\n", u);
+         pcl_irq (u);
+@@ -884,7 +884,7 @@ for (i = 0; i < n; i++) {
+     switch (kind) {
+ 
+     case RSPA_OFF:                                      /* transmitter has an error */
+-        pcl_rsr[u] &= ~SR_RSPA;
++        pcl_rsr[u] = (pcl_rsr[u] & ~(SR_RSPA | SR_RSPB)) | (RSPB_NULL << SR_V_RSPB);
+         pcl_rx_close (u, SR_TXMERR);
+         return RSPB_NULL;
+ 
+@@ -903,20 +903,19 @@ for (i = 0; i < n; i++) {
+ 
+     case RSPA_LAST:                                     /* wait until the silo is empty */
+         pcl_rx_npr (u);
+-        if (pcl_rn[u]) {
+-            rspb = RSPB_NULL;
++        if (pcl_rn[u] && (pcl_rcrc[u] == sl[i].data)) {
++            rspb = RSPB_NULL;                           /* (a bad CRC does not wait) */
+             break;
+             }
+                                                         /* fall through */
+     case SL_BLKCRC:
+-        pcl_rcrc[u] = pcl_crc (pcl_rcrc[u], sl[i].data);
+-        if (pcl_rcrc[u]) {                              /* must be 0 now */
++        if (pcl_rcrc[u] != sl[i].data) {
+             pcl_rsr[u] = (pcl_rsr[u] & ~(SR_RSPA | SR_RSPB)) |
+                 SL_RSPA (kind) | (RSPB_CHECK << SR_V_RSPB);
+             pcl_rx_close (u, SR_TXMERR);
+             return RSPB_CHECK;
+             }
+-        pcl_rcnt[u] = 0;
++        pcl_rcrc[u] = pcl_rcnt[u] = 0;
+         rspb = RSPB_ACK;
+         if (kind == RSPA_LAST) {
+             *nack = i + 1;
+@@ -1311,7 +1310,8 @@ if (!pcl_master_active (u, &mask)) {
+ if (!(mask & (1u << pcl_adr[u])))                       /* never gets a timeslice */
+     return FALSE;
+ if (n == 0) {                                           /* null cycle */
+-    if ((now - lk->nulls) < PCL_NULL_MS)
++    if ((TCR_GETDC (pcl_tcr[u]) != pcl_adr[u]) &&       /* not too many datagrams */
++        ((now - lk->nulls) < PCL_NULL_MS))
+         return FALSE;
+     lk->nulls = now;
+     lk->sl[0].kind = RSPA_NULL;
+@@ -1412,7 +1412,7 @@ if (u >= (int32) PCL_NLINES)
+ switch (r) {
+ 
+ case R_TCR:
+-    *data = pcl_tcr[u] | (pcl_tn[u] ? TCR_DTORDY : 0);
++    *data = pcl_tcr[u] | ((pcl_tn[u] && !pcl_tcrd[u]) ? TCR_DTORDY : 0);
+     break;
+ 
+ case R_TSR:
+@@ -1423,8 +1423,15 @@ case R_TSR:
+ case R_TSDB:
+     if (pcl_tn[u])
+         *data = pcl_tsil[(u * PCL_SILO) + pcl_trp[u]];
+-    if ((access == READ) && (pcl_tcr[u] & TCR_RDSILO) && !pcl_twt[u])
++    if ((access == READ) && (pcl_tcr[u] & TCR_RDSILO) && !pcl_twt[u] &&
++        pcl_tn[u] && !pcl_tcrd[u]) {
+         pcl_tx_pop (u);
++        if (!pcl_tchn[u]) {                             /* a word leaving the silo opens */
++            pcl_tchn[u] = 1;                            /* the channel, whatever the cause */
++            pcl_timer (u, PCL_UTMRT, TRUE);
++            }
++        pcl_kick (u);
++        }
+     break;
+ 
+ case R_TSBC:
+@@ -1440,6 +1447,17 @@ case R_TMMR:
+             (pcl_tchn[u] ? TMMR_CHNOPN : 0) |
+             ((pcl_an[u] < PCL_SILO) ? TMMR_AIPRDY : 0) |
+             (pcl_an[u] ? (TMMR_AOPRDY | pcl_asil[(u * PCL_SILO) + pcl_arp[u]]) : 0);
++    if ((access == READ) && pcl_an[u] &&
++        ((pcl_tmmr[u] & (TMMR_AUTADR | TMMR_MASTER)) == TMMR_MASTER)) {
++        int32 a = u * PCL_SILO;                         /* the silo circulates: between two */
++                                                        /* addresses the output is not ready */
++        if ((pcl_acir[u] = !pcl_acir[u]) == 0)
++            *data &= ~TMMR_AOPRDY;
++        else {
++            pcl_asil[a + ((pcl_arp[u] + pcl_an[u]) % PCL_SILO)] = pcl_asil[a + pcl_arp[u]];
++            pcl_arp[u] = (pcl_arp[u] + 1) % PCL_SILO;
++            }
++        }
+     if ((access == READ) && !(PA & 1) && pcl_an[u] &&
+         (pcl_tcr[u] & TCR_RDSILO) && (pcl_tmmr[u] & TMMR_AUTADR)) {
+         pcl_arp[u] = (pcl_arp[u] + 1) % PCL_SILO;
+@@ -1452,7 +1470,7 @@ case R_TSCRC:
+     break;
+ 
+ case R_RCR:
+-    *data = pcl_rcr[u] | ((pcl_rn[u] < PCL_SILO) ? RCR_DTIRDY : 0);
++    *data = pcl_rcr[u] | (PCL_RXRDY (u) ? RCR_DTIRDY : 0);
+     break;
+ 
+ case R_RSR:
+@@ -1519,6 +1537,10 @@ case R_TCR:
+     if ((pcl_tcr[u] & ~old) & TCR_SNDWD) {              /* start of a word */
+         if (!(pcl_tcr[u] & TCR_RIB))
+             pcl_tsr[u] &= ~TSR_TBSBSY;                  /* (a new attempt) */
++        if (!pcl_tchn[u] && !pcl_twt[u]) {              /* a new message: new CRC */
++            pcl_tcrc[u] = pcl_tcnt[u] = pcl_thd[u] = pcl_tcrd[u] = 0;
++            pcl_tx_head (u);
++            }
+         pcl_timer (u, PCL_UTMRT, TRUE);
+         }
+     else if (!pcl_tchn[u] && !(pcl_tcr[u] & TCR_SNDWD))
+@@ -1601,6 +1623,10 @@ case R_RCR:
+     pcl_rcr[u] = (pcl_rcr[u] & ~mask) | (data & mask);
+     if ((pcl_rsr[u] & RSR_CHNOPN) && (pcl_rcr[u] & RCR_RCVDAT))
+         pcl_rdat[u] = 1;
++    if ((pcl_rsr[u] & RSR_CHNOPN) && (pcl_rcr[u] & RCR_REJ) && pcl_rdat[u])
++        pcl_rn[u] = pcl_rrp[u] = 0;                     /* truncate: the next timeslice empties */
++                                                        /* the silo; here it may take 1 ms, and */
++                                                        /* DTO RDY must not interrupt meanwhile */
+     pcl_irq (u);
+     pcl_kick (u);
+     break;
+@@ -1619,7 +1645,7 @@ case R_RSR:
+     break;
+ 
+ case R_RDDB:                                            /* maintenance: load the silo */
+-    if ((pcl_rcr[u] & RCR_LDSILO) && (pcl_rn[u] < PCL_SILO)) {
++    if ((pcl_rcr[u] & RCR_LDSILO) && PCL_RXRDY (u)) {
+         pcl_rx_push (u, data);
+         pcl_irq (u);
+         pcl_kick (u);
 -- 
 2.43.0
 

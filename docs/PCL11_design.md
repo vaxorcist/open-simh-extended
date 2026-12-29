@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/PCL11_design.md  v4, 2026-12-28 (v4: VAX PCL found on DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
+<!-- open-simh-extended/docs/PCL11_design.md  v5, 2026-12-29 (v5: DEC's diagnostics pass, CRC and other corrections, CD claim corrected; v4: product lists of DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
 # PCL11-B: design and state
 
 `PDP11/pdp11_pcl.c`, device `PCL`, branch `pcl11`, patch 52. PDP-11 (Unibus),
@@ -50,27 +50,45 @@ PEER settings are not kept by SAVE.
 New in `sim_sock.c`: `sim_udp_open`, `_resolve`, `_send`, `_recv` (IPv4), since
 SIMH's own datagram sockets have one fixed partner each.
 
-## 4. Assumptions and differences
+## 4. Details taken from DEC's diagnostics, and differences
 
-- CRC bit order: least significant bit first (the manual gives only the
-  polynomial). Visible in TSCRC and RDCRC only.
-- Bandwidth and the address silo's share of it are not modelled; an address
-  missing in the silo gets no timeslice at all.
-- SUC TXF comes with the acknowledgement of the last CRC.
-- BC OFL comes once per overflow: DEC's example clears it before setting REJ.
-- RD SILO does not set CHN OPN.
+- **CRC:** polynomial 1+X+X^8+X^15 (manual, page 44). In the 16 bit register:
+  16 steps with X^16+X^9+X^2+X, most significant bit first, then the word is
+  added. Derived from the 64 pairs in CZPLBC0 (errors 121, 262); no other
+  polynomial fits.
+- After 200 (octal) words the receiver's DTI RDY and the transmitter's DTO RDY
+  go off until the CRC character.
+- Only a word opens the receiver's channel. A null cycle before that gets no
+  answer; a full silo answers with a null cycle, which the transmitter
+  reports as TXM ERR.
+- Taking a word out of the transmitter's silo with RD SILO opens its channel.
+- Without AUT ADR the master's address silo circulates: AOP RDY goes on and off.
+- REJ with the channel open and RCV DAT set empties the silo at once; REJ COM
+  clears REJ. BC OFL comes once per overflow.
+
+Differences: bandwidth and the address silo's share of it are not modelled (an
+address missing in the silo gets no timeslice at all); SUC TXF comes with the
+acknowledgement of the last CRC.
 
 ## 5. Tests
 
-`tests/pcl11/pcl_test.py`: 17 tests, all PASS, on PDP-11/44 pairs, three PDP-11s,
-and VAX-11/780 with PDP-11; also with 20 % lost datagrams. VMS V3.0:
-SYSGEN AUTOCONFIGURE finds XPA0 and XPB0; CSRs and vectors agree.
+**DEC's diagnostics** from an XXDP+ RL02 disk (Ulli), `tests/pcl11/xxdp_pcl.py`:
 
-**Not tested:** any real driver. XPDRIVER is on none of the VMS disks at hand
-(V1.0, V1.5, V2.0, V3.0, V3.7, V4.7, V7.3, source CD); RSX PCL support and the
-diagnostics are not at hand either. PCL between two hosts and the Windows build
-are untested. On the 730, 750, 8200, 8600, 8800 and 6000 only the setup was
-checked, no transfer.
+| Program | Result |
+|---|---|
+| CZPLBC0, stand-alone: transmitter, receiver, loop | all pass repeatedly, no error |
+| CZPLAC0, exerciser, 2 simulators, 60 s | 1786 connections, "NO ERRORS TO REPORT" |
+| CZPLAC0, exerciser, 3 simulators, 40 s | 2001 connections, "NO ERRORS TO REPORT" |
+
+They measure time by counting instructions: use `SET THROTTLE 500/1`. Switch 09
+(`DEPOSIT SR 1000`) skips the transmitter test's scope loop.
+
+**Own tests**, `tests/pcl11/pcl_test.py`: 17, all PASS, on PDP-11/44 pairs,
+three PDP-11s, and VAX-11/780 with PDP-11. The first version also with 20 %
+lost datagrams. VMS V3.0: SYSGEN AUTOCONFIGURE finds XPA0 and XPB0.
+
+**Not tested:** any operating system driver; PCL between two hosts; the Windows
+build. On the 730, 750, 8200, 8600, 8800 and 6000 only the setup was checked.
 
 ## 6. DECnet-VAX
 
@@ -85,11 +103,11 @@ Missing: XPDRIVER.EXE, and for V3.0 a licence key.
 
 ## 7. Web search for XPDRIVER (2026-12-28)
 
-- **Found, not yet read:** DEC's software CDs on archive.org list the product.
-  VAX PCL V2.0: item vms-condist-1989-11, second disc (AG-PASMA-RE); VAX PCL
-  V1.2: item vms-ad-condist-1989-07, first disc (AG-NH36B-RE). Both 594 MB. The
-  kit's directory and its state on the discs are not checked. V2.0 needs VMS
-  V5.0; which VMS V1.2 needs is not known.
+- **DEC's CDs of 1989, not confirmed:** the product lists on two archive.org
+  pages name VAX PCL V2.0 (vms-condist-1989-11, disc AG-PASMA-RE) and V1.2
+  (vms-ad-condist-1989-07, disc AG-NH36B-RE). Ulli found no file with PCL in its
+  name on either disc except PCLOADER.COM (2026-12-29). A search of the
+  contents is still open.
 - No loose XPDRIVER.EXE found for any VMS version.
 - **It was a product of its own, not part of VMS:** "VAX-11 PCL Driver", SPD
   26.23.01 (AE-V630B-TE), kits QCS33 (730), QDS33 (750), QES33 (780, 782), with
@@ -105,8 +123,3 @@ Missing: XPDRIVER.EXE, and for V3.0 a licence key.
 - **NASA report** NTRS 19850017882 (S. C. Johnson) uses the driver: device
   `_XPA0:`, IO$_SETMODE with IO$M_CTRL and IO$M_STARTUP; it cites the driver's
   guide of January 1983. Appendix B has Pascal routines for the PCL11-B.
-- **DEC's PDP-11 diagnostics exist as files:** ZPLAC0.BIN (exerciser),
-  ZPLBC0.BIN (stand-alone) and XPLAB0.OBJ (DEC/X11) on the RL02K XXDP+ disk
-  listed at pcjs.org. Listings: bitsavers,
-  pdf/dec/pdp11/microfiche/Diagnostic_Program_Listings/Listings (CZPLA, CZPLB).
-  Not run yet, the disk could not be downloaded here.

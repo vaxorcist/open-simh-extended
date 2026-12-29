@@ -238,7 +238,7 @@ def address_silo():
     put(q,TXB,data(10)); q.delay(20); tx(q,1,TXB,10,0o160001); q.until(TXEND,TSR); q.log('t1',TSR)
     q.label('again'); q.mov(2,TCR); tx(q,1,TXB,10,0o160001); q.until(TXEND,TSR); q.op(0o105737,TSR); q.br(0o100000,'again'); q.log('t2',TSR); q.halt()
     (a,m),(b,_)=run([p,q],dump=[(RXB,10)])
-    bits(a['clr'],0o50000,0o100000,'TMMR cleared'); bits(a['sil'],0o140001,0o2,'TMMR loaded'); bits(a['off'],0o100000,0o10000,'TMMR'); bits(b['t1'],0o102000,0o200,'TSR'); bits(b['t2'],0o200,0o100000,'TSR'); eq(mem(m,RXB,10),data(10),'data')
+    bits(a['clr'],0o50000,0o100000,'TMMR cleared'); bits(a['sil'],0o140001,0o2,'TMMR loaded'); bits(a['off'],0,0o10000,'TMMR'); bits(b['t1'],0o102000,0o200,'TSR'); bits(b['t2'],0o200,0o100000,'TSR'); eq(mem(m,RXB,10),data(10),'data')
 
 @test
 def silos():
