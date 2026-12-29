@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/PCL11_design.md  v7, 2026-12-29 (v7: driver installed and tested on V4.7, table of versions; v6: DEC's driver VAX PCL V1.2 and DECnet work; v5: DEC's diagnostics pass, CRC and other corrections, CD claim corrected; v4: product lists of DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
+<!-- open-simh-extended/docs/PCL11_design.md  v8, 2026-12-29 (v8: IVP hangs with a wrong vector; v7: driver installed and tested on V4.7, table of versions; v6: DEC's driver VAX PCL V1.2 and DECnet work; v5: DEC's diagnostics pass, CRC and other corrections, CD claim corrected; v4: product lists of DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
 # PCL11-B: design and state
 
 `PDP11/pdp11_pcl.c`, device `PCL`, branch `pcl11`, patch 52. PDP-11 (Unibus),
@@ -127,6 +127,11 @@ A licence key is needed as for every line (V3.1 key: VMS V3.4 or later).
   (EXE$FORK 80008CC8 in V3.7, 8000A048 in V4.7). DEC: V2.0 does not run before V5.0.
 - VMSINSTAL asks for the interrupt vector (default 360): take the first one from
   `SHOW PCL` (hexadecimal there; E0 is 340 octal). AUTOCONFIGURE finds it itself.
+  **With a wrong vector the IVP hangs** after its last question, without
+  "Network connect complete" (Ulli, 29-Dec; reproduced). The files are in place by
+  then: reboot, AUTOCONFIGURE loads the driver with the right vector, and
+  XPTEST passes. SYSGEN `SHOW/CONFIGURATION` shows the vector in octal. Do not call
+  the XPSTARTUP.COM with the wrong vector.
 - **On VMS V3 the kit's KITINSTAL.COM does not run**, although it asks for V3.2 or
   later: the file type RELEASE_NOTES is too long, F$ELEMENT and the linker
   option IDENT= do not exist. `tests/pcl11/XPBUILD.COM` builds it instead.
