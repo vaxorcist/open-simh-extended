@@ -26,6 +26,9 @@
    Based on the original DZ11 simulator by Thord Nilson, as updated by
    Arthur Krewat.
 
+   29-Dec-26    Claude  The break flags of a new receive buffer are cleared (stale
+                        memory made the first characters breaks);
+                        tmxr_connect_line_loopback, tmxr_flush_line_loopback
    01-Dec-26    Claude  A line's loopback has two sources: the loopback
                         connector of ATTACH ...,Loopback and the device's own
                         maintenance loop (tmxr_set_line_loopback).  The line is
@@ -98,6 +101,8 @@
    tmxr_clear_line_port_speed_control - Declare that tmxr_set_config_line is not used for line
    tmxr_set_get_modem_bits -            set and/or get a line modem bits
    tmxr_set_line_loopback -             enable or disable loopback mode on a line
+   tmxr_connect_line_loopback -         connect a looped line now, not at the next poll
+   tmxr_flush_line_loopback -           drop the data that is on its way round
    tmxr_get_line_loopback -             returns the current loopback status of a line
    tmxr_set_line_halfduplex -           enable or disable halfduplex mode on a line
    tmxr_get_line_halfduplex -           returns the current halfduplex status of a line
@@ -2031,6 +2036,35 @@ lp->loopback_device = (enable_loopback != FALSE);
 return _tmxr_update_loopback (lp);
 }
 
+/* A looped line is "connected" at the next connection poll after DTR comes
+   on.  A device whose loop is inside the board does not have to wait for
+   that.  Returns TRUE if the line is connected now. */
+
+t_bool tmxr_connect_line_loopback (TMLN *lp)
+{
+if (lp->loopback && lp->ser_connect_pending) {
+    lp->ser_connect_pending = FALSE;
+    lp->conn = TRUE;
+    }
+return (lp->conn != FALSE);
+}
+
+/* Drop everything that is on its way round a looped line, partly received
+   packets included (the device has been reset) */
+
+void tmxr_flush_line_loopback (TMLN *lp)
+{
+if (!lp->loopback)
+    return;
+lp->lpbcnt = lp->lpbpi = lp->lpbpr = 0;
+lp->rxbpi = lp->rxbpr = 0;
+lp->txbpi = lp->txbpr = 0;
+lp->txppsize = lp->txppoffset = 0;
+lp->rxpboffset = 0;
+if (lp->rbr)
+    memset (lp->rbr, 0, lp->rxbsz);
+}
+
 /* The loopback connector: ATTACH ...,Loopback, removed by DETACH */
 
 static t_stat _tmxr_set_line_loopback_connector (TMLN *lp, t_bool enable_loopback)
@@ -3363,6 +3397,7 @@ while (*tptr) {
             lp->txb = (char *)realloc(lp->txb, lp->txbsz);
             lp->rxb = (char *)realloc(lp->rxb, lp->rxbsz);
             lp->rbr = (char *)realloc(lp->rbr, lp->rxbsz);
+            memset (lp->rbr, 0, lp->rxbsz);             /* no breaks in the new buffer */
             }
         if (nolog) {
             mp->logfiletmpl[0] = '\0';
@@ -3586,6 +3621,7 @@ while (*tptr) {
         lp->txb = (char *)realloc (lp->txb, lp->txbsz);
         lp->rxb = (char *)realloc(lp->rxb, lp->rxbsz);
         lp->rbr = (char *)realloc(lp->rbr, lp->rxbsz);
+        memset (lp->rbr, 0, lp->rxbsz);                 /* no breaks in the new buffer */
         lp->packet = packet;
         if (nolog) {
             free(lp->txlogname);
