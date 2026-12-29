@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/PCL11_design.md  v6, 2026-12-29 (v6: DEC's driver VAX PCL V1.2 and DECnet work; v5: DEC's diagnostics pass, CRC and other corrections, CD claim corrected; v4: product lists of DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
+<!-- open-simh-extended/docs/PCL11_design.md  v7, 2026-12-29 (v7: driver installed and tested on V4.7, table of versions; v6: DEC's driver VAX PCL V1.2 and DECnet work; v5: DEC's diagnostics pass, CRC and other corrections, CD claim corrected; v4: product lists of DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
 # PCL11-B: design and state
 
 `PDP11/pdp11_pcl.c`, device `PCL`, branch `pcl11`, patch 52. PDP-11 (Unibus),
@@ -88,11 +88,11 @@ three PDP-11s, and VAX-11/780 with PDP-11. The first version also with 20 %
 lost datagrams. VMS V3.0: SYSGEN AUTOCONFIGURE finds XPA0 and XPB0.
 
 **DEC's driver** (VAX PCL V1.2, section 7) on `vax780`, own transmitter to own
-receiver, DEC's XPTEST for one minute: VMS V3.7 253 MB, VMS V3.0 208 MB, no error.
+receiver, DEC's XPTEST for one minute: VMS V3.7 253 MB, V3.0 208 MB, V4.7 241 MB, no error.
 
 **DECnet** between two `vax780` with VMS V3.7 (key V3.1): section 6.
 
-**Not tested:** the driver on VMS V4 and later; PCL between two hosts; the Windows
+**Not tested:** DECnet over PCL on VMS V4; the driver V2.0 on VMS V5 and later; PCL between two hosts; the Windows
 build. On the 730, 750, 8200, 8600, 8800 and 6000 only the setup was checked.
 
 ## 6. DECnet-VAX over the PCL11 [works, VMS V3.7]
@@ -114,6 +114,19 @@ A licence key is needed as for every line (V3.1 key: VMS V3.4 or later).
   on CD AG-NH36B-RE, archive.org item vms-ad-condist-1989-07, and
   `[XP020.KIT]XP020.A` (V2.0, object files only, VMS V5) on CD AG-PASMA-RE, item
   vms-condist-1989-11. Extracted by Ulli. DEC's code is not in this repository.
+
+| VMS | Driver | State |
+|---|---|---|
+| V3.0, V3.7 | V1.2, one file for both (built with XPBUILD.COM) | tested |
+| V3.1 - V3.6 | the same file | expected, not tested |
+| V4.7 | V1.2, installed with VMSINSTAL, DEC's IVP passes | tested |
+| V4.0 - V4.6 | V1.2, installed with VMSINSTAL on that version | per DEC, not tested |
+| V5.0 and later | V2.0, needs the LMF licence PCL | per DEC, not tested |
+
+- The file built on V3 must not be used on V4: the system addresses differ
+  (EXE$FORK 80008CC8 in V3.7, 8000A048 in V4.7). DEC: V2.0 does not run before V5.0.
+- VMSINSTAL asks for the interrupt vector (default 360): take the first one from
+  `SHOW PCL` (hexadecimal there; E0 is 340 octal). AUTOCONFIGURE finds it itself.
 - **On VMS V3 the kit's KITINSTAL.COM does not run**, although it asks for V3.2 or
   later: the file type RELEASE_NOTES is too long, F$ELEMENT and the linker
   option IDENT= do not exist. `tests/pcl11/XPBUILD.COM` builds it instead.
