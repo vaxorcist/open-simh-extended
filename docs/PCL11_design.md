@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/PCL11_design.md  v9, 2026-12-29 (v9: DECnet over two PCL11s, PCL11_Guide.docx; v8: IVP hangs with a wrong vector; v7: driver installed and tested on V4.7, table of versions; v6: DEC's driver VAX PCL V1.2 and DECnet work; v5: DEC's diagnostics pass, CRC and other corrections, CD claim corrected; v4: product lists of DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
+<!-- open-simh-extended/docs/PCL11_design.md  v10, 2026-12-29 (v10: DECnet with three nodes on one bus, return of the old master; v9: DECnet over two PCL11s, PCL11_Guide.docx; v8: IVP hangs with a wrong vector; v7: driver installed and tested on V4.7, table of versions; v6: DEC's driver VAX PCL V1.2 and DECnet work; v5: DEC's diagnostics pass, CRC and other corrections, CD claim corrected; v4: product lists of DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
 # PCL11-B: design and state
 
 `PDP11/pdp11_pcl.c`, device `PCL`, branch `pcl11`, patch 52. PDP-11 (Unibus),
@@ -39,7 +39,8 @@ PEER settings are not kept by SAVE.
   B, Reject and Truncate. One request at a time, repeated after 50 ms;
   sequence numbers make a repetition harmless.
 - HELLO every 0.5 s to all addresses, with the master's state; a unit silent for
-  3 s is gone. The secondary then becomes master (NOW MST, interrupt).
+  3 s is gone. The secondary then becomes master (NOW MST, interrupt). The old
+  master, when it comes back, does not take the role back (tested).
 - Two masters (after a network break): the later mastership wins, else the
   lower address.
 - A transmitter that ends within a message (TX INIT, time out) sends
@@ -106,7 +107,9 @@ Tested with one PCL11 per node: circuit on, nodes reachable, NCP.EXE copied
 there and back identical, LOOP NODE 50 x 500, SET HOST; no inbound or outbound
 PCL errors. With two PCL11s per node (lines PCL-0 and PCL-1) both circuits come up,
 DECnet uses one of them, and the other takes over after SET CIRCUIT ... STATE OFF.
-Several circuits on one PCL11 (three nodes) were not run.
+Three nodes on one bus, one line and two circuits each: copies in all directions
+identical, three LOOP NODE at the same time, no PCL errors; after the master was
+switched off the secondary took over and the other two went on.
 User guide: `docs/PCL11_Guide.docx`.
 A licence key is needed as for every line (V3.1 key: VMS V3.4 or later).
 
