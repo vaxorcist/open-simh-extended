@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# notes/tests/pcl11/pcl_test.py  v1
+# notes/tests/pcl11/pcl_test.py  v2  (v2, 2026-12-29: test speed, SET PCL SPEED)
 # Tests of the PCL11-B (PDP11/pdp11_pcl.c): python3 pcl_test.py <path of pdp11> [test ...]
 # Each test runs one to three PDP-11 simulators with small programs, assembled here,
 # on one TDM bus and compares the registers and memory they leave behind.
@@ -41,7 +41,7 @@ def data(n,seed=1): r=random.Random(seed); return [r.randrange(65536) for _ in r
 def put(p,a,d): p.mem.update({a+2*i:x for i,x in enumerate(d)})
 TXEND=0o100240; RXEND=0o100240                   # ERR, SUC TXF, SORE / REJ COM
 
-def run(progs, sets=None, dump=(), attach=True, timeout=60, common=''):
+def run(progs, sets=None, dump=(), attach=True, timeout=60, common='', throttle='set throttle 5000/1'):
     """progs: list of Asm; sets: list of SCP lines per machine. Returns (log dict, memory) per machine"""
     global base; base += 40
     d=tempfile.mkdtemp(); ps=[]
@@ -51,7 +51,7 @@ def run(progs, sets=None, dump=(), attach=True, timeout=60, common=''):
             o.write('set cpu 11/44 256k\nset -q pcl enable\nset pcl vector=170\nset pcl0 address=%d\n'%(i+1)+common)
             o.write((sets[i] if sets else ('set pcl0 master\n' if i==0 else ''))+'\n')
             if attach: o.write('attach pcl0 %d\n'%base)
-            o.write('set throttle 5000/1\n')               # needs no calibration
+            o.write(throttle+'\n')                         # with throttle no calibration is needed
             for a,v in p.build().items(): o.write('d %o %o\n'%(a,v))
             o.write('go 1000\necho DUMP\n')
             if p.logs: o.write('ex -o %o-%o\n'%(LOG,LOG+2*len(p.logs)-2))
@@ -291,6 +291,50 @@ def vax():
     v={int(a,16):int(x,16) for a,x in re.findall(r'^([0-9A-F]+):\s+([0-9A-F]+)',out.split('DUMP')[1],re.M)}
     bits(l['tsr'],0o200,0o100060,'TSR'); bits(l['rsr'],0o200,0o100040,'RSR'); bits(v[0x1800],0o200,0o100060,'TSR of the VAX')
     eq(mem(m,RXB,w),mine,'data from the VAX'); eq([v[0x4000+2*i] for i in range(w)],his,'data to the VAX')
+
+def rate(exp, speed, sender=0, addr=None, silo=(), attach=True, words=3000):
+    """KB/s of messages one after the other for about 5 s, by the host's clock (times in the
+    debug output); the first 2 s do not count.  Only machine 0, the master, has SET PCL SPEED.
+    addr: TDM addresses of the machines; silo: address silo of the master"""
+    n=2 if attach else 1; addr=addr or (1,2)[:n]; ps=[Asm() for _ in range(n)]
+    words=min(words,int(exp*250)); k=max(4,int(5*exp*1000/(2*words)))
+    for q in ps: reset(q)
+    if silo:
+        ps[0].movb(0o60,TMMR+1)                          # CLR ADR, AUT ADR
+        for a in silo: ps[0].movb(a,TMMR)
+        ps[0].movb(1,TMMR+1); ps[0].movb(1,TMMR+1)       # AUT ADR off, MASTER on
+    tm=ps[sender]; rc=ps[1-sender] if attach else tm; d=data(words,7); put(tm,TXB,d)
+    def loop(p,body):
+        p.mov(k,0o2100); p.label('go'); body(); p.op(0o5337,0o2100); p.br(0o1000,'go')
+    def recv(): rx(rc,RXB,words)
+    def rend(): rc.until(RXEND,RSR); rc.bic(0o200,RSR)
+    def send(): tx(tm,addr[1-sender] if attach else addr[0],TXB,words,0o160001); tm.until(TXEND,TSR); tm.bic(0o200,TSR)
+    if attach:
+        loop(rc,lambda:(recv(),rend())); rc.delay(300); rc.halt()
+        tm.delay(600); loop(tm,send)
+    else: tm.delay(600); loop(tm,lambda:(recv(),send(),rend()))
+    tm.delay(300); tm.halt(); f=tempfile.mktemp(); dbg='\nset debug -t %s%%d\nset pcl debug=tdm'%f
+    r=run(ps,sets=['set pcl0 address=%d\nset pcl0 master\nset pcl speed=%d'%(addr[0],speed)+dbg%0]+['set pcl0 address=%d'%a+dbg%(i+1) for i,a in enumerate(addr[1:])],
+          dump=[(RXB,words)],attach=attach,timeout=90,throttle='set cpu noidle')   # throttle sleeps 1 ms: too slow
+    eq(mem(r[1-sender if attach else 0][1],RXB,words),d,'data')
+    q=[]
+    for m in re.finditer(r'(\d+):(\d+):([\d.]+)[^\n]*transmitter channel closed, TSR=(\d+)',open(f+str(sender)).read()):
+        bits(int(m[4],8),0o200,0o100060,'TSR'); q.append(int(m[1])*3600+int(m[2])*60+float(m[3]))
+    for i in range(n): os.remove(f+str(i))
+    eq(len(q),k,'messages'); q=[x for x in q if x>=q[0]+2]
+    return 2*words*(len(q)-1)/1000/(q[-1]-q[0])
+
+@test
+def speed():
+    "SET PCL SPEED: rates of DEC's table 1.1, own receiver, both directions, address gaps, address silo"
+    S=(1,2,1,3,1,4,1,2,1,2,3,1,2,3,2,1,4,1,2,1,3)[:20]; bad=[]
+    for what,exp,a in (('1000 KB/s, 1 unit',500,dict(speed=1000,attach=False)),('400 KB/s, 1 unit',200,dict(speed=400,attach=False)),
+                       ('1000 KB/s, 2 units',500,dict(speed=1000)),('500 KB/s, sender is not the master',250,dict(speed=500,sender=1)),
+                       ('1000 KB/s, highest address 8',125,dict(speed=1000,addr=(1,8))),('800 KB/s, 16, sender not the master',50,dict(speed=800,addr=(1,16),sender=1)),
+                       ('10 KB/s, 2 units',5,dict(speed=10)),('address silo, 9 of 20 timeslices',1000*S.count(1)/20,dict(speed=1000,silo=S))):
+        k=rate(exp,**a); ok=0.85*exp<k<1.12*exp; print('      %-38s %7.1f KB/s, expected %5.1f %s'%(what,k,exp,'' if ok else '***'),flush=True)
+        if not ok: bad.append(what)
+    if bad: raise AssertionError('wrong rate: '+'; '.join(bad))
 
 if __name__=='__main__':
     bad=0

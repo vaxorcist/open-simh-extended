@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/PCL11_design.md  v10, 2026-12-29 (v10: DECnet with three nodes on one bus, return of the old master; v9: DECnet over two PCL11s, PCL11_Guide.docx; v8: IVP hangs with a wrong vector; v7: driver installed and tested on V4.7, table of versions; v6: DEC's driver VAX PCL V1.2 and DECnet work; v5: DEC's diagnostics pass, CRC and other corrections, CD claim corrected; v4: product lists of DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
+<!-- open-simh-extended/docs/PCL11_design.md  v11, 2026-12-29 (v11: SET PCL SPEED; v10: DECnet with three nodes on one bus, return of the old master; v9: DECnet over two PCL11s, PCL11_Guide.docx; v8: IVP hangs with a wrong vector; v7: driver installed and tested on V4.7, table of versions; v6: DEC's driver VAX PCL V1.2 and DECnet work; v5: DEC's diagnostics pass, CRC and other corrections, CD claim corrected; v4: product lists of DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
 # PCL11-B: design and state
 
 `PDP11/pdp11_pcl.c`, device `PCL`, branch `pcl11`, patch 52. PDP-11 (Unibus),
@@ -22,7 +22,8 @@ Up to 4 units per computer (`SET PCL LINES=n`), DEC's fixed addresses 764200,
 | `SET PCLn MASTER`, `SECONDARY`, `NEUTRAL` | the unit's master switch |
 | `ATTACH PCLn base` | the bus: the unit with address a uses UDP port base+a |
 | `SET PCLn PEER=a;host{:port}` | unit a is on another host; before ATTACH |
-| `SHOW PCLn BUS` | units seen, and the master |
+| `SET PCL SPEED=n` | bus speed in KB/s when a unit here is master, 0 = not limited |
+| `SHOW PCLn BUS` | units seen, the master and the speed |
 
 Two buses between two VAXes: PCL0 of both with `ATTACH PCL0 5000`, PCL1 of both
 with `ATTACH PCL1 5100`; on each bus one MASTER, one SECONDARY.
@@ -67,9 +68,17 @@ SIMH's own datagram sockets have one fixed partner each.
 - REJ with the channel open and RCV DAT set empties the silo at once; REJ COM
   clears REJ. BC OFL comes once per overflow.
 
-Differences: bandwidth and the address silo's share of it are not modelled (an
-address missing in the silo gets no timeslice at all); SUC TXF comes with the
-acknowledgement of the last CRC.
+**Speed** (option description, table 1.1). SET PCL SPEED is the clock of the master;
+its HELLO carries the speed and each unit's share. Counter: 1/highest address
+present (at least 2); address silo: the unit's part of the list. Words, CRC
+characters and null cycles use one timeslice each. At most 10 ms of timeslices
+per request; within a message up to 5 ms lost on the way are made up for. The
+instruction rate is measured against the host's clock twice a second: SIMH's
+own estimate was 18 % too high on a slow host (catch-up clock ticks).
+
+Differences: without SET PCL SPEED no limit (an address missing in the silo gets
+no timeslice at all); the highest address is that of the units present, not a
+switch; SUC TXF comes with the acknowledgement of the last CRC.
 
 ## 5. Tests
 
@@ -84,12 +93,14 @@ acknowledgement of the last CRC.
 They measure time by counting instructions: use `SET THROTTLE 500/1`. Switch 09
 (`DEPOSIT SR 1000`) skips the transmitter test's scope loop.
 
-**Own tests**, `tests/pcl11/pcl_test.py`: 17, all PASS, on PDP-11/44 pairs,
+**Own tests**, `tests/pcl11/pcl_test.py`: 18, all PASS, on PDP-11/44 pairs,
 three PDP-11s, and VAX-11/780 with PDP-11. The first version also with 20 %
 lost datagrams. VMS V3.0: SYSGEN AUTOCONFIGURE finds XPA0 and XPB0.
 
 **DEC's driver** (VAX PCL V1.2, section 7) on `vax780`, own transmitter to own
 receiver, DEC's XPTEST for one minute: VMS V3.7 253 MB, V3.0 208 MB, V4.7 241 MB, no error.
+With SPEED=1000 492 KB/s, with 400 198 KB/s (expected 500 and 200); the test
+`speed` has eight more combinations, all within 10 %.
 
 **DECnet** between two `vax780` with VMS V3.7 (key V3.1): section 6.
 

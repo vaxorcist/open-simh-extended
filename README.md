@@ -97,7 +97,7 @@ make vax780              # or any other simulator; SDL2 development files for so
 | `vmb_option/` | `SET CPU VMB=file` (known issue 250): `option.ini`; see `vmb_option/README.txt` |
 | `fload/` | FLOAD of the vax780 (known issue 255), and `mkrt11rx.py`, which makes RT-11 console floppy images; see `fload/README.txt` |
 | `dmc_unattached/` | a DMC11 or DMR11 that is not attached (known issue 256): `port.ini`; see `dmc_unattached/README.txt` |
-| `pcl11/` | PCL11-B: `pcl_test.py`, 17 tests with one to three simulators; see `pcl11/README.txt` |
+| `pcl11/` | PCL11-B: `pcl_test.py`, 18 tests with one to three simulators; see `pcl11/README.txt` |
 | `rc25/` | RC25 realism tests on the MicroVAX 3900 console (`c1`–`c9b`); see `rc25/README.txt` |
 
 ### patches/

@@ -1,4 +1,4 @@
-open-simh-extended/tests/pcl11/README.txt  v3, 2026-12-29
+open-simh-extended/tests/pcl11/README.txt  v4, 2026-12-29
 
 PCL11-B (branch pcl11, patch 52).  No operating system, no DEC software:
 
@@ -7,7 +7,7 @@ PCL11-B (branch pcl11, patch 52).  No operating system, no DEC software:
 
 Each test starts one to three simulators with small programs, assembled by
 the script, on one TDM bus (UDP ports from 21000 up, this host only).  The
-test vax also needs BIN/vax780.  Expected: 17 times PASS.
+test vax also needs BIN/vax780.  Expected: 18 times PASS.
 
 exerciser follows the listing of DEC/X11 module CXPLAB0 (AC-F084B-MC);
 single_word, reject and truncate the programs in the option description
