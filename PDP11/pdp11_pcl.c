@@ -21,6 +21,7 @@
 
    pcl          PCL11-B Parallel Communications Link (Unibus)
 
+   29-Dec-26    Ulli    Added SET PCL SPEED
    28-Dec-26    Ulli    Initial implementation
 
    The PCL11-B connects up to 16 PDP-11s or VAXes by a time division
@@ -48,11 +49,21 @@
    sends a HELLO to all other addresses twice a second, which also carries
    the state of its master section (the bus line MASTER ACTIVE).
 
+   Speed (SET PCL SPEED, option description, table 1.1)
+
+   The clock of the master section sets the bandwidth of the whole bus, so the
+   master's setting counts; its HELLO tells the others.  The timeslices go in
+   turn to all addresses from the highest one down to 1, whether they are used
+   or not; the switch for the highest address must be greater than 1.  A
+   transmitter therefore has 1/highest address of the bandwidth, at most one
+   half.  With the address silo it has its share of the silo's list.  Words,
+   CRC characters and null cycles each use one timeslice.  The highest address
+   is that of the units present (on the hardware it is a switch).
+
    Differences from the hardware:
 
-   - the bus bandwidth, and the share of it that the address silo gives to
-     each transmitter, are not modelled (a transmitter that is not in the
-     silo's list gets no timeslice, as on the real bus);
+   - without SET PCL SPEED the bandwidth is not limited (a transmitter that is
+     not in the silo's list gets no timeslice, as on the real bus);
    - the receiver sets SUC TXF with the acknowledgement of the last CRC, not
      one timeslice later.
 */
@@ -195,7 +206,9 @@ typedef struct {
 /* Datagrams, all fields big endian:
    0-3 "PCL1", 4 type, 5 from, 6 to, 7 flags, 8-11 sequence number,
    12-15 epoch of the master, 16-19 mask of the addresses that get
-   timeslices, 20 count, 21 response B, 22 reject/truncate, 23 -, 24... slices */
+   timeslices, 20 count, 21 response B, 22 reject/truncate, 23 -, 24... slices.
+   A HELLO has in 20 and 21 the receiver's share of the timeslices (20 of 21)
+   and in 22-23 the speed of the bus, which count if the sender is master. */
 
 #define PK_HELLO        1
 #define PK_BYE          2
@@ -214,6 +227,10 @@ typedef struct {
 #define PCL_NULL_MS     1                               /* interval of null cycles */
 #define PCL_FAST_MS     20                              /* poll fast after traffic */
 #define PCL_FAST_US     50                              /* fast poll interval */
+#define PCL_SPEEDMAX    65535                           /* KB/s */
+#define PCL_BURST_US    10000                           /* limited speed: timeslices per request */
+#define PCL_RATE_MS     500                             /* measurement of the instruction rate */
+#define PCL_CATCH_US    5000                            /* and how much delay is made up for */
 #define PCL_TXTIM_US    2000000                         /* transmitter time out */
 #define PCL_RXTIM_US    1500000                         /* receiver time out */
 
@@ -229,6 +246,9 @@ typedef struct {                                        /* another unit on the b
     t_bool              master;
     uint32              epoch;
     uint32              mask;
+    uint32              speed;                          /* as master: KB/s, 0 = not limited */
+    uint32              snum;                           /* and our share of the timeslices, */
+    uint32              sden;                           /* snum of sden */
     t_bool              lastv;                          /* last request valid */
     uint32              lastseq;
     uint8               lastrsp[3];                     /* and its response */
@@ -247,6 +267,8 @@ typedef struct {
     int32               reqlen;
     SLICE               sl[SL_MAX];                     /* and its timeslices */
     int32               nsl;
+    int32               res;                            /* limited speed: timeslices waited for */
+    double              due;                            /* and the time when they are over */
     } LINK;
 
 /* Device state; arrays, so that they are registers for SAVE and EXAMINE */
@@ -294,6 +316,7 @@ static int32 pcl_rrp[PCL_MAXU];
 static int32 pcl_rn[PCL_MAXU];
 static int32 pcl_adr[PCL_MAXU] = { 1, 2, 3, 4 };        /* TDM bus address switches */
 static int32 pcl_sw[PCL_MAXU];                          /* master switch */
+static int32 pcl_spd = 0;                               /* speed of the bus as master, KB/s */
 static int32 pcl_ireq = 0;                              /* 2 bits per unit: tx, rx */
 static LINK pcl_link[PCL_MAXU];
 
@@ -315,6 +338,8 @@ static t_stat pcl_set_addr (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 static t_stat pcl_show_addr (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat pcl_set_master (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 static t_stat pcl_show_master (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+static t_stat pcl_set_speed (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+static t_stat pcl_show_speed (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat pcl_set_peer (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 static t_stat pcl_set_nopeer (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 static t_stat pcl_show_peer (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
@@ -396,6 +421,7 @@ static REG pcl_reg[] = {
     { FLDATAD (INT,     IREQ (PCL), INT_V_PCL, "interrupt pending") },
     { BRDATAD (ADDRESS, pcl_adr,  10, 5, PCL_MAXU, "TDM bus address switches"), REG_HRO },
     { BRDATAD (MASTERSW, pcl_sw,  10, 2, PCL_MAXU, "master switch"), REG_HRO },
+    { DRDATAD (SPEED,   pcl_spd,  16, "TDM bus speed as master, KB/s"), REG_HRO },
     { GRDATA (DEVADDR,  pcl_dib.ba, DEV_RDX, 32, 0), REG_HRO },
     { GRDATA (DEVVEC,   pcl_dib.vec, DEV_RDX, 16, 0), REG_HRO },
     { GRDATA (DEVLNT,   pcl_dib.lnt, DEV_RDX, 16, 0), REG_HRO },
@@ -405,6 +431,8 @@ static REG pcl_reg[] = {
 static MTAB pcl_mod[] = {
     { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "LINES", "LINES=n",
         &pcl_set_lines, &pcl_show_lines, NULL, "Number of PCL11-B units (1-4)" },
+    { MTAB_XTD|MTAB_VDV|MTAB_VALR, 0, "SPEED", "SPEED=n",
+        &pcl_set_speed, &pcl_show_speed, NULL, "TDM bus speed as master, KB/s (0=not limited)" },
     { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "ADDRESS", "ADDRESS=n",
         &pcl_set_addr, &pcl_show_addr, NULL, "TDM bus address of the unit, 1-31 (decimal)" },
     { MTAB_XTD|MTAB_VUN, SW_MASTER, "MASTER", "MASTER",
@@ -536,6 +564,121 @@ if (pcl_tmmr[u] & TMMR_MASTER) {
     return TRUE;
     }
 return pcl_other_master (u, mask);
+}
+
+/* Limited speed.  pcl_share: the timeslices that address <a> gets from this
+   unit's master section, *num of *den.  pcl_slice_us: the time between two
+   timeslices of this unit's transmitter in microseconds, 0 if not limited. */
+
+static void pcl_share (int32 u, int32 a, uint32 *num, uint32 *den)
+{
+int32 i;
+
+*num = 0;
+if (pcl_tmmr[u] & TMMR_AUTADR) {                        /* counter: highest address to 1 */
+    *den = 2;
+    for (i = 1; i < PCL_NADR; i++) {
+        if (((i == pcl_adr[u]) || pcl_link[u].peer[i].seen) && (i > (int32) *den))
+            *den = (uint32) i;
+        }
+    if (a <= (int32) *den)
+        *num = 1;
+    return;
+    }
+*den = (uint32) pcl_an[u];
+for (i = 0; i < pcl_an[u]; i++) {
+    if (pcl_asil[(u * PCL_SILO) + ((pcl_arp[u] + i) % PCL_SILO)] == a)
+        *num = *num + 1;
+    }
+}
+
+static double pcl_slice_us (int32 u, uint32 *speed)
+{
+uint32 num = 0, den = 0;
+int32 i;
+
+*speed = 0;
+if (pcl_tmmr[u] & TMMR_MASTER) {
+    *speed = (uint32) pcl_spd;
+    pcl_share (u, pcl_adr[u], &num, &den);
+    }
+else {
+    for (i = 1; i < PCL_NADR; i++) {
+        PEER *pp = &pcl_link[u].peer[i];
+
+        if ((i != pcl_adr[u]) && pp->seen && pp->master) {
+            *speed = pp->speed;
+            num = pp->snum;
+            den = pp->sden;
+            break;
+            }
+        }
+    }
+if ((*speed == 0) || (num == 0) || (den == 0))
+    return 0.0;
+return (2000.0 * den) / ((double) *speed * num);        /* 2 bytes */
+}
+
+/* Instructions per microsecond.  SIMH's own estimate is too high while the
+   simulator's clock runs behind and catches up, so it is measured here against
+   the host's clock, twice a second while there is limited traffic. */
+
+static double pcl_ips (void)
+{
+static uint32 ms0 = 0;                                  /* start of the measurement */
+static double gt0 = 0.0;
+static double ips = 0.0;                                /* measured, 0 = not yet */
+double est = sim_timer_inst_per_sec () / 1000000.0;
+uint32 ms = sim_os_msec () - ms0;
+
+if (ms >= PCL_RATE_MS) {
+    ips = (sim_gtime () - gt0) / (1000.0 * ms);
+    if ((ms > (2 * PCL_RATE_MS)) ||                     /* no traffic or stopped meanwhile */
+        (ips < (0.1 * est)) || (ips > (10.0 * est)))
+        ips = 0.0;
+    ms0 = sim_os_msec ();
+    gt0 = sim_gtime ();
+    }
+return (ips > 0.0) ? ips : est;
+}
+
+/* Limited speed: wait until n timeslices are over, then return how many of
+   them may be used now; 0 = not yet.  Before a channel is open it is one, which
+   shows whether the receiver is there.  Within a message time lost by the
+   datagrams' way to the other simulator and back is made up for. */
+
+static int32 pcl_pace (int32 u, int32 n)
+{
+LINK *lk = &pcl_link[u];
+uint32 speed;
+double us = pcl_slice_us (u, &speed);
+double ips = pcl_ips ();
+double now = sim_gtime ();
+int32 max;
+
+if (us <= 0.0) {
+    lk->res = 0;
+    return n;
+    }
+if (lk->res && (lk->due > (now + (1000000.0 * ips))))   /* (time was set back) */
+    lk->res = 0;
+if (lk->res == 0) {
+    max = pcl_tchn[u] ? (int32) (PCL_BURST_US / us) : 1;
+    if (max < 1)
+        max = 1;
+    lk->res = (n < max) ? n : max;
+    if (!pcl_tchn[u] || (lk->due > now))                /* a new message starts now, */
+        lk->due = now;                                  /* the others are in sequence */
+    else if (lk->due < (now - (PCL_CATCH_US * ips)))
+        lk->due = now - (PCL_CATCH_US * ips);
+    lk->due += lk->res * us * ips;
+    }
+if (now < lk->due)
+    return 0;
+if (n > lk->res)
+    n = lk->res;
+lk->res = 0;
+return n;
 }
 
 static void pcl_become_master (int32 u, t_bool takeover)
@@ -805,7 +948,7 @@ lk->traffic = sim_os_msec ();
 
 static void pcl_tx_close (int32 u, int32 bits)
 {
-pcl_tchn[u] = pcl_ttrn[u] = pcl_tfrz[u] = pcl_twt[u] = 0;
+pcl_tchn[u] = pcl_ttrn[u] = pcl_tfrz[u] = pcl_twt[u] = pcl_link[u].res = 0;
 pcl_tsr[u] |= bits;
 if (bits & SR_SUCTXF)
     pcl_tsr[u] &= ~(SR_RSPA | SR_RSPB);
@@ -963,6 +1106,15 @@ b[7] = (char) (flags | ((pcl_tmmr[u] & TMMR_MASTER) ? PF_MASTER : 0));
 pcl_put32 (b + 8, seq);
 pcl_put32 (b + 12, (uint32) pcl_epoch[u]);
 pcl_put32 (b + 16, pcl_own_mask (u));
+if (type == PK_HELLO) {
+    uint32 num, den;
+
+    pcl_share (u, to, &num, &den);
+    b[20] = (char) num;
+    b[21] = (char) den;
+    b[22] = (char) (pcl_spd >> 8);
+    b[23] = (char) pcl_spd;
+    }
 }
 
 static void pcl_send (int32 u, int32 to, const char *b, int32 len)
@@ -1033,6 +1185,9 @@ if (pp->master && (pcl_tmmr[u] & TMMR_MASTER)) {        /* two masters */
         }
     }
 if (type == PK_HELLO) {
+    pp->snum = (uint8) b[20];
+    pp->sden = (uint8) b[21];
+    pp->speed = (((uint32) (uint8) b[22]) << 8) | (uint8) b[23];
     if (b[7] & PF_QUERY) {
         char h[PK_HDR];
 
@@ -1318,6 +1473,8 @@ if (n == 0) {                                           /* null cycle */
     lk->sl[0].data = 0;
     n = 1;
     }
+if ((n = pcl_pace (u, n)) == 0)                         /* limited speed: not yet */
+    return FALSE;
 pcl_tx_send (u, n);
 return !pcl_twt[u] && (pcl_tsr[u] & SR_RSPB) == (RSPB_ACK << SR_V_RSPB);
 }
@@ -1383,7 +1540,7 @@ static void pcl_tx_init (int32 u)
 pcl_tx_offline (u);
 pcl_tcr[u] = pcl_tsr[u] = pcl_tsbc[u] = pcl_tsba[u] = 0;
 pcl_tcrc[u] = pcl_tcnt[u] = pcl_tcrd[u] = 0;
-pcl_tchn[u] = pcl_tbcb[u] = pcl_ttrn[u] = pcl_tfrz[u] = pcl_twt[u] = 0;
+pcl_tchn[u] = pcl_tbcb[u] = pcl_ttrn[u] = pcl_tfrz[u] = pcl_twt[u] = pcl_link[u].res = 0;
 pcl_tx_clear (u);
 pcl_timer (u, PCL_UTMRT, FALSE);
 pcl_irq (u);
@@ -1877,6 +2034,34 @@ else if (pcl_tmmr[u] & TMMR_SEC)
 return SCPE_OK;
 }
 
+static t_stat pcl_set_speed (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+int32 n, u;
+t_stat r;
+
+if (cptr == NULL)
+    return SCPE_ARG;
+n = (int32) get_uint (cptr, 10, PCL_SPEEDMAX, &r);
+if (r != SCPE_OK)
+    return sim_messagef (SCPE_ARG, "TDM bus speed: 1 to %d KB/s (DEC: 1000, 800, 500 or 400), 0=not limited\n", PCL_SPEEDMAX);
+pcl_spd = n;
+for (u = 0; u < PCL_MAXU; u++) {
+    pcl_link[u].res = 0;
+    if (pcl_tmmr[u] & TMMR_MASTER)
+        pcl_hello (u, 0);                               /* tell the others */
+    }
+return SCPE_OK;
+}
+
+static t_stat pcl_show_speed (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+if (pcl_spd)
+    fprintf (st, "speed=%d KB/s", (int) pcl_spd);
+else
+    fprintf (st, "speed not limited");
+return SCPE_OK;
+}
+
 static t_stat pcl_set_peer (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
 char gbuf[CBUFSIZE];
@@ -1933,6 +2118,8 @@ return SCPE_OK;
 static t_stat pcl_show_bus (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 {
 int32 i, k = 0, u = (int32) (uptr - pcl_unit);
+uint32 speed;
+double us = pcl_slice_us (u, &speed);
 
 fprintf (st, "PCL%d, TDM address %d%s\n", (int) u, (int) pcl_adr[u],
          (pcl_tmmr[u] & TMMR_MASTER) ? ", master" : (pcl_tmmr[u] & TMMR_SEC) ? ", secondary" : "");
@@ -1945,6 +2132,12 @@ for (i = 1; i < PCL_NADR; i++) {
     }
 if (k == 0)
     fprintf (st, "  no other unit on the bus\n");
+if (speed) {                                            /* (the master's setting) */
+    fprintf (st, "  speed of the bus %d KB/s", (int) speed);
+    if (us > 0.0)
+        fprintf (st, ", this transmitter at most %d KB/s", (int) ((2000.0 / us) + 0.5));
+    fprintf (st, "\n");
+    }
 return SCPE_OK;
 }
 
@@ -2003,8 +2196,19 @@ fprintf (st, "                              there is another one\n");
 fprintf (st, "   SET PCLn SECONDARY         switch: secondary master\n");
 fprintf (st, "   SET PCLn NEUTRAL           switch neutral (default): software sets\n");
 fprintf (st, "                              the master, or another unit is it\n");
-fprintf (st, "   SHOW PCLn BUS              units seen on the bus, and the master\n\n");
+fprintf (st, "   SHOW PCLn BUS              units seen on the bus, the master and speed\n\n");
 fprintf (st, "Without a master every transmission ends with the error MASTER DOWN.\n\n");
+fprintf (st, "The speed is not limited, unless it is set:\n\n");
+fprintf (st, "   SET PCL SPEED=n            KB/s (1000 bytes) of the whole bus, 1 to 65535;\n");
+fprintf (st, "                              0 = not limited (default)\n\n");
+fprintf (st, "The bus runs at the speed set in the master's simulator, so set the same in\n");
+fprintf (st, "the secondary's.  DEC's values depend on the length of the bus:\n\n");
+fprintf (st, "   up to 50 feet  1000        up to 240 feet  500\n");
+fprintf (st, "   up to 100 feet  800        up to 300 feet  400\n\n");
+fprintf (st, "All addresses from the highest one in use down to 1 get the same share, also\n");
+fprintf (st, "unused ones, and a transmitter gets at most half of the bus: at 1000 KB/s\n");
+fprintf (st, "500 KB/s with 2 units, 125 KB/s with 8.  So use the addresses 1, 2, 3 ...\n");
+fprintf (st, "without gaps.  Software can give other shares with the address silo.\n\n");
 pcl_help_attach (st, dptr, uptr, flag, cptr);
 fprint_set_help (st, dptr);
 fprint_show_help (st, dptr);
