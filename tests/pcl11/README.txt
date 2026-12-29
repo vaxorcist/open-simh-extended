@@ -1,4 +1,4 @@
-open-simh-extended/tests/pcl11/README.txt  v2, 2026-12-29
+open-simh-extended/tests/pcl11/README.txt  v3, 2026-12-29
 
 PCL11-B (branch pcl11, patch 52).  No operating system, no DEC software:
 
@@ -18,3 +18,6 @@ xxdp_pcl.py runs DEC's own programs from an XXDP+ RL02 disk (not here):
 
     python3 xxdp_pcl.py <path>/BIN/pdp11 xxdp.rl02 alone     stand-alone tests
     python3 xxdp_pcl.py <path>/BIN/pdp11 xxdp.rl02 net 2     exerciser, 2 machines
+
+XPBUILD.COM builds DEC's VAX PCL V1.2 on VMS V3.x from the kit XP012.A (not
+here; see docs/PCL11_design.md, section 7).

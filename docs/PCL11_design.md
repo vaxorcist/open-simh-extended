@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/PCL11_design.md  v5, 2026-12-29 (v5: DEC's diagnostics pass, CRC and other corrections, CD claim corrected; v4: product lists of DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
+<!-- open-simh-extended/docs/PCL11_design.md  v6, 2026-12-29 (v6: DEC's driver VAX PCL V1.2 and DECnet work; v5: DEC's diagnostics pass, CRC and other corrections, CD claim corrected; v4: product lists of DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
 # PCL11-B: design and state
 
 `PDP11/pdp11_pcl.c`, device `PCL`, branch `pcl11`, patch 52. PDP-11 (Unibus),
@@ -87,39 +87,41 @@ They measure time by counting instructions: use `SET THROTTLE 500/1`. Switch 09
 three PDP-11s, and VAX-11/780 with PDP-11. The first version also with 20 %
 lost datagrams. VMS V3.0: SYSGEN AUTOCONFIGURE finds XPA0 and XPB0.
 
-**Not tested:** any operating system driver; PCL between two hosts; the Windows
+**DEC's driver** (VAX PCL V1.2, section 7) on `vax780`, own transmitter to own
+receiver, DEC's XPTEST for one minute: VMS V3.7 253 MB, VMS V3.0 208 MB, no error.
+
+**DECnet** between two `vax780` with VMS V3.7 (key V3.1): section 6.
+
+**Not tested:** the driver on VMS V4 and later; PCL between two hosts; the Windows
 build. On the 730, 750, 8200, 8600, 8800 and 6000 only the setup was checked.
 
-## 6. DECnet-VAX
+## 6. DECnet-VAX over the PCL11 [works, VMS V3.7]
 
-V3.0's NETACP and SYSGEN know the PCL11: line `PCL-c`, circuit `PCL-c.t`.
-NCP of V3.0 accepts:
+Line `PCL-c`, circuit `PCL-c.t`; TRIBUTARY is the partner's TDM address:
 
     DEFINE LINE PCL-0 STATE ON
-    DEFINE CIRCUIT PCL-0.1 STATE ON TRIBUTARY 2
+    DEFINE CIRCUIT PCL-0.2 STATE ON TRIBUTARY 2      (on the partner: PCL-0.1, 1)
 
-That TRIBUTARY is the partner's TDM address is a conclusion, not documented.
-Missing: XPDRIVER.EXE, and for V3.0 a licence key.
+Tested with one PCL11 per node: circuit on, nodes reachable, NCP.EXE copied
+there and back identical, LOOP NODE 50 x 500, SET HOST; no inbound or outbound
+PCL errors. Several PCL11s or several circuits per PCL11 were only defined, not run.
+A licence key is needed as for every line (V3.1 key: VMS V3.4 or later).
 
-## 7. Web search for XPDRIVER (2026-12-28)
+## 7. DEC's driver XPDRIVER
 
-- **DEC's CDs of 1989, not confirmed:** the product lists on two archive.org
-  pages name VAX PCL V2.0 (vms-condist-1989-11, disc AG-PASMA-RE) and V1.2
-  (vms-ad-condist-1989-07, disc AG-NH36B-RE). Ulli found no file with PCL in its
-  name on either disc except PCLOADER.COM (2026-12-29). A search of the
-  contents is still open.
-- No loose XPDRIVER.EXE found for any VMS version.
-- **It was a product of its own, not part of VMS:** "VAX-11 PCL Driver", SPD
-  26.23.01 (AE-V630B-TE), kits QCS33 (730), QDS33 (750), QES33 (780, 782), with
-  the "VAX-11 PCL Driver User's Guide". Source: DEC's System Software
-  Information, March 1984 (AA-5074J-RK, on archive.org). SYSGEN's device table
-  says "Support: No", still in V7.3.
-- **SPD 26.23.04 (AE-V630E-TE, September 1989, found by Ulli): VAX PCL V2.0.**
-  Provided as source code only, on 1600 bpi tape; media QA-S33AA, manual
-  QA-S33AA-GZ; VMS V5.0; needs an LMF licence. Supports DECnet-VAX (all but
-  down-line loading) and a nonprivileged QIO interface; compatible with the
-  RSX-11M driver PCL-11M. Processors: VAX-11/730, 750, 780, 785, VAX 8600, 8650;
-  VAX 8200, 8800 and 6200-6300 are named as not supported.
-- **NASA report** NTRS 19850017882 (S. C. Johnson) uses the driver: device
-  `_XPA0:`, IO$_SETMODE with IO$M_CTRL and IO$M_STARTUP; it cites the driver's
-  guide of January 1983. Appendix B has Pascal routines for the PCL11-B.
+- Product VAX PCL (first "VAX-11 PCL Driver"), SPD 26.23. The kits are called XP,
+  after the device: `[XP012.KIT]XP012.A` (V1.2, with the complete MACRO source)
+  on CD AG-NH36B-RE, archive.org item vms-ad-condist-1989-07, and
+  `[XP020.KIT]XP020.A` (V2.0, object files only, VMS V5) on CD AG-PASMA-RE, item
+  vms-condist-1989-11. Extracted by Ulli. DEC's code is not in this repository.
+- **On VMS V3 the kit's KITINSTAL.COM does not run**, although it asks for V3.2 or
+  later: the file type RELEASE_NOTES is too long, F$ELEMENT and the linker
+  option IDENT= do not exist. `tests/pcl11/XPBUILD.COM` builds it instead.
+- **One XPDRIVER.EXE for V3.0 to V3.7:** SYS.STB of V3.0 and V3.7 is identical, and
+  so are all 29 system addresses the driver uses; the updates are patches.
+  The V3.7 build ran on V3.0. V3.1 to V3.6 not tried (no disks). XPTEST.EXE
+  must be linked on each version (run-time library).
+- XPTEST needs MAXBUF 2100 or more and BYTLM 25000, ASTLM 25, BIOLM 25 (with
+  512-byte buffers and 4 receive buffers the defaults of V3.0 were enough).
+- AUTOCONFIGURE ALL loads the driver by itself: XPA0, XPB0, ...
+- NASA report NTRS 19850017882 (S. C. Johnson) shows how to use it by QIO.
