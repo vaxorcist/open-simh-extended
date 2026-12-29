@@ -299,6 +299,7 @@ extern int32 tmr_poll;                                  /* instructions per tick
 #define DMP_KEY_HALT        005     /* halt tributary, or all with address 0 */
 #define DMP_KEY_READ_MODEM  020     /* read modem signals */
 #define DMP_KEY_WRITE_MODEM 021     /* write modem outputs (DTR, RTS) */
+#define DMP_KEY_DIAG        022     /* DMP11: run interface diagnostic */
 #define DMP_STATUS_READ     0040    /* status access: read */
 #define DMP_STATUS_CLEAR    0100    /* status access: read and clear (counters) */
 #define DMP_STATUS_WRITE    0200    /* status access: write (parameters) */
@@ -949,6 +950,7 @@ typedef struct dmc_controller {
                                        bit 1 tributary, bit 0 full duplex */
     uint16 dmp_gss[DMP_STATUS_WORDS];/* global status slot */
     DMP_TRIB dmp_trib[DMP_MAX_TRIBS];/* established tributaries */
+    t_bool dmp_after_input;         /* a command has just been taken */
     uint8 dmp_xmt_errors;           /* consecutive transmit errors (output code 004) */
     /* Multipoint (modes 4-7): one DDCMP session per tributary */
     int dmp_loaded;                 /* tributary slot whose session is in the
@@ -960,6 +962,12 @@ typedef struct dmc_controller {
         ControllerState state;
         uint8 xmt_errors;
         } dmp_own;
+    struct {                        /* per line: a message that waits for a receive */
+        uint8   *buf;               /*   buffer of its tributary */
+        uint16  size;
+        t_bool  valid;
+        } dmp_hold[DMP_MAX_TRIBS + 1];
+    int dmp_diag;                   /* DMP11 interface diagnostic: the test that runs */
     BUFFER_QUEUE *dmp_pool;         /* common receive pool (receive buffers given
                                        for tributary 0) */
     TMXR *dmp_hub;                  /* DMP/DMV attached without a PEER: the
@@ -1471,6 +1479,7 @@ void dmc_fatal (CTLR *controller, uint16 sel6);
 void dmc_complete_transmit (CTLR *controller);
 t_bool dmc_is_looped (CTLR *controller);
 void dmc_svc_within (CTLR *controller, int32 delay);
+static void dmp_interface_diag (CTLR *controller);
 void dmc_start_control_output_transfer (CTLR *controller);
 uint8 dmp_buffer_station (CTLR *controller, BUFFER *buffer);
 void dmp_count_event (CTLR *controller, int word, t_bool low_byte);
@@ -4080,9 +4089,16 @@ if (!dmc_is_dmc(controller) && (controller->dmp_loaded >= 0)) {
     }
 
 /* Perform delayed register actions */
+if (controller->dmp_diag) {                     /* DMP11 interface diagnostic: nothing else runs */
+    controller->dmc_wr_delay = 0;
+    dmp_interface_diag(controller);
+    return SCPE_OK;
+    }
 if (controller->dmc_wr_delay) {
     controller->dmc_wr_delay = 0;
     dmc_process_command(controller);
+    if (controller->dmp_diag)                   /* the command has just started it */
+        return SCPE_OK;
     if (controller->link.xmt_buffer && !controller->lu_loop_wait) {
         sim_activate_notbefore (uptr, controller->link.xmt_buffer->buffer_return_time);
         return SCPE_OK;
@@ -4416,6 +4432,8 @@ t_bool dmc_buffer_fill_receive_buffers(CTLR *controller)
 {
 int ans = FALSE;
 
+if (!controller->line->conn)                /* a message that waits for a buffer belongs to */
+    controller->dmv_held_valid = FALSE;     /*   the old connection */
 if (dmv_boot_active(controller))            /* DMV11 booting its host: MOP only */
     return dmv_boot_receive(controller);
 if (dmp_multipoint(controller))             /* frames are routed by tributary address */
@@ -4469,7 +4487,8 @@ if (controller->state == Running) {
     }
 /* DMV11 remote load detect: watch for an Enter MOP Mode message also
    while the host does not run the board (its system may have stopped). */
-if (((controller->state != Running) || (controller->link.state == Halt)) &&
+if (!dmp_multipoint(controller) &&
+    ((controller->state != Running) || (controller->link.state == Halt)) &&
     dmv_remote_load_watch(controller) && dmv_peek(controller))
     ans = TRUE;
 return ans;
@@ -4572,6 +4591,8 @@ dmc_process_command(controller); // check for any other transfers
 /* Forget the mode and every tributary (master clear). */
 void dmp_reset_host_state(CTLR *controller)
 {
+int i;
+
 controller->dmp_station_known = FALSE;
 controller->dmp_station_type = 0;
 memset(controller->dmp_gss, 0, sizeof(controller->dmp_gss));
@@ -4579,6 +4600,9 @@ memset(controller->dmp_trib, 0, sizeof(controller->dmp_trib));
 controller->dmp_xmt_errors = 0;
 controller->dmp_loaded = -1;                /* the sessions went with the tributaries */
 controller->dmp_down_reported = FALSE;
+for (i = 0; i <= DMP_MAX_TRIBS; i++)
+    controller->dmp_hold[i].valid = FALSE;
+controller->dmp_diag = 0;
 /* Default global parameters (Table 4-3): NUMSYNC, streaming tributary
    timer, DELTA T, DEAD T, poll delay */
 controller->dmp_gss[033] = 010;
@@ -4984,6 +5008,95 @@ if (sel6 & (DMP_CTL_POOL_ENABLE|DMP_CTL_POOL_DISABLE)) {
 }
 
 /* Control command (type 1). */
+/* Latch or unlatch the polling state of a tributary.  TSS word 2 shows it.
+   The manuals leave its layout to an Appendix G that is not in the known
+   copies; the two values here are the ones that CZDMT test 29 checks (state
+   3 "dead" latched, and unlatched, which is "active"). */
+static void dmp_polling_control(CTLR *controller, uint8 station, uint16 sel6)
+{
+int slot = station ? dmp_find_trib(controller, station) : -1;
+uint16 level = *controller->csrs->sel4 & 3;
+
+sim_debug(DBG_INF, controller->device, "%s%d: Tributary %d polling state %s\n",
+          controller->device->name, controller->index, station, (sel6 & DMP_CTL_LATCH) ? "latched" : "unlatched");
+if (slot < 0)
+    return;
+if (sel6 & DMP_CTL_LATCH)
+    controller->dmp_trib[slot].tss[2] = 0220 | ((level == 3) ? 0100000 : 0);
+if (sel6 & DMP_CTL_UNLATCH)
+    controller->dmp_trib[slot].tss[2] = 0600;
+}
+
+/* DMP11 interface diagnostic (request key 022, EK-DMP11-TM-001 Appendix E):
+   the microcode and a program check the CSRs, both interrupt vectors and
+   the DMA path together, step by step.  Called when BSEL0 or BSEL3 has been
+   written. */
+#define DMP_DIAG_ONES   1       /* A done: CSRs all ones, waits for BSEL0 = 0 */
+#define DMP_DIAG_ZEROS  2       /* B done: CSRs all zero, BSEL0 = 200: again, 377: go on */
+#define DMP_DIAG_INTIN  3       /* C: BSEL3 = 377 asks for the input interrupt */
+#define DMP_DIAG_INTOUT 4       /* D: BSEL3 = 0 asks for the output interrupt */
+#define DMP_DIAG_NPR    5       /* E: BSEL0 = 0 copies a word, 200 ends the diagnostic */
+
+static void dmp_diag_csrs(CTLR *controller, uint16 value)
+{
+dmc_setreg(controller, 0, (*controller->csrs->sel0 & 0xFF00) | (value & 0377), DBG_RGC);   /* not BSEL1 */
+dmc_setreg(controller, 2, value, DBG_RGC);
+dmc_setreg(controller, 4, value, DBG_RGC);
+dmc_setreg(controller, 6, value, DBG_RGC);
+}
+
+static void dmp_interface_diag(CTLR *controller)
+{
+uint8 bsel0 = (uint8)(*controller->csrs->sel0 & 0377);
+uint8 bsel2 = (uint8)(*controller->csrs->sel2 & 0377);
+uint8 bsel3 = (uint8)(*controller->csrs->sel2 >> 8);
+
+switch (controller->dmp_diag) {
+    case DMP_DIAG_ONES:
+        if (bsel0 == 0) {
+            dmp_diag_csrs(controller, 0);
+            controller->dmp_diag = DMP_DIAG_ZEROS;
+            }
+        break;
+    case DMP_DIAG_ZEROS:
+        if (bsel0 == 0200) {
+            dmp_diag_csrs(controller, 0xFFFF);
+            controller->dmp_diag = DMP_DIAG_ONES;
+            }
+        else if (bsel0 == 0377)
+            controller->dmp_diag = DMP_DIAG_INTIN;
+        break;
+    case DMP_DIAG_INTIN:
+        if (bsel3 == 0377) {
+            dmc_setreg(controller, 0, *controller->csrs->sel0 | DMP_SEL0_M_IEI, DBG_RGC);
+            dmc_setinint(controller);
+            controller->dmp_diag = DMP_DIAG_INTOUT;
+            }
+        break;
+    case DMP_DIAG_INTOUT:
+        if (bsel3 == 0) {
+            dmc_setreg(controller, 0, *controller->csrs->sel0 | DMP_SEL0_M_IEO, DBG_RGC);
+            dmc_setoutint(controller);
+            controller->dmp_diag = DMP_DIAG_NPR;
+            }
+        break;
+    case DMP_DIAG_NPR:
+        if (bsel0 == 0200)                      /* the end: as after a master clear */
+            dmc_process_master_clear(controller);
+        else if (bsel0 == 0) {
+            uint32 from = *controller->csrs->sel4 | ((uint32)(bsel2 & 014) << 14);
+            uint32 to = *controller->csrs->sel6 | ((uint32)(bsel3 & 014) << 14);
+            uint16 word = 0;
+
+            if ((Map_ReadW(from, 2, &word) == 0) && (Map_WriteW(to, 2, &word) == 0))
+                dmc_setreg(controller, 0, (*controller->csrs->sel0 & 0xFF00) | 0377, DBG_RGC);
+            }
+        break;
+    default:
+        break;
+    }
+}
+
 static void dmp_control_command(CTLR *controller, uint8 station)
 {
 uint16 sel6 = *controller->csrs->sel6;
@@ -5001,16 +5114,15 @@ if (sel6 & DMP_STATUS_MASK) {
 /* BSEL7 tributary controls (Table 3-5), allowed with keys 000-004:
    enable the common receive pool with a quota increment in BSEL4 (0377 =
    unlimited, a sum of 0377 or more is error 140 and leaves 0376), disable
-   it, or latch/unlatch the polling state (multipoint polling is not
-   emulated, so those are accepted and ignored).  Reserved bits: error 134,
+   it, or latch/unlatch the polling state (shown in the TSS; the polling
+   itself does not change).  Reserved bits: error 134,
    and the command is ignored. */
 if (sel6 & DMP_CTL_RESERVED) {
     dmp_procedural_error(controller, station, DMP_ERR_BSEL7);
     return;
     }
 if (sel6 & (DMP_CTL_LATCH|DMP_CTL_UNLATCH))
-    sim_debug(DBG_INF, controller->device, "%s%d: Tributary %d polling state control 0%o ignored\n",
-              controller->device->name, controller->index, station, sel6 >> 8);
+    dmp_polling_control(controller, station, sel6);
 switch (key) {
     case DMP_KEY_NOP:
         dmp_pool_controls(controller, station, sel6);
@@ -5031,6 +5143,7 @@ switch (key) {
                 controller->dmp_trib[slot].in_use = TRUE;
                 controller->dmp_trib[slot].address = station;
                 dmp_tss_defaults(&controller->dmp_trib[slot]);
+                controller->dmp_trib[slot].tss[1] = (uint16)station << 8;   /* (CZDMT test 24) */
                 if (dmp_multipoint(controller)) {   /* its own DDCMP session */
                     DMP_TRIB *trib = &controller->dmp_trib[slot];
 
@@ -5104,6 +5217,16 @@ switch (key) {
             return;
             }
         dmp_return_buffers(controller, station);/* global: the common pool */
+        return;
+    case DMP_KEY_DIAG:                          /* DMP11: run interface diagnostic */
+        if (dmv_is_dmv(controller)) {
+            dmp_procedural_error(controller, station, DMP_ERR_BAD_KEY);
+            return;
+            }
+        sim_debug(DBG_INF, controller->device, "%s%d: Interface diagnostic\n",
+                  controller->device->name, controller->index);
+        dmp_diag_csrs(controller, 0xFFFF);
+        controller->dmp_diag = DMP_DIAG_ONES;
         return;
     case DMP_KEY_READ_MODEM:
         dmp_info_response(controller, 0, dmc_get_modem(controller) |
@@ -5220,7 +5343,9 @@ switch (controller->transfer_type) {
            station type can only be changed by a master clear, on the DMV11
            also by a mode definition with the diagnostic mode bit (BSEL1
            bit 3), which overrides the mode switches (manual Table 3-1). */
-        if (controller->dmp_station_known && (controller->dmp_station_type != mode) &&
+#define DMP_STATION_KIND(m) (((m) & 4) ? ((m) & 6) : 0) /* half or full duplex may change */
+        if (controller->dmp_station_known &&    /*   (CZDMT tests 15 and 16) */
+            (DMP_STATION_KIND (controller->dmp_station_type) != DMP_STATION_KIND (mode)) &&
             !(dmv_is_dmv(controller) && (*controller->csrs->sel0 & DMV_SEL0_M_DIAG)))
             dmp_procedural_error(controller, station, DMP_ERR_BAD_MODE);
         else {
@@ -5428,27 +5553,6 @@ return ((trib->ses.rcv.count > 0) ||
         (trib->pool_enabled && trib->pool_quota && (controller->dmp_pool->count > 0)));
 }
 
-/* Read from a line only while a tributary heard on it has a receive buffer,
-   as the point-to-point code does: otherwise the peer is held off by TCP
-   instead of by a stream of "no buffer" NAKs.  A line no tributary has been
-   heard on yet is always read (to learn who is there). */
-static t_bool dmp_line_may_receive(CTLR *controller, TMLN *lp)
-{
-int slot;
-t_bool bound = FALSE;
-
-for (slot = 0; slot < DMP_MAX_TRIBS; slot++) {
-    DMP_TRIB *trib = &controller->dmp_trib[slot];
-
-    if (!trib->in_use || (controller->dmp_hub && (trib->ses.drop != lp)))
-        continue;
-    bound = TRUE;
-    if (dmp_has_receive_buffer(controller, trib))
-        return TRUE;
-    }
-return !bound;
-}
-
 /* Pick the receive queue for a message to the loaded tributary (manual
    4.6.2.2): the common pool when the tributary may use it and its next
    buffer is big enough, else the private queue (whose next buffer may be
@@ -5481,20 +5585,52 @@ if ((controller->dmp_loaded >= 0) || !dmc_is_attached(controller->unit))
 for (i = 0; i < nlines; i++) {
     TMLN *lp = controller->dmp_hub ? &controller->dmp_hub->ldsc[i] : controller->line;
 
-    while (lp->conn && dmp_line_may_receive(controller, lp)) {
+    if (!lp->conn)                              /* what waited belongs to the old connection */
+        controller->dmp_hold[i].valid = FALSE;
+    while (lp->conn) {
         const uint8 *pkt = NULL;
         uint16 size = 0;
         int slot;
         DMP_TRIB *trib;
         size_t pool_before;
+        t_bool held = controller->dmp_hold[i].valid;
 
-        dmv_get_packet (controller, lp, &pkt, &size);
+        if (held) {
+            pkt = controller->dmp_hold[i].buf;
+            size = controller->dmp_hold[i].size;
+            }
+        else
+            dmv_get_packet (controller, lp, &pkt, &size);
         if (!pkt)
             break;
+        slot = dmp_find_trib(controller, pkt[5]);
+        /* A data or maintenance message for a tributary without a receive
+           buffer waits, and with it what comes behind it on this line: the
+           peer is held off by TCP instead of by a stream of "no buffer"
+           NAKs.  (With remote load detect it waits for one poll only: an
+           Enter MOP Mode message must get through.  In its own loop the
+           board sends the NAK.)  Control messages need no buffer. */
+        if ((slot >= 0) && (pkt[0] != DDCMP_ENQ) &&
+            !dmp_has_receive_buffer(controller, &controller->dmp_trib[slot]) && !lp->loopback) {
+            if (!held) {
+                controller->dmp_hold[i].buf = (uint8 *)realloc (controller->dmp_hold[i].buf, size);
+                memcpy (controller->dmp_hold[i].buf, pkt, size);
+                controller->dmp_hold[i].size = size;
+                controller->dmp_hold[i].valid = TRUE;
+                break;
+                }
+            if (!dmv_remote_load_watch(controller))
+                break;
+            controller->dmp_hold[i].valid = FALSE;
+            sim_debug(DBG_INF, controller->device, "%s%d: Message dropped: no receive buffer\n",
+                      controller->device->name, controller->index);
+            continue;
+            }
+        controller->dmp_hold[i].valid = FALSE;
         ans = TRUE;
         controller->buffers_received_from_net++;
         controller->ddcmp_control_packets_received += (pkt[0] == DDCMP_ENQ) ? 1 : 0;
-        if ((slot = dmp_find_trib(controller, pkt[5])) < 0) {
+        if (slot < 0) {
             sim_debug(DBG_INF, controller->device, "%s%d: Message for tributary %d ignored (not established here)\n",
                       controller->device->name, controller->index, pkt[5]);
             continue;
@@ -5841,6 +5977,7 @@ else {  /* DMP/DMV */
         controller->transfer_type = dmc_get_input_transfer_type(controller);
         dmp_process_command(controller);
         controller->transfer_state = Idle;
+        controller->dmp_after_input = TRUE;
         dmc_process_command(controller);            /* start any pending output */
         }
     }
@@ -6716,10 +6853,16 @@ if (controller->transfer_state == OutputControl) {
    finds the dead board and the start of the line fails (known issue 256). */
 if (dmc_is_dmc(controller) && !dmc_is_run_set(controller) && dmc_is_rqi_set(controller))
     return;
-if (dmc_is_rqi_set(controller)) {
+/* DMP11/DMV11: a program that leaves RQI set to issue several commands gets
+   the registers again after the next response (EK-DMP11-TM-001 4.2.1): a
+   response that is ready goes out between two commands. */
+if (dmc_is_rqi_set(controller) &&
+    !(!dmc_is_dmc(controller) && controller->dmp_after_input &&
+      (controller->control_out || dmc_buffer_queue_head(controller->completion_queue)))) {
     dmc_start_input_transfer(controller);
     return;
     }
+controller->dmp_after_input = FALSE;
 if (!dmc_is_dmc (controller) ||
     (*controller->csrs->sel0 & DMC_SEL0_M_ROMI) == 0) {
     if (dmc_is_run_set(controller)) {
