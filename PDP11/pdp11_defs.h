@@ -624,7 +624,8 @@ typedef struct pdp_dib DIB;
 #define INT_V_TQ        11
 #define INT_V_RY        12
 #define INT_V_XQ        13
-#define INT_V_XU        14
+#define INT_V_XU        13                              /* Unibus only: shares XQ's bit (Qbus only) */
+#define INT_V_CH        14
 #define INT_V_TU        15
 #define INT_V_RF        16
 #define INT_V_RC        17
@@ -635,8 +636,9 @@ typedef struct pdp_dib DIB;
 #define INT_V_DUPTX     22
 #define INT_V_KMCA      23
 #define INT_V_KMCB      24
-#define INT_V_UCB       25
-#define INT_V_CH        26
+#define INT_V_UCB       25                              /* UC15 only */
+#define INT_V_DURX      25                              /* DU11 (not in the UC15) */
+#define INT_V_DUTX      26
 #define INT_V_NG        27
 #define INT_V_DHRX      28
 #define INT_V_DHTX      29
@@ -665,7 +667,7 @@ typedef struct pdp_dib DIB;
 #define INT_V_LK        17
 #define INT_V_TDRX      18
 #define INT_V_TDTX      19
-#define INT_V_DUVRX     20                              /* DU11/DUV11 */
+#define INT_V_DUVRX     20                              /* DUV11 */
 #define INT_V_DUVTX     21
 
 #define INT_V_PIR3      0                               /* BR3 */
@@ -674,6 +676,8 @@ typedef struct pdp_dib DIB;
 
 #define INT_PIR7        (1u << INT_V_PIR7)
 #define INT_UCB         (1u << INT_V_UCB)
+#define INT_DURX        (1u << INT_V_DURX)
+#define INT_DUTX        (1u << INT_V_DUTX)
 #define INT_PIR6        (1u << INT_V_PIR6)
 #define INT_CLK         (1u << INT_V_CLK)
 #define INT_PCLK        (1u << INT_V_PCLK)
@@ -803,8 +807,10 @@ typedef struct pdp_dib DIB;
 #define IPL_LK          4           /* XXX just a guess */
 #define IPL_TDRX        4
 #define IPL_TDTX        4
-#define IPL_DUVRX       4                               /* DUV11 BR4; DU11 BR5 on the real board */
+#define IPL_DUVRX       4                               /* DUV11 */
 #define IPL_DUVTX       4
+#define IPL_DURX        5                               /* DU11 */
+#define IPL_DUTX        5
 
 #define IPL_PIR7        7
 #define IPL_PIR6        6

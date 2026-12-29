@@ -276,6 +276,8 @@ t_stat tmxr_set_line_port_speed_control (TMXR *mp, int line);
 t_stat tmxr_clear_line_port_speed_control (TMXR *mp, int line);
 t_stat tmxr_set_get_modem_bits (TMLN *lp, int32 bits_to_set, int32 bits_to_clear, int32 *incoming_bits);
 t_stat tmxr_set_line_loopback (TMLN *lp, t_bool enable_loopback);
+t_bool tmxr_connect_line_loopback (TMLN *lp);
+void tmxr_flush_line_loopback (TMLN *lp);
 t_bool tmxr_get_line_loopback (TMLN *lp);
 t_bool tmxr_get_line_loopback_connector (TMLN *lp);
 t_stat tmxr_set_line_halfduplex (TMLN *lp, t_bool enable_loopback);

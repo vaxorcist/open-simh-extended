@@ -283,7 +283,7 @@ REG mba2_reg[] = {
     { ORDATA (BAE, massbus[2].bae, 6) },
     { ORDATA (CS3, massbus[2].cs3, 16) },
     { FLDATA (IFF, massbus[2].iff, 0) },
-    { FLDATA (INT, IREQ (TU), INT_V_TU) },
+    { FLDATA (INT, IREQ (RS), INT_V_RS) },
     { FLDATA (SC, massbus[2].cs1, CSR_V_ERR) },
     { FLDATA (DONE, massbus[2].cs1, CSR_V_DONE) },
     { FLDATA (IE, massbus[2].cs1, CSR_V_IE) },

@@ -211,7 +211,7 @@ if (dibp == NULL)
     return SCPE_IERR;
 newvec = (uint32) get_uint (cptr, DEV_RDX, 01000, &r);
 if ((r != SCPE_OK) ||
-    ((newvec + (dibp->vnum * 4)) >= 01000) ||           /* total too big? */
+    ((newvec + (dibp->vnum * 4)) > 01000) ||            /* total too big? */
     (newvec & ((dibp->vnum > 1)? 07: 03)))              /* properly aligned value? */
     return SCPE_ARG;
 dibp->vec = newvec;

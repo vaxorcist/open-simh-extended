@@ -54,6 +54,16 @@
    clock bit, system test by the board's 5 kHz test clock; nothing goes to
    the line in these modes.
 
+   29-Dec-26    Ulli    DEC's diagnostics CZDUA-F (DU11) and CZDUQ-V (DUV11) pass
+                        (known issues 257-259): maintenance modes: the empty
+                        receive shift register no longer counts as line bits,
+                        external sync and an idle transmitter start with one
+                        clock pulse, external sync without search sync shows
+                        the shift register in RXDBUF, the sync character is in
+                        RXDBUF, the external loop has the clock edges of the
+                        internal loop; the DU11 interrupts at BR5; each of the
+                        two conditions of a vector interrupts by itself; TXDBUF
+                        reads all ones on the DU11
    01-Dec-26    Ulli    ATTACH DUn/DUVn LOOPBACK (loopback test connector) stays
                         through a master reset and the maintenance modes
                         (sim_tmxr; known issue 147); the modem leads of a looped
@@ -286,15 +296,20 @@ typedef struct {
                                                    in a row while hunting */
     uint32      rxmsgs;                         /* messages received */
     /* interrupt request edges */
-    t_bool      rxcond, txcond;
+    uint8       rxcond, txcond;                 /* conditions that are true (bit 0 done, bit 1
+                                                   data set change / data not available) */
+    uint8       rxreq, txreq;                   /* conditions whose request waits for the CPU */
     /* bit-level engine (maintenance modes) */
     uint32      b_txseq;                        /* bits still to send of the current character */
     int32       b_txn;                          /* how many */
     int32       b_txout;                        /* transmitter output (1 mark, 0 space) */
     t_bool      b_txact;                        /* transmitter has started (fill when empty) */
+    t_bool      b_txstart;                      /* idle transmitter: the starting clock pulse
+                                                   has come, the first bit follows */
     uint32      b_rxsh;                         /* receiver shift register */
     int32       b_rxcnt;                        /* bits of the current character so far */
-    int32       b_rxstate;                      /* 0 hunting, 1 one sync seen, 2 framing, 3 iso start */
+    int32       b_rxstate;                      /* 0 hunting, 1 one sync seen, 2 framing, 3 iso start,
+                                                   4 external sync: takes effect with the next clock */
     int32       b_clkphase;                     /* system test clock: next edge (0 positive, 1 negative) */
     } DUVLINE;
 
@@ -349,6 +364,7 @@ static void duv_clear (int32 l);
 static void duv_get_modem (int32 l);
 static void duv_set_modem (int32 l);
 static void duv_update_ints (int32 l);
+static void duv_set_req (void);
 static void duv_rx_start (int32 l);
 static void duv_tx_abort (int32 l, const char *why);
 static void duv_bit_reset (int32 l);
@@ -607,9 +623,9 @@ switch (reg) {
             }
         break;
 
-    default:                                    /* TXDBUF: write-only, reads 0 */
-        orig = 0;
-        *data = 0;
+    default:                                    /* TXDBUF: write-only, the data */
+        orig = 0;                               /*   lines are not driven: */
+        *data = (UNIBUS) ? 0177777 : 0;         /*   DU11 all ones (CZDUA test 6), DUV11 0 (CZDUQ) */
         break;
     }
 duv_update_ints (l);
@@ -674,7 +690,7 @@ switch (reg) {
         if (!(orig & RXCSR_M_SCHSYN) && (dl->rxcsr & RXCSR_M_SCHSYN)) {   /* search sync on */
             if (duv_mode (l) != MODE_INTSYN)
                 dl->rxcsr |= RXCSR_M_RXACT;     /*   external sync, isochronous: follows */
-            dl->b_rxstate = (duv_mode (l) == MODE_EXTSYN) ? 2 : 0;
+            dl->b_rxstate = (duv_mode (l) == MODE_EXTSYN) ? 4 : 0;
             dl->b_rxcnt = 0;
             if (duv_maint (l) == MAINT_NORMAL)
                 duv_rx_start (l);
@@ -701,7 +717,7 @@ switch (reg) {
             duv_tx_abort (l, "maintenance mode changed");
             dl->rlen = dl->rpos = 0;
             duv_bit_reset (l);
-            dl->b_txact = FALSE;
+            dl->b_txact = dl->b_txstart = FALSE;
             dl->b_txn = 0;
             dl->b_txout = 1;
             tmxr_set_line_loopback (&duv_ldsc[l], newmaint == MAINT_EXTLOOP);  /* H315A loops the modem lines */
@@ -710,19 +726,13 @@ switch (reg) {
                 sim_activate (duv_units + l, 1);
             sim_debug (DBG_BIT, DUVDPTR, "line %d: maintenance mode %s\n", l, duv_maints[newmaint]);
             }
-        if ((newmaint == MAINT_INTLOOP) &&      /* single step clock: TX shifts on the */
-            ((orig ^ dl->txcsr) & TXCSR_M_SSCLK)) { /*  positive edge, RX samples on the negative */
+        if (((newmaint == MAINT_INTLOOP) || (newmaint == MAINT_EXTLOOP)) &&
+            ((orig ^ dl->txcsr) & TXCSR_M_SSCLK)) { /* single step clock: TX shifts on the */
+                                                /*   positive edge, RX samples on the negative */
             if (dl->txcsr & TXCSR_M_SSCLK)
                 duv_bit_txclock (l);
             else
                 duv_bit_rxclock (l);
-            }
-        if ((newmaint == MAINT_EXTLOOP) &&      /* external loop: SS CLK (0) drives CLK EXT */
-            ((orig ^ dl->txcsr) & TXCSR_M_SSCLK)) {
-            if (dl->txcsr & TXCSR_M_SSCLK)
-                duv_bit_rxclock (l);
-            else
-                duv_bit_txclock (l);
             }
         if ((orig & TXCSR_M_SEND) && !(dl->txcsr & TXCSR_M_SEND)) {
             /* SEND off: the character in the shift register completes, the
@@ -819,34 +829,48 @@ if (newm != oldm) {
     }
 }
 
+/* Bus requests: the DU11 is on BR5 (its priority plug as DEC ships it, and
+   what CZDUE checks), the DUV11 on the Qbus's level 4. */
+
+static void duv_set_req (void)
+{
+#if defined (VM_PDP11)
+if (UNIBUS) {
+    if (duv_rxi) SET_INT (DURX); else CLR_INT (DURX);
+    if (duv_txi) SET_INT (DUTX); else CLR_INT (DUTX);
+    return;
+    }
+#endif
+if (duv_rxi) SET_INT (DUVRX); else CLR_INT (DUVRX);
+if (duv_txi) SET_INT (DUVTX); else CLR_INT (DUVTX);
+}
+
 /* Interrupts.  A request is made when its condition (flag and enable)
    becomes true, and withdrawn when the condition goes away; the
-   acknowledge takes it (the flag stays). */
+   acknowledge takes it (the flag stays).  The two conditions of a vector
+   count separately: a data set change that comes while RX done is still
+   set (or DNA while TX done is) interrupts by itself, also when the
+   program has cleared the other flag meanwhile (DEC's CZDUV). */
 
 static void duv_update_ints (int32 l)
 {
 DUVLINE *dl = &duv_line[l];
-t_bool rx = ((dl->rxcsr & RXCSR_M_RXDONE) && (dl->rxcsr & RXCSR_M_RXIE)) ||
-            ((dl->rxcsr & RXCSR_M_DSCHNG) && (dl->rxcsr & RXCSR_M_DSIE));
-t_bool tx = ((dl->txcsr & TXCSR_M_TXDONE) && (dl->txcsr & TXCSR_M_TXIE)) ||
-            ((dl->txcsr & TXCSR_M_DNA) && (dl->txcsr & TXCSR_M_DNAIE));
+uint8 rx = (((dl->rxcsr & RXCSR_M_RXDONE) && (dl->rxcsr & RXCSR_M_RXIE)) ? 1 : 0) |
+           (((dl->rxcsr & RXCSR_M_DSCHNG) && (dl->rxcsr & RXCSR_M_DSIE)) ? 2 : 0);
+uint8 tx = (((dl->txcsr & TXCSR_M_TXDONE) && (dl->txcsr & TXCSR_M_TXIE)) ? 1 : 0) |
+           (((dl->txcsr & TXCSR_M_DNA) && (dl->txcsr & TXCSR_M_DNAIE)) ? 2 : 0);
 
-if (rx && !dl->rxcond) {
-    duv_rxi |= (1u << l);
+if (rx & ~dl->rxcond)
     sim_debug (DBG_INT, DUVDPTR, "line %d: receiver interrupt request\n", l);
-    }
-if (!rx)
-    duv_rxi &= ~(1u << l);
-if (tx && !dl->txcond) {
-    duv_txi |= (1u << l);
+if (tx & ~dl->txcond)
     sim_debug (DBG_INT, DUVDPTR, "line %d: transmitter interrupt request\n", l);
-    }
-if (!tx)
-    duv_txi &= ~(1u << l);
+dl->rxreq = (dl->rxreq | (rx & ~dl->rxcond)) & rx;
+dl->txreq = (dl->txreq | (tx & ~dl->txcond)) & tx;
 dl->rxcond = rx;
 dl->txcond = tx;
-if (duv_rxi) SET_INT (DUVRX); else CLR_INT (DUVRX);
-if (duv_txi) SET_INT (DUVTX); else CLR_INT (DUVTX);
+if (dl->rxreq) duv_rxi |= (1u << l); else duv_rxi &= ~(1u << l);
+if (dl->txreq) duv_txi |= (1u << l); else duv_txi &= ~(1u << l);
+duv_set_req ();
 }
 
 static int32 duv_rxinta (void)
@@ -855,9 +879,10 @@ int32 l;
 
 for (l = 0; l < duv_desc.lines; l++)
     if (duv_rxi & (1u << l)) {
-        duv_rxi &= ~(1u << l);
-        if (duv_rxi == 0)
-            CLR_INT (DUVRX);
+        duv_line[l].rxreq &= duv_line[l].rxreq - 1;     /* one condition per interrupt */
+        if (duv_line[l].rxreq == 0)
+            duv_rxi &= ~(1u << l);
+        duv_set_req ();
         sim_debug (DBG_INT, DUVDPTR, "line %d: receiver interrupt, vector 0%o\n", l, duv_dib.vec + (l * 010));
         return duv_dib.vec + (l * 010);
         }
@@ -870,9 +895,10 @@ int32 l;
 
 for (l = 0; l < duv_desc.lines; l++)
     if (duv_txi & (1u << l)) {
-        duv_txi &= ~(1u << l);
-        if (duv_txi == 0)
-            CLR_INT (DUVTX);
+        duv_line[l].txreq &= duv_line[l].txreq - 1;
+        if (duv_line[l].txreq == 0)
+            duv_txi &= ~(1u << l);
+        duv_set_req ();
         sim_debug (DBG_INT, DUVDPTR, "line %d: transmitter interrupt, vector 0%o\n", l, duv_dib.vec + 4 + (l * 010));
         return duv_dib.vec + 4 + (l * 010);
         }
@@ -1143,9 +1169,9 @@ static void duv_bit_reset (int32 l)
 {
 DUVLINE *dl = &duv_line[l];
 
-dl->b_rxsh = 0;
+dl->b_rxsh = 0xFFFF;                            /* all ones */
 dl->b_rxcnt = 0;
-dl->b_rxstate = ((duv_mode (l) == MODE_EXTSYN) && (dl->rxcsr & RXCSR_M_SCHSYN)) ? 2 : 0;
+dl->b_rxstate = ((duv_mode (l) == MODE_EXTSYN) && (dl->rxcsr & RXCSR_M_SCHSYN)) ? 4 : 0;
 }
 
 static int32 duv_bit_txoutput (int32 l)
@@ -1177,9 +1203,15 @@ int32 n;
 if (dl->b_txn == 0) {                           /* character done: load the next */
     if (!(dl->txcsr & TXCSR_M_SEND)) {
         dl->b_txact = FALSE;
+        dl->b_txstart = FALSE;
         dl->b_txout = 1;                        /* mark hold */
         return;
         }
+    if (dl->hold_full && !dl->b_txact && !dl->b_txstart) {
+        dl->b_txstart = TRUE;                   /* idle transmitter: this clock pulse starts */
+        return;                                 /*   it, the first bit comes with the next */
+        }                                       /*   one (DEC's CZDUD) */
+    dl->b_txstart = FALSE;
     if (dl->hold_full) {
         c = dl->txdbuf;
         dl->hold_full = FALSE;
@@ -1225,6 +1257,14 @@ int32 n = wl + (duv_parity (l) ? 1 : 0);
 uint32 sync = dl->parcsr & PARCSR_M_SYNC & ((1u << wl) - 1);
 int32 bit = duv_bit_rxinput (l);
 
+if ((duv_mode (l) == MODE_EXTSYN) && !(dl->rxcsr & RXCSR_M_SCHSYN) &&
+    ((dl->txcsr & (TXCSR_M_HALFDUP|TXCSR_M_SEND)) != (TXCSR_M_HALFDUP|TXCSR_M_SEND))) {
+    /* external sync, not yet searching: RXDBUF shows the shift register,
+       the bits run through it (DEC's CZDUE test 2) */
+    dl->b_rxsh = ((dl->b_rxsh & ((1u << n) - 1)) >> 1) | ((uint32)bit << (n - 1));
+    dl->rxdbuf = (uint16)((dl->rxdbuf & ~RXDBUF_M_DATA) | (dl->b_rxsh & ((1u << wl) - 1)));
+    return;
+    }
 if (!duv_rx_enabled (l))
     return;
 sim_debug (DBG_BIT, DUVDPTR, "line %d: RX bit %d (state %d)\n", l, bit, dl->b_rxstate);
@@ -1232,12 +1272,19 @@ switch (duv_mode (l)) {
 
     case MODE_INTSYN:
     case MODE_EXTSYN:
-        dl->b_rxsh = (dl->b_rxsh >> 1) | ((uint32)bit << (n - 1));
+        if (dl->b_rxstate == 4) {               /* external sync: this clock pulse takes */
+            dl->b_rxstate = 2;                  /*   search sync over, the next bit is the */
+            return;                             /*   first of a character (DEC's CZDUB, C) */
+            }
+        dl->b_rxsh = ((dl->b_rxsh & ((1u << n) - 1)) >> 1) | ((uint32)bit << (n - 1));
         if (dl->b_rxstate == 0) {               /* hunting: a sync character in the last n bits */
-            if ((dl->b_rxsh & ((1u << wl) - 1)) == sync) {
+            if (dl->b_rxcnt < n)                /*   (bits from the line only, not what the */
+                ++dl->b_rxcnt;                  /*   empty shift register held) */
+            if ((dl->b_rxcnt >= n) && ((dl->b_rxsh & ((1u << wl) - 1)) == sync)) {
                 if (dl->onesync) {
                     dl->b_rxstate = 2;
                     dl->rxcsr |= RXCSR_M_RXACT;
+                    dl->rxdbuf = (uint16)((dl->rxdbuf & ~RXDBUF_M_DATA) | sync);    /* held, no RX done */
                     sim_debug (DBG_BIT, DUVDPTR, "line %d: synchronized (one sync character)\n", l);
                     }
                 else
@@ -1253,6 +1300,7 @@ switch (duv_mode (l)) {
             if ((dl->b_rxsh & ((1u << wl) - 1)) == sync) {
                 dl->b_rxstate = 2;
                 dl->rxcsr |= RXCSR_M_RXACT;
+                dl->rxdbuf = (uint16)((dl->rxdbuf & ~RXDBUF_M_DATA) | sync);    /* held, no RX done */
                 sim_debug (DBG_BIT, DUVDPTR, "line %d: synchronized (two sync characters)\n", l);
                 }
             else
@@ -1344,7 +1392,7 @@ duv_tx_abort (l, "clear");
 dl->rlen = dl->rpos = 0;
 dl->b_txn = 0;
 dl->b_txout = 1;
-dl->b_txact = FALSE;
+dl->b_txact = dl->b_txstart = FALSE;
 dl->b_clkphase = 0;
 duv_bit_reset (l);
 sim_cancel (duv_units + l);
@@ -1356,7 +1404,7 @@ if (duv_ldsc) {
     else
         duv_get_modem (l);                      /* the maintenance mode ended */
     }
-dl->rxcond = dl->txcond = FALSE;
+dl->rxcond = dl->txcond = dl->rxreq = dl->txreq = 0;
 duv_rxi &= ~(1u << l);
 duv_txi &= ~(1u << l);
 duv_update_ints (l);
@@ -1400,8 +1448,10 @@ for (l = 0; l < duv_desc.lines; l++) {
         ++attached;
     }
 duv_rxi = duv_txi = 0;
-CLR_INT (DUVRX);
-CLR_INT (DUVTX);
+duv_set_req ();
+#if defined (VM_PDP11)
+duv_dib.vloc = (UNIBUS) ? IVCL (DURX) : IVCL (DUVRX);   /* BR5 or Qbus level 4 */
+#endif
 tmxr_set_modem_control_passthru (&duv_desc);    /* we drive the modem lines */
 duv_desc.notelnet = TRUE;                       /* raw TCP */
 duv_desc.dptr = DUVDPTR;
@@ -1842,8 +1892,7 @@ const char helpString[] =
     "++RX INP (bit 10) shows it.\n"
     "+External loop (10)\n"
     "++The same through the modem test connector (H315A, taken as\n"
-    "++installed): the clock is the inverted single step clock; the\n"
-    "++modem control lines are looped.\n"
+    "++installed); the modem control lines are looped.\n"
     "+System test (11)\n"
     "++The board's 5 kHz test clock (SET %U SYSCLOCK) drives transmitter\n"
     "++and receiver; the transmitter output goes into the receiver.\n"
