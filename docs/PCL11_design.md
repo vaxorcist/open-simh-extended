@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/PCL11_design.md  v8, 2026-12-29 (v8: IVP hangs with a wrong vector; v7: driver installed and tested on V4.7, table of versions; v6: DEC's driver VAX PCL V1.2 and DECnet work; v5: DEC's diagnostics pass, CRC and other corrections, CD claim corrected; v4: product lists of DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
+<!-- open-simh-extended/docs/PCL11_design.md  v9, 2026-12-29 (v9: DECnet over two PCL11s, PCL11_Guide.docx; v8: IVP hangs with a wrong vector; v7: driver installed and tested on V4.7, table of versions; v6: DEC's driver VAX PCL V1.2 and DECnet work; v5: DEC's diagnostics pass, CRC and other corrections, CD claim corrected; v4: product lists of DEC's CDs of 1989; v3: SPD of VAX PCL V2.0; v2: web search for XPDRIVER, DEC's diagnostics) -->
 # PCL11-B: design and state
 
 `PDP11/pdp11_pcl.c`, device `PCL`, branch `pcl11`, patch 52. PDP-11 (Unibus),
@@ -104,7 +104,10 @@ Line `PCL-c`, circuit `PCL-c.t`; TRIBUTARY is the partner's TDM address:
 
 Tested with one PCL11 per node: circuit on, nodes reachable, NCP.EXE copied
 there and back identical, LOOP NODE 50 x 500, SET HOST; no inbound or outbound
-PCL errors. Several PCL11s or several circuits per PCL11 were only defined, not run.
+PCL errors. With two PCL11s per node (lines PCL-0 and PCL-1) both circuits come up,
+DECnet uses one of them, and the other takes over after SET CIRCUIT ... STATE OFF.
+Several circuits on one PCL11 (three nodes) were not run.
+User guide: `docs/PCL11_Guide.docx`.
 A licence key is needed as for every line (V3.1 key: VMS V3.4 or later).
 
 ## 7. DEC's driver XPDRIVER
