@@ -17,6 +17,8 @@
 
   Modification history:
 
+  29-Dec-26  Ulli A byte write to SEL4 or SEL6 changes that byte only (CZKCC
+                 test 26; known issue 271).
   29-Nov-26  Ulli The DIB's vector count is per KMC (2): the I/O library
                  multiplies it by the number of KMCs (lnt/ulnt).  SET KDP
                  DEVICES=n set it to 2n, so the conflict check, SHOW and the

@@ -40,6 +40,11 @@
                   BOOTOFFSET, PASSWORD, CORRUPTION), as the DUP and DU show
                   theirs; the DMC's SHOW name CORRUPTION (was CORRUPT, while
                   SET takes CORRUPTION); no stray line ends (known issue 154)
+  29-Dec-26  Ulli DMP11/DMV11: DEC's CZDMT passes (known issues 266-270):
+                  several responses in a row, half/full duplex in a second
+                  mode definition, interface diagnostic of the DMP11,
+                  control messages without a receive buffer, station and
+                  polling state in the tributary status.
   29-Dec-26  Ulli DMC11/DMR11: DEC's CZDMI (DMR11) and CZDMH (DMC11) pass (known
                   issues 260-265): base table in memory (error counters,
                   shut down), Resume, procedure errors, thresholds, DMR mode,

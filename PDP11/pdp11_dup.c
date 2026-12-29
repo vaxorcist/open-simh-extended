@@ -36,6 +36,11 @@
    characters both initially and between DDCMP packets.
 
    15-May-13    MP      Initial implementation
+   29-Dec-26    Ulli    DUP11 maintenance modes and DPV11 maintenance mode and
+                        loopback connector work bit by bit, SDLC, DEC mode and
+                        BISYNC-like protocols included; DEC's diagnostics
+                        CZDPB-CZDPE and CVDPV pass (known issues 272, 273).
+                        A device reset drops DTR and RTS on the line, too
    01-Dec-26    Ulli    HELP Attach: ATTACH %U LOOPBACK (loopback test
                         connector), which a device reset or the maintenance
                         modes no longer remove (sim_tmxr; known issues 148, 151)
@@ -583,6 +588,71 @@ static UNIT dup_poll_unit_template = {
 
 static UNIT dup_units[DUP_LINES+1];    /* One unit per line and a polling unit */
 
+/* State of the DUP11's maintenance modes (see dup_bits_... below) */
+
+typedef struct {
+    uint32  active;                                     /* a maintenance mode is on */
+    uint32  clock;                                      /* level of the clock */
+    uint32  timer;                                      /* free-running clock (TXDBUF bit 11) */
+    /* transmitter: "bit sync buffer", clocked at the end of a character */
+    uint32  ssom;                                       /* TSOM, synchronized */
+    uint32  sflg;                                       /* a flag or SYNC character goes out */
+    uint32  scrc;                                       /* the CRC goes out */
+    uint32  space;                                      /* 16 zeros go out */
+    uint32  sabort;                                     /* an abort (DEC mode: marks) goes out */
+    uint32  sentxac;                                    /* transmitter works */
+    uint32  smark;                                      /* DEC mode: marks after the CRC */
+    uint32  skpseq;                                     /* TXDBUF was not loaded in time */
+    uint32  last;                                       /* the additional last flag */
+    uint32  tcsc;                                       /* bit counter, 15 = last bit */
+    uint32  t1bc;                                       /* consecutive ones sent */
+    uint32  txsr;                                       /* shift register */
+    uint32  txcrc;
+    uint32  txdat;                                      /* the bit on the line */
+    /* receiver */
+    uint32  enr1bc;                                     /* a zero was seen: count ones */
+    uint32  r1bc;                                       /* the last bits, 1s counter */
+    uint32  rxsr;                                       /* shift register */
+    uint32  rcsc;                                       /* bits of this character */
+    uint32  frm;                                        /* framed */
+    uint32  mesg;                                       /* message active */
+    uint32  rxcrc;
+    } DUP_BITS;
+
+static DUP_BITS dup_bits[DUP_LINES];
+
+/* State of the DPV11's model of its USYNRT chip (see dpv_... below) */
+
+typedef struct {
+    uint32  active;                                     /* this model works */
+    /* transmitter */
+    uint32  tstate;                                     /* what is on the line */
+    uint32  tleft;                                      /* its bits left */
+    uint32  tsr;                                        /* shift register */
+    uint32  tones;                                      /* consecutive ones */
+    uint32  tcrc;
+    uint32  tparity;
+    uint32  tchars;                                     /* characters since the flag (BOP) */
+    uint32  tused;                                      /* TDSR's contents went out */
+    uint32  tlast;                                      /* TEOM came with this character */
+    uint32  tended;                                     /* TEOM done, CRC sent */
+    /* receiver */
+    uint32  ron;                                        /* synchronized */
+    uint32  rones;                                      /* consecutive ones */
+    uint32  rsync;                                      /* last bits, for flag and SYNC */
+    uint32  ra, racnt;                                  /* the last 8 bits: maybe a flag */
+    uint32  rb, rbcnt;                                  /* the last 16 bits: maybe the CRC */
+    uint32  rc, rccnt;                                  /* the character */
+    uint32  rcrc;
+    uint32  rchars;                                     /* characters of this message */
+    uint32  raddr;                                      /* still in the address field */
+    uint32  rctl;                                       /* control bytes to come */
+    uint32  rlast, rlcnt;                               /* COP with CRC: two characters wait */
+    uint32  rsfd;                                       /* SFD is on for one bit */
+    } DPV_BITS;
+
+static DPV_BITS dpv_bits[DUP_LINES];
+
 static REG dup_reg[] = {
     { BRDATADF (RXCSR,          dup_rxcsr,  DEV_RDX, 16, DUP_LINES, "receive control/status register",  dup_rxcsr_bits) },
     { BRDATADF (RXDBUF,        dup_rxdbuf,  DEV_RDX, 16, DUP_LINES, "receive data buffer",              dup_rxdbuf_bits) },
@@ -602,6 +672,7 @@ static REG dup_reg[] = {
     { BRDATAD  (TPSTART,   dup_xmtpkstart,  DEV_RDX, 32, DUP_LINES, "transmit digest packet start time") },
     { BRDATAD  (RPINOFF,   dup_rcvpkinoff,  DEV_RDX, 16, DUP_LINES, "receive digest packet offset") },
     { BRDATAD  (CORRUPT,   dup_corruption,  DEV_RDX, 32, DUP_LINES, "data corruption factor (0.1%)") },
+    { SAVEDATA (BITS,            dup_bits) },
     { NULL }
     };
 
@@ -623,6 +694,7 @@ static REG dpv_reg[] = {
     { BRDATAD  (TPSTART,   dup_xmtpkstart,  DEV_RDX, 32, DUP_LINES, "transmit digest packet start time") },
     { BRDATAD  (RPINOFF,   dup_rcvpkinoff,  DEV_RDX, 16, DUP_LINES, "receive digest packet offset") },
     { BRDATAD  (CORRUPT,   dup_corruption,  DEV_RDX, 32, DUP_LINES, "data corruption factor (0.1%)") },
+    { SAVEDATA (BITS,            dpv_bits) },
     { NULL }
     };
 
@@ -784,37 +856,6 @@ DEVICE dpv_dev = {
    counts it.  The names of the state follow the signals in the manual. */
 
 #define DUP_HALF_BIT    50                              /* instructions, 5 kHz clock */
-
-typedef struct {
-    uint32  active;                                     /* a maintenance mode is on */
-    uint32  clock;                                      /* level of the clock */
-    uint32  timer;                                      /* free-running clock (TXDBUF bit 11) */
-    /* transmitter: "bit sync buffer", clocked at the end of a character */
-    uint32  ssom;                                       /* TSOM, synchronized */
-    uint32  sflg;                                       /* a flag or SYNC character goes out */
-    uint32  scrc;                                       /* the CRC goes out */
-    uint32  space;                                      /* 16 zeros go out */
-    uint32  sabort;                                     /* an abort (DEC mode: marks) goes out */
-    uint32  sentxac;                                    /* transmitter works */
-    uint32  smark;                                      /* DEC mode: marks after the CRC */
-    uint32  skpseq;                                     /* TXDBUF was not loaded in time */
-    uint32  last;                                       /* the additional last flag */
-    uint32  tcsc;                                       /* bit counter, 15 = last bit */
-    uint32  t1bc;                                       /* consecutive ones sent */
-    uint32  txsr;                                       /* shift register */
-    uint32  txcrc;
-    uint32  txdat;                                      /* the bit on the line */
-    /* receiver */
-    uint32  enr1bc;                                     /* a zero was seen: count ones */
-    uint32  r1bc;                                       /* the last bits, 1s counter */
-    uint32  rxsr;                                       /* shift register */
-    uint32  rcsc;                                       /* bits of this character */
-    uint32  frm;                                        /* framed */
-    uint32  mesg;                                       /* message active */
-    uint32  rxcrc;
-    } DUP_BITS;
-
-static DUP_BITS dup_bits[DUP_LINES];
 
 #define CRC_DEC     0x8005                              /* CRC-16 */
 #define CRC_SDLC    0x1021                              /* CRC-CCITT */
@@ -1242,36 +1283,6 @@ return data;
 #define DPV_BIT_TIME    60                              /* instructions */
 
 enum dpv_tx { DPV_TXIDLE, DPV_TXSYNC, DPV_TXDATA, DPV_TXCRC, DPV_TXSPACE, DPV_TXABORT, DPV_TXMARK };
-
-typedef struct {
-    uint32  active;                                     /* this model works */
-    /* transmitter */
-    uint32  tstate;                                     /* what is on the line */
-    uint32  tleft;                                      /* its bits left */
-    uint32  tsr;                                        /* shift register */
-    uint32  tones;                                      /* consecutive ones */
-    uint32  tcrc;
-    uint32  tparity;
-    uint32  tchars;                                     /* characters since the flag (BOP) */
-    uint32  tused;                                      /* TDSR's contents went out */
-    uint32  tlast;                                      /* TEOM came with this character */
-    uint32  tended;                                     /* TEOM done, CRC sent */
-    /* receiver */
-    uint32  ron;                                        /* synchronized */
-    uint32  rones;                                      /* consecutive ones */
-    uint32  rsync;                                      /* last bits, for flag and SYNC */
-    uint32  ra, racnt;                                  /* the last 8 bits: maybe a flag */
-    uint32  rb, rbcnt;                                  /* the last 16 bits: maybe the CRC */
-    uint32  rc, rccnt;                                  /* the character */
-    uint32  rcrc;
-    uint32  rchars;                                     /* characters of this message */
-    uint32  raddr;                                      /* still in the address field */
-    uint32  rctl;                                       /* control bytes to come */
-    uint32  rlast, rlcnt;                               /* COP with CRC: two characters wait */
-    uint32  rsfd;                                       /* SFD is on for one bit */
-    } DPV_BITS;
-
-static DPV_BITS dpv_bits[DUP_LINES];
 
 #define DPV_BOP(dup)    (!(dup_parcsr[dup] & PARCSR_M_DPV_PROTSEL))
 #define DPV_ERRSEL(dup) ((dup_parcsr[dup] & PARCSR_M_DPV_ERRDET) >> PARCSR_V_DPV_ERRDET)
@@ -3298,6 +3309,13 @@ const char helpString[] =
     " reflected as the H325 wires them (DTR to DSR and RI, RTS to CTS and\n"
     " carrier).  The connector stays until DETACH, also through a device\n"
     " reset and the board's maintenance modes (TXCSR bits 12-11).\n"
+    "\n"
+    " Where the board hears itself, it works bit by bit as the hardware\n"
+    " does, with bit-oriented protocols, too: in the DUP11's internal,\n"
+    " system test and (with the connector only) external maintenance modes,\n"
+    " in the DPV11's maintenance mode, and on a DPV11 with the connector\n"
+    " (DEC's H3259 or H3260).  DEC's diagnostics CZDPB to CZDPE and CVDPV\n"
+    " run there.\n"
     "\n"
     " Communicate via the synchronous DDCMP framer interface \"ifname\", \n"
     " and framer mode \"mode\" -- one of INTEGRAL, RS232_DTE, or\n"
