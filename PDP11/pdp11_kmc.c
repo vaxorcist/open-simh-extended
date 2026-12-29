@@ -939,10 +939,20 @@ static t_stat kmc_writeCsr (int32 data, int32 PA, int32 access) {
         }
         break;
     case 02: /* SEL4 */
+        if (access == WRITEB) {
+            data = (PA & 1)
+                ? (((data & 0377) << 8) | (sel4 & 0377))
+                : ((data & 0377) | (sel4 & 0177400));
+        }
         mna = data & (KMC_CRAMSIZE -1);
         sel4 = (uint16)data;
         break;
     case 03: /* SEL6 */
+        if (access == WRITEB) {
+            data = (PA & 1)
+                ? (((data & 0377) << 8) | (sel6 & 0377))
+                : ((data & 0377) | (sel6 & 0177400));
+        }
         if (sel0 & SEL0_RMI) {
             mni = (uint16)data;
         }
