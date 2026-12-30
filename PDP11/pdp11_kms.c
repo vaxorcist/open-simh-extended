@@ -1,4 +1,4 @@
-/* open-simh-extended/PDP11/pdp11_kms.c  v1
+/* open-simh-extended/PDP11/pdp11_kms.c  v2
 
    pdp11_kms.c: KMS11 synchronous communications processor simulator
 
@@ -23,6 +23,10 @@
 
    kms          KMS11 synchronous communications processor (Unibus)
 
+   30-Dec-26    Ulli    Works with DEC's KMS11-HDLC V2.0 for VMS: M8206 control memory
+                        written without CRAM WRITE, TBMT off while a control bit
+                        waits, closing flag also if TEOM is off by then, register 14
+                        code 0 leaves the clock as it is; debug options POLL and BIT
    30-Dec-26    Ulli    Initial implementation
 
    The KMS11 is a microprocessor on the Unibus with a synchronous line unit.
@@ -51,7 +55,7 @@
    No manual for the DMS11-DA line unit was available.  Its registers were
    worked out from the way published UNIX microcode for the KMS11 uses them;
    what that microcode doesn't use (register 15, writing register 13) is not
-   simulated.
+   simulated.  DEC's firmware for VMS (KMS11-HDLC V2.0) runs with it.
 
    Unibus registers of each KMS11 (020 bytes)
 
@@ -394,6 +398,8 @@ static TMXR kms_desc = { KMS_LINES, 0, 0, kms_ldsc };
 #define DBG_LU          0x0010
 #define DBG_FRM         0x0020
 #define DBG_MDM         0x0040
+#define DBG_POLL        0x0080
+#define DBG_BIT         0x0100
 
 static t_stat kms_rd (int32 *data, int32 PA, int32 access);
 static t_stat kms_wr (int32 data, int32 PA, int32 access);
@@ -511,6 +517,8 @@ static DEBTAB kms_deb[] = {
     { "NPR",    DBG_NPR, "Transfers from and to memory" },
     { "UCODE",  DBG_UCO, "Microinstructions" },
     { "LU",     DBG_LU,  "Line unit registers" },
+    { "POLL",   DBG_POLL, "Line unit: selections and status (very many)" },
+    { "BIT",    DBG_BIT, "Every bit received" },
     { "FRAME",  DBG_FRM, "Frames and messages on the lines" },
     { "DM11",   DBG_MDM, "Modem control" },
     { NULL }
@@ -658,6 +666,10 @@ else if ((u->tctl & TX_TEOM) && !(fresh && !u->tended)) {
         return;
         }
     }
+else if (bop && (was == TS_CRC)) {                      /* closing flag, also if TEOM is off by now */
+    u_txsync (u);
+    return;
+    }
 else if (fresh) {                                       /* data; with TEOM the last ones */
     if (u->tended) {
         u->tended = 0;
@@ -683,10 +695,6 @@ else if (u->tena) {                                     /* nothing to send: unde
         u->tstate = bop ? TS_ABORT : TS_MARK;
         u->tleft = bop ? 8 : TLEN (u);
         }
-    return;
-    }
-if (bop && (was == TS_CRC)) {                           /* closing flag */
-    u_txsync (u);
     return;
     }
 u->tstate = TS_IDLE;
@@ -1026,6 +1034,10 @@ switch (reg) {
         break;
     case 3:
         u->tctl = (uint8) (((d & TX_TSOM) ? 0 : (u->tctl & TX_TERR)) | (d & TX_CTL));
+        if ((d & (TX_TSOM | TX_TEOM | TX_TABT)) && u->tbmt) {
+            u->tbmt = 0;                                /* until it is taken */
+            u->tused = 1;                               /* no data with it */
+            }
         break;
     case 4:
         u->sync = (uint8) d;
@@ -1570,7 +1582,10 @@ switch (reg) {
                 d |= 0200 >> i;
         return d;
         }
-sim_debug (DBG_LU, &kms_dev, "KMS%d: IBUS %o read %03o, line %d\n", KNUM (k), reg, d, k->dline >> 4);
+if (reg == 010)
+    sim_debug (DBG_LU, &kms_dev, "KMS%d line %d: chip register %d read %03o\n", KNUM (k), k->dline >> 4, k->dsel >> 5, d);
+else
+    sim_debug (DBG_POLL, &kms_dev, "KMS%d: IBUS %o read %03o, line %d\n", KNUM (k), reg, d, k->dline >> 4);
 return d;
 }
 
@@ -1579,7 +1594,11 @@ static void da_wr (KMS *k, int32 reg, int32 d)
 LINE *l = &k->ln[k->dline >> 4];
 USYNRT *u = &l->u;
 
-sim_debug (DBG_LU, &kms_dev, "KMS%d: OBUS %o written %03o, line %d\n", KNUM (k), reg, d, k->dline >> 4);
+if (reg == 010)
+    sim_debug (DBG_LU, &kms_dev, "KMS%d line %d: chip register %d written %03o\n", KNUM (k), k->dline >> 4, k->dsel >> 5, d);
+else
+    sim_debug (((reg > 012) || ((reg == 012) && (d & D12_RESET))) ? DBG_LU : DBG_POLL, &kms_dev,
+        "KMS%d: OBUS %o written %03o, line %d\n", KNUM (k), reg, d, k->dline >> 4);
 switch (reg) {
     case 010:
         if ((k->dsel >> 5) == 5)
@@ -1595,6 +1614,8 @@ switch (reg) {
         if (d & D12_RESET) {
             u_reset (u);
             u->tena = u->rena = 0;
+            l->clock = CLK_MODEM;
+            l->loop = 0;
             wire_reset (l);
             }
         break;
@@ -1606,9 +1627,7 @@ switch (reg) {
             u_rxclear (u);
         u->rena = (d & D14_RENA) != 0;
         switch (d >> 5) {
-            case 0:
-                l->clock = CLK_MODEM;
-                l->loop = 0;
+            default:                                    /* 0, others: no change; DEC's firmware */
                 break;
             case 2:                                     /* single step clock on */
                 l->clock = CLK_STEP;
@@ -1692,7 +1711,7 @@ if (phase & 2) {
         bit = u->tso | (p && (k->r17 & R17_IERR) && !(k->r12 & R12_LULP));
     if (bit >= 0)
         u_rxbit (u, bit);
-    sim_debug (DBG_LU, &kms_dev, "line %d: bit %d received, sync %d, %d bits, active %d; sender state %d\n",
+    sim_debug (DBG_BIT, &kms_dev, "line %d: bit %d received, sync %d, %d bits, active %d; sender state %d\n",
         ln, bit, u->ron, u->rccnt, u->ract, u->tstate);
     if (p)
         m8_rcv (k);
@@ -2261,8 +2280,11 @@ else {
     }
 if ((reg & 06) == 4)
     k->mad = k->csr[4] | (k->csr[5] << 8);
-else if ((reg & 06) == 6)
+else if ((reg & 06) == 6) {
     k->mir = k->csr[6] | (k->csr[7] << 8);
+    if ((kms_model != MOD_KA) && ((k->hw1 & (M_RUN | M_ROMO | M_ROMI)) == M_ROMO))
+        k->cram[k->mad & CMASK] = k->mir;               /* the M8206 needs no CRAM WRITE */
+    }
 else if ((reg == 1) || ((reg == 0) && (access != WRITEB)))
     kms_maint (k, k->csr[1]);
 kms_wake (k);
