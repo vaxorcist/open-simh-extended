@@ -134,7 +134,6 @@ The manuals leave these open or have them wrong:
 | `kms_test.py`: frames of 2 to 1024 bytes, KMS11-B and KMS11-P, HDLC and byte protocol, TCP | pass; HDLC with UDP, too |
 | UNIX LAPB microcode on two lines of a KMS11-B | loads, runs, exchanges SABM, UA and DM frames |
 | CZPLB (PCL11-B) with the KMS enabled: shared interrupt | pass |
-
 | DEC's KMS11-HDLC V2.0, VMS V5.5-2, vax780: installation test YN$IVP, 8 lines | "tested successfully" |
 | Same, firmware KMUX.TSK with modem control: line 0 to line 1 over TCP | frames arrive in both directions |
 | Same between two VAX-11/780s over TCP | frames arrive in both directions |
