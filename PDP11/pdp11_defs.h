@@ -644,6 +644,7 @@ typedef struct pdp_dib DIB;
 #define INT_V_DHTX      29
 #define INT_V_RR        30
 #define INT_V_PCL       31
+#define INT_V_KMS       31                              /* shares PCL's bit and its acknowledge routine */
 
 #define INT_V_PIR4      0                               /* BR4 */
 #define INT_V_TTI       1
@@ -692,6 +693,7 @@ typedef struct pdp_dib DIB;
 #define INT_RP          (1u << INT_V_RP)
 #define INT_RR          (1u << INT_V_RR)
 #define INT_PCL         (1u << INT_V_PCL)
+#define INT_KMS         (1u << INT_V_KMS)
 #define INT_TS          (1u << INT_V_TS)
 #define INT_HK          (1u << INT_V_HK)
 #define INT_RQ          (1u << INT_V_RQ)
@@ -764,6 +766,7 @@ typedef struct pdp_dib DIB;
 #define IPL_RP          5
 #define IPL_RR          5
 #define IPL_PCL         5
+#define IPL_KMS         5
 #define IPL_TS          5
 #define IPL_HK          5
 #define IPL_RQ          5

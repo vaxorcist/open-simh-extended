@@ -795,7 +795,7 @@ AUTO_CON auto_tab[] = {/*c  #v  am vm  fxa   fxv */
                          1, -1,  4, 4,                  /* RQDX3 */
         {012150}, {0154} },
     { { "DMF" },         1,  8, 32, 4 },                /* DMF32 */
-    { { NULL },          1,  3, 16, 8 },                /* KMS11 */
+    { { "KMS" },         1,  3, 16, 8 },                /* KMS11 */
     { { "PCL" },         1,  2,  0, 8,
         {004200, 004240, 004300, 004340} },             /* PCL11-B */
     { { "UW" },          1,  1, 16, 4 },                /* VS100 */
@@ -995,7 +995,8 @@ for (autp = auto_tab; autp->valid >= 0; autp++) {       /* loop thru table */
                 vec = (vec + vmask) & ~vmask;           /* align vector */
                 if (autp->numv > 0)
                     dibp->vec = vec;                    /* set vector */
-                vec += (numc * numv * 4);
+                /* each controller's vectors begin on a multiple of vmod */
+                vec += ((numc - 1) * (((numv * 4) + vmask) & ~vmask)) + (numv * 4);
                 }                                       /* end else */
             }                                           /* end vec needed */
         }                                               /* end for j */
