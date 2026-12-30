@@ -8,7 +8,7 @@ d='d_%s_%s'%(sim,mem); os.makedirs(d,exist_ok=True); shutil.copy(disk,d+'/s.dsk'
 unit=typ.split(':')[0]; t=typ.split(':')[1]
 L=pre.split(';')+['set cpu '+mem,'set '+unit+' '+t]+['att '+unit+' s.dsk','show cpu memory',boot]
 open(d+'/i.ini','w').write('\n'.join(L)+'\n')
-c=pexpect.spawn(os.path.join(os.environ.get('SIMHBIN','BIN'),sim),['i.ini'],cwd=d,timeout=60,encoding='latin1'); c.logfile_read=open(d+'/log','w')
+c=pexpect.spawn(os.path.abspath(os.path.join(os.environ.get('SIMHBIN','BIN'),sim)),['i.ini'],cwd=d,timeout=60,encoding='latin1'); c.logfile_read=open(d+'/log','w')
 r='?'
 if par:
     c.expect('SYSBOOT> '); c.send('USE MINIMUM.PAR\r'); c.expect('SYSBOOT> '); c.send('CONTINUE\r')
