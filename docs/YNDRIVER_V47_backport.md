@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/YNDRIVER_V47_backport.md  v1, 2026-12-30 -->
+<!-- open-simh-extended/docs/YNDRIVER_V47_backport.md  v2, 2026-12-30 (v2: corrected driver for VMS V5) -->
 # YNDRIVER (KMS11-HDLC) for VMS V4.7
 
 DEC's KMS11-HDLC V2.0 needs VMS V5.0 or later. Ulli asked on 2026-12-30 for a backport of
@@ -38,7 +38,8 @@ The program calls only two routines of LIBRTL, and V4.7 has both.
 
 ## 2. Errors in DEC's driver V2.0
 
-They are in the V5 driver as well. The V4.7 version has them corrected.
+They are in the V5 driver as well. The V4.7 version has them corrected, and so has the V5
+version of section 6.
 
 | Address in the driver | Error | Effect |
 |---|---|---|
@@ -49,7 +50,9 @@ They are in the V5 driver as well. The V4.7 version has them corrected.
 | 19E0 | IRP extension loaded into R0, used through R9 | reads through an undefined register while a line is shut down |
 | 2029 | returns byte count quota that was never charged | quota grows when memory is short |
 
-Only the first one was seen in a test; the others were found by reading the code.
+The first one was seen in a test. The jump was tested on V5.5-2 by making the allocation of
+the IRP extension fail from the simulator: the original driver crashes VMS, the corrected one
+returns SS$_INSFMEM. The others were found by reading the code.
 
 Not corrected: the reload of the firmware after a power failure (13A4) calls a routine that
 restores registers the caller never saved. I expect it to crash; it was not tested.
@@ -112,3 +115,21 @@ All on vax780 with VMS V4.7, on copies of the disks.
 - The addresses are those of V4.7. Other V4 versions need `ynport.py` with their SYS.MAP
   and SYSDEF.STB.
 - UETKMSS00, the kit's UETP test for VMS V5, has not been run and is not on the tape.
+
+## 6. Corrected driver for VMS V5
+
+`ynfix55.py` corrects the six kinds of error of section 2 (15 places) in DEC's
+YNDRIVER.EXE V2.0. It needs the original file, not one patched before. The result goes to
+Ulli only, as tape `yndriver_v55.tap`:
+
+```
+$ MOUNT/FOREIGN MSA0:
+$ BACKUP/LOG MSA0:YNV55.BCK/SAVE_SET SYS$COMMON:[SYS$LDR]/NEW_VERSION
+$ DISMOUNT MSA0:
+```
+
+Then reboot. The older versions of the file stay.
+
+Tested on V5.5-2 (vax780), installed from the tape: YN$IVP "tested successfully" on 8 lines;
+RECEIVE and TRANSMIT without carrier return SS$_CTRLERR and are logged, no crash; failed
+allocation as described in section 2. The power failure problem is not corrected here either.
