@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/KMS11_design.md  v2, 2026-12-30 (v2: DEC's KMS11-HDLC V2.0 runs) -->
+<!-- open-simh-extended/docs/KMS11_design.md  v3, 2026-12-30 (v3: YNDRIVER for VMS V4.7; v2: DEC's KMS11-HDLC V2.0 runs) -->
 # KMS11: design and state
 
 `PDP11/pdp11_kms.c`, device `KMS`, branch `kms11`, patch 56. PDP-11 (Unibus),
@@ -195,9 +195,11 @@ PATCH> EXIT
 
 The old version ;1 stays. Load the driver after the next boot.
 
+The driver has more errors, found when it was read for the backport: see
+YNDRIVER_V47_backport.md, section 2. That document also describes the driver for VMS V4.7.
+
 ## 7. Open
 
-- Backport of YNDRIVER to VMS V4.7.
 - DMS11-DA: register 15 and writing register 13; I-frames with the UNIX microcode.
 - The DM11-BA's interrupt has not been tested with software.
 - UETKMSS00 (UETP for the KMS11) has not been run.
