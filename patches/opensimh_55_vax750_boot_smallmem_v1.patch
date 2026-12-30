@@ -1,0 +1,199 @@
+From d92f6781ef83e6f6dd768a65d67cef0179791c69 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 11:27:47 +0100
+Subject: [PATCH] VAX 11/750, 11/780: SET CPU 256K, 512K, 768K; VAX 11/750:
+ BOOT without a device
+
+BOOT alone on the vax750 boots from the position of the boot device switch
+(SET CPU BOOTDEV); until now only BOOT /R5:n did.  A position without a boot
+ROM is reported.  HELP CPU describes BOOTDEV.
+The CPU description shows a minimum memory below 1MB in KB.
+---
+ VAX/vax750_cmi.c  | 34 ++++++++++++++++++++++++++++------
+ VAX/vax750_defs.h |  6 +++++-
+ VAX/vax780_defs.h |  6 +++++-
+ VAX/vax_cpu.c     | 15 +++++++++------
+ 4 files changed, 47 insertions(+), 14 deletions(-)
+
+diff --git a/VAX/vax750_cmi.c b/VAX/vax750_cmi.c
+index 86a80a9d..310682db 100644
+--- a/VAX/vax750_cmi.c
++++ b/VAX/vax750_cmi.c
+@@ -28,6 +28,10 @@
+ 
+    cmi                  bus controller
+ 
++   30-Dec-2026  Ulli    BOOT without a device boots from the position of the
++                        boot device switch (SET CPU BOOTDEV), as BOOT /R5:n
++                        did; a position without a boot ROM is reported; HELP
++                        CPU describes BOOTDEV
+    21-Oct-2012  MB      First Version
+ */
+ 
+@@ -154,7 +158,7 @@ DEVICE cmi_dev = {
+ 
+ CTAB vax750_cmd[] = {
+     { "BOOT", &vax750_boot, RU_BOOT,
+-      "bo{ot} <device>{/R5:flg} boot device\n"
++      "bo{ot} {<device>}{/R5:flg} boot device (none: see SET CPU BOOTDEV)\n"
+       "                         type HELP CPU to see bootable devices\n", NULL, &run_cmd_message },
+     { NULL }
+     };
+@@ -600,7 +604,10 @@ static struct boot_dev boot_tab[] = {
+ 
+ /* Special boot command - linked into SCP by initial reset
+ 
+-   Syntax: BOOT <device>{/R5:val}
++   Syntax: BOOT {<device>}{/R5:val}
++
++   Without a device, the boot ROM of the front panel's boot device switch
++   (SET CPU BOOTDEV) boots, as on the real machine.
+ 
+    Sets up R0-R5, calls SCP boot processor with effective BOOT CPU
+ */
+@@ -613,12 +620,14 @@ if ((ptr = get_sim_sw (ptr)) == NULL)                   /* get switches */
+     return SCPE_INVSW;
+ r = vax750_boot_parse (flag, ptr);                      /* parse the boot cmd */
+ if (r != SCPE_OK) {                                     /* error? */
+-    if (r >= SCPE_BASE) {                               /* message available? */
++    if ((r >= SCPE_BASE) && !(r & SCPE_NOMESSAGE)) {    /* message available, not shown yet? */
+         sim_printf ("%s\n", sim_error_text (r));
+         r |= SCPE_NOMESSAGE;
+         }
+     return r;
+     }
++if (*ptr == 0)                                          /* BOOT alone? */
++    ptr = "/R5:0";                                      /* same, but not empty: a reboot needs it */
+ strncpy (cpu_boot_cmd, ptr, CBUFSIZE-1);                /* save for reboot */
+ return run_cmd (flag, "CPU");
+ }
+@@ -635,9 +644,9 @@ DEVICE *dptr;
+ UNIT *uptr;
+ t_stat r;
+ 
+-if (!ptr || !*ptr)
++if (!ptr)
+     return SCPE_2FARG;
+-if (ptr && (*ptr == '/')) {                             /* handle "BOOT /R5:n DEV" format */
++if (*ptr == '/') {                                      /* handle "BOOT /R5:n DEV" format */
+     ptr = get_glyph (ptr, rbuf, 0);                     /* get glyph */
+     regptr = rbuf;
+     ptr = get_glyph (ptr, gbuf, 0);                     /* get glyph */
+@@ -736,6 +745,8 @@ else {
+         if (r != SCPE_OK)
+             return r;
+         }
++    if (*(((char *)rom) + (0x100 * vax750_bootdev) + 2) == 0)   /* no boot ROM there? */
++        return sim_messagef (SCPE_ARG, "Boot device switch position %c has no boot ROM\n", 'A' + vax750_bootdev);
+     /* Page 2-16 of VAX750 Student Training suggests the following register state: */
+     unitno = 0;
+     R[0] = 0;
+@@ -901,7 +912,7 @@ t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const cha
+ {
+ fprintf (st, "Initial memory size is 2MB.\n\n");
+ fprintf (st, "The simulator is booted with the BOOT command:\n\n");
+-fprintf (st, "   sim> BO{OT} <device>{/R5:flags}\n\n");
++fprintf (st, "   sim> BO{OT} {<device>}{/R5:flags}\n\n");
+ fprintf (st, "if <device> specifies a simh device name, VMB will be loaded and used to\n");
+ fprintf (st, "to start the system.\n");
+ fprintf (st, "If <device> specifies a traditional VAX 750 Console Device name the Console\n");
+@@ -928,5 +939,16 @@ fprintf (st, "   RQBn       to boot from rqbn\n");
+ fprintf (st, "   RQCn       to boot from rqcn\n");
+ fprintf (st, "   RQDn       to boot from rqdn\n");
+ fprintf (st, "   TDn        to boot from tdn (TU58)\n\n");
++fprintf (st, "BOOT without a <device> boots unit 0 of the device that the boot device\n");
++fprintf (st, "switch on the front panel selects.  Each position stands for one boot ROM:\n\n");
++fprintf (st, "   sim> SET CPU BOOTDEV={A|B|C|D}       set the switch (default A)\n");
++fprintf (st, "   sim> SHOW CPU BOOTDEV                show it, and the ROMs once loaded\n\n");
++fprintf (st, "   A          DDA0 (TU58)\n");
++fprintf (st, "   B          DBA0 (Massbus disk, rp0)\n");
++fprintf (st, "   C          DUA0 (UDA50 disk, rq0)\n");
++fprintf (st, "   D          no boot ROM\n\n");
++fprintf (st, "Booting DMAn or DLAn loads an older set of boot ROMs: A = DDA0, B = DMA0\n");
++fprintf (st, "(hk0), C = DLA0 (rl0), D = DUA0 (rq0).  BOOT with a boot ROM device name\n");
++fprintf (st, "sets the switch if it has to load its set of ROMs.\n\n");
+ return SCPE_OK;
+ }
+diff --git a/VAX/vax750_defs.h b/VAX/vax750_defs.h
+index b3239c8f..fe0dc954 100644
+--- a/VAX/vax750_defs.h
++++ b/VAX/vax750_defs.h
+@@ -24,6 +24,7 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from the author(s).
+ 
++   30-Dec-2026  Ulli    SET CPU 256K, 512K and 768K
+    21-Oct-2012  MB      First Version
+ 
+    This file covers the VAX 11/750, the second VAX.
+@@ -156,7 +157,10 @@
+ #define INITMEMSIZE     (1 << MAXMEMWIDTH)              /* initial memory size */
+ #define MEMSIZE         (cpu_unit.capac)
+ #define ADDR_IS_MEM(x)  (((uint32) (x)) < MEMSIZE)
+-#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 20), NULL, "1M", &cpu_set_size, NULL, NULL, "Set Memory to 1M bytes" },   \
++#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 18), NULL, "256K", &cpu_set_size, NULL, NULL, "Set Memory to 256K bytes" },   \
++                        { UNIT_MSIZE, (1u << 19), NULL, "512K", &cpu_set_size, NULL, NULL, "Set Memory to 512K bytes" },   \
++                        { UNIT_MSIZE, (3u << 18), NULL, "768K", &cpu_set_size, NULL, NULL, "Set Memory to 768K bytes" },   \
++                        { UNIT_MSIZE, (1u << 20), NULL, "1M", &cpu_set_size, NULL, NULL, "Set Memory to 1M bytes" },   \
+                         { UNIT_MSIZE, (1u << 21), NULL, "2M", &cpu_set_size, NULL, NULL, "Set Memory to 2M bytes" },   \
+                         { UNIT_MSIZE, (1u << 22), NULL, "4M", &cpu_set_size, NULL, NULL, "Set Memory to 4M bytes" },   \
+                         { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size, NULL, NULL, "Set Memory to 8M bytes" },   \
+diff --git a/VAX/vax780_defs.h b/VAX/vax780_defs.h
+index 4b77cfd3..8a7ca31d 100644
+--- a/VAX/vax780_defs.h
++++ b/VAX/vax780_defs.h
+@@ -23,6 +23,7 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from Robert M Supnik.
+ 
++   30-Dec-26    Ulli    SET CPU 256K, 512K and 768K
+    23-Apr-19    RMS     Added hook for unpredictable indexed immediate .aw
+    18-May-17    RMS     Added model-specific AST validation test
+    19-Jan-17    RMS     Moved CR to BR6 (Mark Pizzolato)
+@@ -173,7 +174,10 @@
+ #define INITMEMSIZE     (1 << MAXMEMWIDTH)              /* initial memory size */
+ #define MEMSIZE         (cpu_unit.capac)
+ #define ADDR_IS_MEM(x)  (((uint32) (x)) < MEMSIZE)
+-#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 20), NULL, "1M", &cpu_set_size, NULL, NULL, "Set Memory to 1M bytes" },                \
++#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 18), NULL, "256K", &cpu_set_size, NULL, NULL, "Set Memory to 256K bytes" },                \
++                        { UNIT_MSIZE, (1u << 19), NULL, "512K", &cpu_set_size, NULL, NULL, "Set Memory to 512K bytes" },                \
++                        { UNIT_MSIZE, (3u << 18), NULL, "768K", &cpu_set_size, NULL, NULL, "Set Memory to 768K bytes" },                \
++                        { UNIT_MSIZE, (1u << 20), NULL, "1M", &cpu_set_size, NULL, NULL, "Set Memory to 1M bytes" },                \
+                         { UNIT_MSIZE, (1u << 21), NULL, "2M", &cpu_set_size, NULL, NULL, "Set Memory to 2M bytes" },                \
+                         { UNIT_MSIZE, (1u << 22), NULL, "4M", &cpu_set_size, NULL, NULL, "Set Memory to 4M bytes" },                \
+                         { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size, NULL, NULL, "Set Memory to 8M bytes" },                \
+diff --git a/VAX/vax_cpu.c b/VAX/vax_cpu.c
+index e4205863..d15e95db 100644
+--- a/VAX/vax_cpu.c
++++ b/VAX/vax_cpu.c
+@@ -738,18 +738,21 @@ return cpu_print_model (st);
+ const char *cpu_description (DEVICE *dptr)
+ {
+ static char buf[80];
+-uint32 min_mem = 4096, max_mem = 0;
++uint32 min_mem = 0xFFFFFFFF, max_mem = 0;               /* in KB */
+ MTAB *mptr;
+ 
+ for (mptr = dptr->modifiers; mptr && (mptr->mask != 0); mptr++) {
+     if (mptr->valid != &cpu_set_size)
+         continue;
+-    if ((mptr->match >> 20) < min_mem)
+-        min_mem = (mptr->match >> 20);
+-    if ((mptr->match >> 20) > max_mem)
+-        max_mem = (mptr->match >> 20);
++    if ((mptr->match >> 10) < min_mem)
++        min_mem = (mptr->match >> 10);
++    if ((mptr->match >> 10) > max_mem)
++        max_mem = (mptr->match >> 10);
+     }
+-sprintf (buf, "VAX CPU with %dMB-%dMB of memory", (int)min_mem, (int)max_mem);
++if (min_mem < 1024)                                     /* VAX 11/750, 11/780: 256KB */
++    sprintf (buf, "VAX CPU with %dKB-%dMB of memory", (int)min_mem, (int)(max_mem >> 10));
++else
++    sprintf (buf, "VAX CPU with %dMB-%dMB of memory", (int)(min_mem >> 10), (int)(max_mem >> 10));
+ return buf;
+ }
+ 
+-- 
+2.43.0
+
