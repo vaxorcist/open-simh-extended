@@ -738,18 +738,21 @@ return cpu_print_model (st);
 const char *cpu_description (DEVICE *dptr)
 {
 static char buf[80];
-uint32 min_mem = 4096, max_mem = 0;
+uint32 min_mem = 0xFFFFFFFF, max_mem = 0;               /* in KB */
 MTAB *mptr;
 
 for (mptr = dptr->modifiers; mptr && (mptr->mask != 0); mptr++) {
     if (mptr->valid != &cpu_set_size)
         continue;
-    if ((mptr->match >> 20) < min_mem)
-        min_mem = (mptr->match >> 20);
-    if ((mptr->match >> 20) > max_mem)
-        max_mem = (mptr->match >> 20);
+    if ((mptr->match >> 10) < min_mem)
+        min_mem = (mptr->match >> 10);
+    if ((mptr->match >> 10) > max_mem)
+        max_mem = (mptr->match >> 10);
     }
-sprintf (buf, "VAX CPU with %dMB-%dMB of memory", (int)min_mem, (int)max_mem);
+if (min_mem < 1024)                                     /* VAX 11/750, 11/780: 256KB */
+    sprintf (buf, "VAX CPU with %dKB-%dMB of memory", (int)min_mem, (int)(max_mem >> 10));
+else
+    sprintf (buf, "VAX CPU with %dMB-%dMB of memory", (int)(min_mem >> 10), (int)(max_mem >> 10));
 return buf;
 }
 

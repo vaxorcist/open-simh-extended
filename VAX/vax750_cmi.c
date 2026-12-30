@@ -28,6 +28,10 @@
 
    cmi                  bus controller
 
+   30-Dec-2026  Ulli    BOOT without a device boots from the position of the
+                        boot device switch (SET CPU BOOTDEV), as BOOT /R5:n
+                        did; a position without a boot ROM is reported; HELP
+                        CPU describes BOOTDEV
    21-Oct-2012  MB      First Version
 */
 
@@ -154,7 +158,7 @@ DEVICE cmi_dev = {
 
 CTAB vax750_cmd[] = {
     { "BOOT", &vax750_boot, RU_BOOT,
-      "bo{ot} <device>{/R5:flg} boot device\n"
+      "bo{ot} {<device>}{/R5:flg} boot device (none: see SET CPU BOOTDEV)\n"
       "                         type HELP CPU to see bootable devices\n", NULL, &run_cmd_message },
     { NULL }
     };
@@ -600,7 +604,10 @@ static struct boot_dev boot_tab[] = {
 
 /* Special boot command - linked into SCP by initial reset
 
-   Syntax: BOOT <device>{/R5:val}
+   Syntax: BOOT {<device>}{/R5:val}
+
+   Without a device, the boot ROM of the front panel's boot device switch
+   (SET CPU BOOTDEV) boots, as on the real machine.
 
    Sets up R0-R5, calls SCP boot processor with effective BOOT CPU
 */
@@ -613,12 +620,14 @@ if ((ptr = get_sim_sw (ptr)) == NULL)                   /* get switches */
     return SCPE_INVSW;
 r = vax750_boot_parse (flag, ptr);                      /* parse the boot cmd */
 if (r != SCPE_OK) {                                     /* error? */
-    if (r >= SCPE_BASE) {                               /* message available? */
+    if ((r >= SCPE_BASE) && !(r & SCPE_NOMESSAGE)) {    /* message available, not shown yet? */
         sim_printf ("%s\n", sim_error_text (r));
         r |= SCPE_NOMESSAGE;
         }
     return r;
     }
+if (*ptr == 0)                                          /* BOOT alone? */
+    ptr = "/R5:0";                                      /* same, but not empty: a reboot needs it */
 strncpy (cpu_boot_cmd, ptr, CBUFSIZE-1);                /* save for reboot */
 return run_cmd (flag, "CPU");
 }
@@ -635,9 +644,9 @@ DEVICE *dptr;
 UNIT *uptr;
 t_stat r;
 
-if (!ptr || !*ptr)
+if (!ptr)
     return SCPE_2FARG;
-if (ptr && (*ptr == '/')) {                             /* handle "BOOT /R5:n DEV" format */
+if (*ptr == '/') {                                      /* handle "BOOT /R5:n DEV" format */
     ptr = get_glyph (ptr, rbuf, 0);                     /* get glyph */
     regptr = rbuf;
     ptr = get_glyph (ptr, gbuf, 0);                     /* get glyph */
@@ -736,6 +745,8 @@ else {
         if (r != SCPE_OK)
             return r;
         }
+    if (*(((char *)rom) + (0x100 * vax750_bootdev) + 2) == 0)   /* no boot ROM there? */
+        return sim_messagef (SCPE_ARG, "Boot device switch position %c has no boot ROM\n", 'A' + vax750_bootdev);
     /* Page 2-16 of VAX750 Student Training suggests the following register state: */
     unitno = 0;
     R[0] = 0;
@@ -901,7 +912,7 @@ t_stat cpu_model_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const cha
 {
 fprintf (st, "Initial memory size is 2MB.\n\n");
 fprintf (st, "The simulator is booted with the BOOT command:\n\n");
-fprintf (st, "   sim> BO{OT} <device>{/R5:flags}\n\n");
+fprintf (st, "   sim> BO{OT} {<device>}{/R5:flags}\n\n");
 fprintf (st, "if <device> specifies a simh device name, VMB will be loaded and used to\n");
 fprintf (st, "to start the system.\n");
 fprintf (st, "If <device> specifies a traditional VAX 750 Console Device name the Console\n");
@@ -928,5 +939,16 @@ fprintf (st, "   RQBn       to boot from rqbn\n");
 fprintf (st, "   RQCn       to boot from rqcn\n");
 fprintf (st, "   RQDn       to boot from rqdn\n");
 fprintf (st, "   TDn        to boot from tdn (TU58)\n\n");
+fprintf (st, "BOOT without a <device> boots unit 0 of the device that the boot device\n");
+fprintf (st, "switch on the front panel selects.  Each position stands for one boot ROM:\n\n");
+fprintf (st, "   sim> SET CPU BOOTDEV={A|B|C|D}       set the switch (default A)\n");
+fprintf (st, "   sim> SHOW CPU BOOTDEV                show it, and the ROMs once loaded\n\n");
+fprintf (st, "   A          DDA0 (TU58)\n");
+fprintf (st, "   B          DBA0 (Massbus disk, rp0)\n");
+fprintf (st, "   C          DUA0 (UDA50 disk, rq0)\n");
+fprintf (st, "   D          no boot ROM\n\n");
+fprintf (st, "Booting DMAn or DLAn loads an older set of boot ROMs: A = DDA0, B = DMA0\n");
+fprintf (st, "(hk0), C = DLA0 (rl0), D = DUA0 (rq0).  BOOT with a boot ROM device name\n");
+fprintf (st, "sets the switch if it has to load its set of ROMs.\n\n");
 return SCPE_OK;
 }

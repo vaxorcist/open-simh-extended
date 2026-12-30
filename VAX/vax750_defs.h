@@ -24,6 +24,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   30-Dec-2026  Ulli    SET CPU 256K, 512K and 768K
    21-Oct-2012  MB      First Version
 
    This file covers the VAX 11/750, the second VAX.
@@ -156,7 +157,10 @@
 #define INITMEMSIZE     (1 << MAXMEMWIDTH)              /* initial memory size */
 #define MEMSIZE         (cpu_unit.capac)
 #define ADDR_IS_MEM(x)  (((uint32) (x)) < MEMSIZE)
-#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 20), NULL, "1M", &cpu_set_size, NULL, NULL, "Set Memory to 1M bytes" },   \
+#define MEM_MODIFIERS   { UNIT_MSIZE, (1u << 18), NULL, "256K", &cpu_set_size, NULL, NULL, "Set Memory to 256K bytes" },   \
+                        { UNIT_MSIZE, (1u << 19), NULL, "512K", &cpu_set_size, NULL, NULL, "Set Memory to 512K bytes" },   \
+                        { UNIT_MSIZE, (3u << 18), NULL, "768K", &cpu_set_size, NULL, NULL, "Set Memory to 768K bytes" },   \
+                        { UNIT_MSIZE, (1u << 20), NULL, "1M", &cpu_set_size, NULL, NULL, "Set Memory to 1M bytes" },   \
                         { UNIT_MSIZE, (1u << 21), NULL, "2M", &cpu_set_size, NULL, NULL, "Set Memory to 2M bytes" },   \
                         { UNIT_MSIZE, (1u << 22), NULL, "4M", &cpu_set_size, NULL, NULL, "Set Memory to 4M bytes" },   \
                         { UNIT_MSIZE, (1u << 23), NULL, "8M", &cpu_set_size, NULL, NULL, "Set Memory to 8M bytes" },   \
