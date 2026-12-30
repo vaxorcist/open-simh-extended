@@ -1,4 +1,4 @@
-# open-simh-extended/tests/xxdp/xh.py  v1, 2026-12-29
+# open-simh-extended/tests/xxdp/xh.py  v2, 2026-12-30 (v2: works after SET ALL DISABLED)
 # Harness for DEC's XXDP+ diagnostics: boots the disk $XXDP (RL02 image, not in this
 # repository; it is copied, never changed) on $PDP11, runs a program and talks to it.
 # Needs pexpect.
@@ -7,7 +7,7 @@ B=os.path.abspath(os.environ['PDP11']); DISK=os.environ['XXDP']
 class X:
     def __init__(s,ini,cpu='set cpu 11/40 248k',tag='x',thr='set throttle 2000/1',sim=B):
         d='run/%s'%tag; os.makedirs(d,exist_ok=True); shutil.copy(DISK,d+'/d'); os.chmod(d+'/d',0o644); s.d=d
-        open(d+'/i','w').write(cpu+'\n'+ini+'\nset rl enable\nset rl0 rl02\natt -q rl0 d\n'+thr+'\nboot rl0\n')
+        open(d+'/i','w').write(cpu+'\n'+ini+'\nset rl enable\nset rl0 enable\nset rl0 rl02\natt -q rl0 d\n'+thr+'\nboot rl0\n')
         s.c=pexpect.spawn(sim,['i'],cwd=d,encoding='latin1',timeout=30); s.log=''
         s.hdr=''
         for k in range(6):

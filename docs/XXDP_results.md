@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/XXDP_results.md  v2, 2026-12-29 (v2: results after the fixes, patch 53; v1: first run) -->
+<!-- open-simh-extended/docs/XXDP_results.md  v3, 2026-12-30 (v3: KMS11; v2: results after the fixes, patch 53; v1: first run) -->
 # DEC's XXDP+ diagnostics on the simulated devices
 
 Run on 29-Dec-2026 with Ulli's XXDP+ disk (programs of September 1981). "Before" is
@@ -17,6 +17,8 @@ of the older ones octal.
 | DUP11 | CZDPB-E | B, C fail; D, E hang | pass |
 | DPV11 | CVDPV 1-43 | 1, 3, 6 pass | pass: internal loop, RS423 and RS422 connector |
 | KMC11 | CZKCC | 26 fails | 1-26 pass; the rest needs the microprocessor |
+| KMS11 | CZDMR-E, CZDMS-D | not run | pass (M8203) |
+| KMS11 as KMC11 | CZKCA, C, D | not run | pass, except CZKCA 65, CZKCC 63, 132: see `KMS11_design.md` |
 | PCL11-B | CZPLB, CZPLA | pass | pass |
 | M9312 ROMs | CZM9B | pass with 248F1, 616F1, 446F1 | not run again |
 
