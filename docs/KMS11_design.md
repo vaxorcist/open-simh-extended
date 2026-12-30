@@ -158,7 +158,7 @@ in MODPARAMS.DAT), BYTLM 8204, ASTLM 25, BIOLM 25 for the user.
 **Vector**: the kit proposes 760420 and 330. In the default configuration of vax780, 330
 belongs to the DZ11 TTD, and SIMH gives the KMS11 760420 and **340**. Either change
 `VEC=%O330` to `VEC=%O340` in all 8 lines of `SYS$STARTUP:YN$STARTUP.COM`, or use
-`SET KMS VECTOR=330` with fewer DZ11 lines. `SHOW KMS` shows both values.
+`SET KMS VECTOR=330` with fewer DZ11 lines (not tested). `SHOW KMS` shows both values.
 
 **Test over the network**, commands of YN$TEST (KMUX.TSK in the default directory):
 
