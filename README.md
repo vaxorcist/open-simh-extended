@@ -71,6 +71,7 @@ make vax780              # or any other simulator; SDL2 development files for so
 | `DMC_v7_VMS_regression.md` | regression of the DMC/ULTRIX fixes with VMS V4.7 and V3.7 |
 | `ULTRIX11_VAX780_install_log.md` | installing ULTRIX-32 V1.1 on the VAX-11/780 simulator |
 | `KMS11_design.md` | KMS11 synchronous communications processor: use, sources, findings, tests, open points |
+| `YNDRIVER_V47_backport.md` | DEC's KMS11-HDLC driver for VMS V4.7: changes, errors in the original, installation, tests |
 | `PCL11_design.md` | PCL11-B Parallel Communications Link: use, simulation of the TDM bus, tests, open points |
 | `VMS35_4MB_pool_stall.md` | finding: the VMS V3.5 stall on a 4 MB system (a hand-tuned WSMAX, not a SIMH bug) |
 
