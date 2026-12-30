@@ -1,7 +1,7 @@
 From 38e9bf66e8e039044e25f62320e9f810751b4b15 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 16:40:58 +0100
-Subject: [PATCH 1/2] KMS11 synchronous communications processor for the PDP-11
+Subject: [PATCH 1/3] KMS11 synchronous communications processor for the PDP-11
  and Unibus VAXen
 
 New device KMS (off by default), up to 4 per computer: KMS11-P (KMC11-B with
@@ -3561,7 +3561,7 @@ index 4da756ce..341bba77 100644
 From 7794225073726e097e6b612bfb0b27343bfec80a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 16:40:58 +0100
-Subject: [PATCH 2/2] README v46: KMS11
+Subject: [PATCH 2/3] README v46: KMS11
 
 ---
  README.md | 10 ++++++++--
@@ -3599,6 +3599,194 @@ index 1ed415be..6eb2f835 100644
  | `notes` | documentation, tools, test scripts and the same work as patch files |
  | `master` | Open SIMH, unchanged |
  
+-- 
+2.43.0
+
+
+From faa80e2b8bf8da60312a7ecfca5a46f3add35291 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 20:25:55 +0100
+Subject: [PATCH 3/3] KMS11: works with DEC's KMS11-HDLC V2.0 for VMS V5
+
+- KMC11-B: with RAM O set, writing SEL6 writes the control memory; the M8206
+  needs no CRAM WRITE. DEC's driver loads its firmware this way.
+- USYNR/T: writing TSOM, TEOM or TABORT also turns TBMT off until the chip
+  takes it. The CRC is followed by a closing flag even if TEOM is off by then.
+- DMS11-DA: code 0 in register 14 leaves clock and loop as they are.
+- Debug options POLL and BIT, split off LU.
+---
+ PDP11/pdp11_kms.c | 48 ++++++++++++++++++++++++++++++++++-------------
+ README.md         |  5 +++--
+ 2 files changed, 38 insertions(+), 15 deletions(-)
+
+diff --git a/PDP11/pdp11_kms.c b/PDP11/pdp11_kms.c
+index 4b801f0b..8fc7cb58 100644
+--- a/PDP11/pdp11_kms.c
++++ b/PDP11/pdp11_kms.c
+@@ -1,4 +1,4 @@
+-/* open-simh-extended/PDP11/pdp11_kms.c  v1
++/* open-simh-extended/PDP11/pdp11_kms.c  v2
+ 
+    pdp11_kms.c: KMS11 synchronous communications processor simulator
+ 
+@@ -23,6 +23,10 @@
+ 
+    kms          KMS11 synchronous communications processor (Unibus)
+ 
++   30-Dec-26    Ulli    Works with DEC's KMS11-HDLC V2.0 for VMS: M8206 control memory
++                        written without CRAM WRITE, TBMT off while a control bit
++                        waits, closing flag also if TEOM is off by then, register 14
++                        code 0 leaves the clock as it is; debug options POLL and BIT
+    30-Dec-26    Ulli    Initial implementation
+ 
+    The KMS11 is a microprocessor on the Unibus with a synchronous line unit.
+@@ -51,7 +55,7 @@
+    No manual for the DMS11-DA line unit was available.  Its registers were
+    worked out from the way published UNIX microcode for the KMS11 uses them;
+    what that microcode doesn't use (register 15, writing register 13) is not
+-   simulated.
++   simulated.  DEC's firmware for VMS (KMS11-HDLC V2.0) runs with it.
+ 
+    Unibus registers of each KMS11 (020 bytes)
+ 
+@@ -394,6 +398,8 @@ static TMXR kms_desc = { KMS_LINES, 0, 0, kms_ldsc };
+ #define DBG_LU          0x0010
+ #define DBG_FRM         0x0020
+ #define DBG_MDM         0x0040
++#define DBG_POLL        0x0080
++#define DBG_BIT         0x0100
+ 
+ static t_stat kms_rd (int32 *data, int32 PA, int32 access);
+ static t_stat kms_wr (int32 data, int32 PA, int32 access);
+@@ -511,6 +517,8 @@ static DEBTAB kms_deb[] = {
+     { "NPR",    DBG_NPR, "Transfers from and to memory" },
+     { "UCODE",  DBG_UCO, "Microinstructions" },
+     { "LU",     DBG_LU,  "Line unit registers" },
++    { "POLL",   DBG_POLL, "Line unit: selections and status (very many)" },
++    { "BIT",    DBG_BIT, "Every bit received" },
+     { "FRAME",  DBG_FRM, "Frames and messages on the lines" },
+     { "DM11",   DBG_MDM, "Modem control" },
+     { NULL }
+@@ -658,6 +666,10 @@ else if ((u->tctl & TX_TEOM) && !(fresh && !u->tended)) {
+         return;
+         }
+     }
++else if (bop && (was == TS_CRC)) {                      /* closing flag, also if TEOM is off by now */
++    u_txsync (u);
++    return;
++    }
+ else if (fresh) {                                       /* data; with TEOM the last ones */
+     if (u->tended) {
+         u->tended = 0;
+@@ -685,10 +697,6 @@ else if (u->tena) {                                     /* nothing to send: unde
+         }
+     return;
+     }
+-if (bop && (was == TS_CRC)) {                           /* closing flag */
+-    u_txsync (u);
+-    return;
+-    }
+ u->tstate = TS_IDLE;
+ u->tended = u->tlast = 0;
+ u->tact = 0;
+@@ -1026,6 +1034,10 @@ switch (reg) {
+         break;
+     case 3:
+         u->tctl = (uint8) (((d & TX_TSOM) ? 0 : (u->tctl & TX_TERR)) | (d & TX_CTL));
++        if ((d & (TX_TSOM | TX_TEOM | TX_TABT)) && u->tbmt) {
++            u->tbmt = 0;                                /* until it is taken */
++            u->tused = 1;                               /* no data with it */
++            }
+         break;
+     case 4:
+         u->sync = (uint8) d;
+@@ -1570,7 +1582,10 @@ switch (reg) {
+                 d |= 0200 >> i;
+         return d;
+         }
+-sim_debug (DBG_LU, &kms_dev, "KMS%d: IBUS %o read %03o, line %d\n", KNUM (k), reg, d, k->dline >> 4);
++if (reg == 010)
++    sim_debug (DBG_LU, &kms_dev, "KMS%d line %d: chip register %d read %03o\n", KNUM (k), k->dline >> 4, k->dsel >> 5, d);
++else
++    sim_debug (DBG_POLL, &kms_dev, "KMS%d: IBUS %o read %03o, line %d\n", KNUM (k), reg, d, k->dline >> 4);
+ return d;
+ }
+ 
+@@ -1579,7 +1594,11 @@ static void da_wr (KMS *k, int32 reg, int32 d)
+ LINE *l = &k->ln[k->dline >> 4];
+ USYNRT *u = &l->u;
+ 
+-sim_debug (DBG_LU, &kms_dev, "KMS%d: OBUS %o written %03o, line %d\n", KNUM (k), reg, d, k->dline >> 4);
++if (reg == 010)
++    sim_debug (DBG_LU, &kms_dev, "KMS%d line %d: chip register %d written %03o\n", KNUM (k), k->dline >> 4, k->dsel >> 5, d);
++else
++    sim_debug (((reg > 012) || ((reg == 012) && (d & D12_RESET))) ? DBG_LU : DBG_POLL, &kms_dev,
++        "KMS%d: OBUS %o written %03o, line %d\n", KNUM (k), reg, d, k->dline >> 4);
+ switch (reg) {
+     case 010:
+         if ((k->dsel >> 5) == 5)
+@@ -1595,6 +1614,8 @@ switch (reg) {
+         if (d & D12_RESET) {
+             u_reset (u);
+             u->tena = u->rena = 0;
++            l->clock = CLK_MODEM;
++            l->loop = 0;
+             wire_reset (l);
+             }
+         break;
+@@ -1606,9 +1627,7 @@ switch (reg) {
+             u_rxclear (u);
+         u->rena = (d & D14_RENA) != 0;
+         switch (d >> 5) {
+-            case 0:
+-                l->clock = CLK_MODEM;
+-                l->loop = 0;
++            default:                                    /* 0, others: no change; DEC's firmware */
+                 break;
+             case 2:                                     /* single step clock on */
+                 l->clock = CLK_STEP;
+@@ -1692,7 +1711,7 @@ if (phase & 2) {
+         bit = u->tso | (p && (k->r17 & R17_IERR) && !(k->r12 & R12_LULP));
+     if (bit >= 0)
+         u_rxbit (u, bit);
+-    sim_debug (DBG_LU, &kms_dev, "line %d: bit %d received, sync %d, %d bits, active %d; sender state %d\n",
++    sim_debug (DBG_BIT, &kms_dev, "line %d: bit %d received, sync %d, %d bits, active %d; sender state %d\n",
+         ln, bit, u->ron, u->rccnt, u->ract, u->tstate);
+     if (p)
+         m8_rcv (k);
+@@ -2261,8 +2280,11 @@ else {
+     }
+ if ((reg & 06) == 4)
+     k->mad = k->csr[4] | (k->csr[5] << 8);
+-else if ((reg & 06) == 6)
++else if ((reg & 06) == 6) {
+     k->mir = k->csr[6] | (k->csr[7] << 8);
++    if ((kms_model != MOD_KA) && ((k->hw1 & (M_RUN | M_ROMO | M_ROMI)) == M_ROMO))
++        k->cram[k->mad & CMASK] = k->mir;               /* the M8206 needs no CRAM WRITE */
++    }
+ else if ((reg == 1) || ((reg == 0) && (access != WRITEB)))
+     kms_maint (k, k->csr[1]);
+ kms_wake (k);
+diff --git a/README.md b/README.md
+index 6eb2f835..751d6270 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,4 @@
+-<!-- open-simh-extended/README.md  v46 (v46: branch kms11: KMS11 synchronous communications processor; v45: branch vax750-boot-smallmem: 256K, 512K and 768K of memory on the vax750 and vax780, BOOT alone on the vax750; v44: branch set-all-disabled: SET ALL DISABLED and SHOW ENABLED; v43: branch xxdp-fixes: DEC's XXDP diagnostics pass on the synchronous interfaces; v42: SET PCL SPEED; v41: XPDRIVER and DECnet over the PCL11; v40: PCL11-B corrected with DEC's diagnostics; v39: branch pcl11: PCL11-B Parallel Communications Link; v38: branch dmc-unattached: a DMC11 that is not attached; v37: branch fload-message: FLOAD reports the bytes loaded; v36: branch uba-odd: Unibus DMA to odd addresses; v35: SET CPU VMB= on all VAXen whose BOOT starts VMB, branches io-abort (a cancelled disk or tape transfer) and vmb-option; v34: branch bad-block: the bad block table fills the whole last track; v33: Ulli's T10 on a 4-core host; v32: the multiprocessing paragraph brought up to date (step S9): hosts, interprocessor interrupts, breakpoints, user guide; v31: SET CPU MPIDLE for MP=TURNS; v30: MP=PROCESSES on the VAX 6600 too, the time window (MPWINDOW); v29: MP=PROCESSES on the VAX 8300 (VMS V4.7 multiprocessing) and with VMS V4.7 on the 8800; v28: MP=PROCESSES runs VMS V5.5 SMP on the VAX 6200-6500 too (with the FV64A), debug file per CPU process; v27: MP=PROCESSES runs VMS V5.5 SMP on the VAX 8800 family; v26: multiprocessor VAXen: SET CPU MP=PROCESSES (experimental, first steps), branch mp-processes; v25: vax6000: a DWMBA/DWMBB only with VAXBI devices, SET XBI DISABLED; v24: up to six DEMNAs (EX, EXB-EXF); v23: vax6000: DEMNA XMI Ethernet adapter (EX); v22: vax6000: tapes on the KDM70 (KDMT-KDMDT, TA81/TA90); v21: new simulator vax6000 (VAX 6200, 6300, 6400, 6500, 6600; FV64A vector processors; MS62A/MS65A memory; DWMBA/DWMBB with the VAXBI devices; KDM70; native console; VMS V5.5 SMP); shared SSC module; branches ssc-shared, vax6000; v20: SET CPU PRIMARY: another CPU of a VAX 8800/8820-8840 as the primary; v19: the two generations Nautilus and Polarstar, VAX 8810, 8820N/8810N; v18: VAX 8820/8830/8840 models of vax8800; v17: VAX 8800 with two NBIs and four VAXBIs; v16: new simulator vax8800 (VAX 8500/8550/8700/8800, two CPUs, NBI, VAXBI devices, console storage); branches bi-shared, vax8800; v15: VAX 8200/8300 battery-backed watch chip, no date prompt at every boot; branch ka820-toy; v14: VMS SHUTDOWN from the KDB50 no longer hangs at OPCCRASH (crash dump of physical page 0); branch rq-map0; v13: a saved KA820 EEPROM image (DEC's EBUCA EEPROM.IMA) attaches as it is, the console RCX50 as the diagnostics check it; v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
++<!-- open-simh-extended/README.md  v47 (v47: KMS11: runs DEC's KMS11-HDLC V2.0 for VMS V5; v46: branch kms11: KMS11 synchronous communications processor; v45: branch vax750-boot-smallmem: 256K, 512K and 768K of memory on the vax750 and vax780, BOOT alone on the vax750; v44: branch set-all-disabled: SET ALL DISABLED and SHOW ENABLED; v43: branch xxdp-fixes: DEC's XXDP diagnostics pass on the synchronous interfaces; v42: SET PCL SPEED; v41: XPDRIVER and DECnet over the PCL11; v40: PCL11-B corrected with DEC's diagnostics; v39: branch pcl11: PCL11-B Parallel Communications Link; v38: branch dmc-unattached: a DMC11 that is not attached; v37: branch fload-message: FLOAD reports the bytes loaded; v36: branch uba-odd: Unibus DMA to odd addresses; v35: SET CPU VMB= on all VAXen whose BOOT starts VMB, branches io-abort (a cancelled disk or tape transfer) and vmb-option; v34: branch bad-block: the bad block table fills the whole last track; v33: Ulli's T10 on a 4-core host; v32: the multiprocessing paragraph brought up to date (step S9): hosts, interprocessor interrupts, breakpoints, user guide; v31: SET CPU MPIDLE for MP=TURNS; v30: MP=PROCESSES on the VAX 6600 too, the time window (MPWINDOW); v29: MP=PROCESSES on the VAX 8300 (VMS V4.7 multiprocessing) and with VMS V4.7 on the 8800; v28: MP=PROCESSES runs VMS V5.5 SMP on the VAX 6200-6500 too (with the FV64A), debug file per CPU process; v27: MP=PROCESSES runs VMS V5.5 SMP on the VAX 8800 family; v26: multiprocessor VAXen: SET CPU MP=PROCESSES (experimental, first steps), branch mp-processes; v25: vax6000: a DWMBA/DWMBB only with VAXBI devices, SET XBI DISABLED; v24: up to six DEMNAs (EX, EXB-EXF); v23: vax6000: DEMNA XMI Ethernet adapter (EX); v22: vax6000: tapes on the KDM70 (KDMT-KDMDT, TA81/TA90); v21: new simulator vax6000 (VAX 6200, 6300, 6400, 6500, 6600; FV64A vector processors; MS62A/MS65A memory; DWMBA/DWMBB with the VAXBI devices; KDM70; native console; VMS V5.5 SMP); shared SSC module; branches ssc-shared, vax6000; v20: SET CPU PRIMARY: another CPU of a VAX 8800/8820-8840 as the primary; v19: the two generations Nautilus and Polarstar, VAX 8810, 8820N/8810N; v18: VAX 8820/8830/8840 models of vax8800; v17: VAX 8800 with two NBIs and four VAXBIs; v16: new simulator vax8800 (VAX 8500/8550/8700/8800, two CPUs, NBI, VAXBI devices, console storage); branches bi-shared, vax8800; v15: VAX 8200/8300 battery-backed watch chip, no date prompt at every boot; branch ka820-toy; v14: VMS SHUTDOWN from the KDB50 no longer hangs at OPCCRASH (crash dump of physical page 0); branch rq-map0; v13: a saved KA820 EEPROM image (DEC's EBUCA EEPROM.IMA) attaches as it is, the console RCX50 as the diagnostics check it; v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
+ # open-simh-extended
+ 
+ **A fork of [Open SIMH](https://github.com/open-simh/simh) with new devices and
+@@ -43,7 +43,8 @@ The work is by Ulli (vaxorcist), developed with Claude (Anthropic).
+   software loads into it, with the M8203 line unit (KMS11-P, one line) or the
+   DMS11-DA line unit and DM11-BA modem control (KMS11-BD/BE, eight lines); lines run
+   over TCP or UDP (`HELP KMS`). Passes DEC's diagnostics CZDMR and CZDMS for the
+-  M8203. DEC's drivers have not been tested with it yet.
++  M8203. DEC's KMS11-HDLC V2.0 (driver and firmware, VMS V5.5-2) passes its
++  installation test and exchanges frames between two VAXes.
+ - **DEC's XXDP+ diagnostics** run without errors on the DU11, DUV11, DMC11,
+   DMR11, DUP11, DPV11, DMP11, DMV11 and PCL11, except for tests that need the
+   board's own ROM or microprocessor. The DUP11's maintenance modes and the DPV11's
 -- 
 2.43.0
 

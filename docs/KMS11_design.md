@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/KMS11_design.md  v1, 2026-12-30 -->
+<!-- open-simh-extended/docs/KMS11_design.md  v2, 2026-12-30 (v2: DEC's KMS11-HDLC V2.0 runs) -->
 # KMS11: design and state
 
 `PDP11/pdp11_kms.c`, device `KMS`, branch `kms11`, patch 56. PDP-11 (Unibus),
@@ -62,9 +62,9 @@ DMS11-DA registers on the microprocessor's IBUS and OBUS:
 |---|---|---|
 | 10 | register of the selected chip | same |
 | 11 | line number in bits 6-4 | same |
-| 12 | chip register 0-7 in bits 7-5, bit 4 write | same, bit 0 resets the chip |
+| 12 | chip register 0-7 in bits 7-5, bit 4 write | same, bit 0 resets the chip and selects the modem clock |
 | 13 | signals: 0 RDA, 1 RSA, 2 RX active, 4 TBMT, 6 TX active, 7 underrun | not known |
-| 14 | enables | 0 RX, 4 TX enable; 7-5: 0 modem clock, 2, 3 step on/off, 4 internal clock, 6, 7 loop on/off |
+| 14 | enables | 0 RX, 4 TX enable; 7-5: 0 no change, 2, 3 step on/off, 4 internal clock (which loops the data), 6, 7 loop on/off |
 | 15 | not known | not known |
 | 16 | transmitters ready, line 0 is bit 7 | |
 | 17 | receivers ready, line 0 is bit 7 | |
@@ -108,6 +108,21 @@ The manuals leave these open or have them wrong:
 - M8203, register 17, bit 1 puts ones into the microprocessor's line unit loop.
 - M8203: RTS goes off 9 bits after the transmitter becomes inactive.
 
+### Findings from DEC's driver and firmware for VMS
+
+- KMC11-B: with RAM O set, writing SEL6 writes the control memory. The M8206 needs no
+  CRAM WRITE; the driver's load fails its verification otherwise.
+- USYNR/T: TBMT goes off when TSOM, TEOM or TABORT is written, too, until the chip has
+  taken it. The firmware removes TEOM as soon as TBMT is on again. A closing flag always
+  follows the CRC, even if TEOM is off by then.
+- DMS11-DA register 11: the firmware writes the line number to bits 6-4 and to bits 2-0.
+- DMS11-DA register 14: the firmware writes 221 (code 4) once at INIT for the internal
+  clock, or 021. Later it writes 020 and 021 to restart the receiver, also with the internal
+  clock. So code 0 can't mean "modem clock"; I read it as "no change". This is inferred,
+  not documented.
+- DM11-BA: at KMC11 address + 10, as simulated. The firmware reads and writes it
+  with NPRs and scans the lines itself; it uses no DM11-BA interrupt.
+
 ## 5. Tests
 
 | Test | Result |
@@ -120,6 +135,10 @@ The manuals leave these open or have them wrong:
 | UNIX LAPB microcode on two lines of a KMS11-B | loads, runs, exchanges SABM, UA and DM frames |
 | CZPLB (PCL11-B) with the KMS enabled: shared interrupt | pass |
 
+| DEC's KMS11-HDLC V2.0, VMS V5.5-2, vax780: installation test YN$IVP, 8 lines | "tested successfully" |
+| Same, firmware KMUX.TSK with modem control: line 0 to line 1 over TCP | frames arrive in both directions |
+| Same between two VAX-11/780s over TCP | frames arrive in both directions |
+
 CZKCA 65 and CZKCC 132 let the microcode force a power failure of the computer (AC LO);
 that bit does nothing in the simulator. CZKCC 63 has the KMC11 write into
 its own SEL6 with an NPR and expects a value that I can't explain.
@@ -128,10 +147,59 @@ CZKCE, F and G need the older line units M8201 and M8202.
 
 Run them with `tests/kms11/kms_test.py` and `tests/kms11/xxdp_kms.py`.
 
-## 6. Open
+## 6. DEC's KMS11-HDLC V2.0 for VMS V5
 
-- DEC's VMS V5 software (Ulli has it): driver, microcode and the DM11-BA's vector.
-- Then the backport of the driver to VMS V4.7.
-- DMS11-DA: register 15 and writing register 13; I-frames with DEC's or the UNIX
-  microcode; the DM11-BA has not been tested with software.
+Driver YNDRIVER (devices YNA0 to YNA7, one for each line), firmware `KMUX.TSK`
+(`IVPFIRM.TSK` is the same file), test program YN$TEST. Model `KMS11-B`.
+
+**Requirements of the test**: MAXBUF at least 8204 (dynamic parameter; `MIN_MAXBUF = 8204`
+in MODPARAMS.DAT), BYTLM 8204, ASTLM 25, BIOLM 25 for the user.
+
+**Vector**: the kit proposes 760420 and 330. In the default configuration of vax780, 330
+belongs to the DZ11 TTD, and SIMH gives the KMS11 760420 and **340**. Either change
+`VEC=%O330` to `VEC=%O340` in all 8 lines of `SYS$STARTUP:YN$STARTUP.COM`, or use
+`SET KMS VECTOR=330` with fewer DZ11 lines. `SHOW KMS` shows both values.
+
+**Test over the network**, commands of YN$TEST (KMUX.TSK in the default directory):
+
+```
+ASSIGN YNA0:
+LSTART KMUX.TSK
+MODEM/W=1
+INIT 0/MODE=1/W=1
+ENABLE 0/W=1
+CONNECT 0/W=5
+RECEIVE 0
+TRANSMIT 0/W=2
+```
+
+- `MODE=3` (as in YN$CONFIG.COM) selects the internal clock: a line then only hears itself.
+  For a connection use `MODE=1`.
+- `MODEM` must come before the first `INIT`; the firmware refuses it afterwards.
+
+**Error in YNDRIVER V2.0**: VMS crashes (INVEXCEPTN) whenever the firmware reports an
+error, for example RECEIVE on a line without carrier. The driver stores a longword
+(`MOVL`, D0) into a cell of one byte and so overwrites the first three bytes of
+its error routine. This is in DEC's file and would happen on a real KMS11 as well. `MOVB` (90) at byte
+2E86 of the file cures it; the error then comes back as SS$_CTRLERR and is logged:
+
+```
+$ SET DEFAULT SYS$COMMON:[SYS$LDR]
+$ PATCH/ABSOLUTE/OUTPUT=YNDRIVER.EXE YNDRIVER.EXE
+PATCH> SET MODE HEX
+PATCH> REPLACE/BYTE 2E86=0D0
+NEW>   90
+NEW>   EXIT
+PATCH> UPDATE
+PATCH> EXIT
+```
+
+The old version ;1 stays. Load the driver after the next boot.
+
+## 7. Open
+
+- Backport of YNDRIVER to VMS V4.7.
+- DMS11-DA: register 15 and writing register 13; I-frames with the UNIX microcode.
+- The DM11-BA's interrupt has not been tested with software.
+- UETKMSS00 (UETP for the KMS11) has not been run.
 - Connection to a DUP11 or DPV11.
