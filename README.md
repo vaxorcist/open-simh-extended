@@ -1,4 +1,4 @@
-<!-- open-simh-extended/README.md  v18 (branch notes, 2026-12-30; v18: tools/yndriver_v47/ynfix55.py, corrected YNDRIVER for VMS V5; v17: YNDRIVER for VMS V4.7: docs/YNDRIVER_V47_backport.md, tools/yndriver_v47; v16: KMS11 with DEC's KMS11-HDLC V2.0, patch 56 v2; v15: KMS11: docs/KMS11_design.md, tests/kms11, patch 56; v14: PCL11-B passes DEC's diagnostics, patch 52 v2; v13: PCL11-B: docs/PCL11_design.md, tests/pcl11, patch 52; v12: tools/swpslot is not needed, V1 has SYSGEN INSTALL; v11: tools/swpslot; v10: tests/dmc_unattached; v9: tests/fload; v8: tests/io_abort, tests/vmb_option; v7: tests/bad_block; v6: patch 6 v2 (one RB80), patch 5 v15; v5: patch 1 v11, DMV11 on the MicroVAX I; v4: patch 5 v14; v3: patch 5 v13; v2: RC25, patch 5 v12) -->
+<!-- open-simh-extended/README.md  v19 (branch notes, 2026-12-30; v19: DMS11-DA by its manual: tests/kms11/dms_static.py, patch 56 v3; v18: tools/yndriver_v47/ynfix55.py, corrected YNDRIVER for VMS V5; v17: YNDRIVER for VMS V4.7: docs/YNDRIVER_V47_backport.md, tools/yndriver_v47; v16: KMS11 with DEC's KMS11-HDLC V2.0, patch 56 v2; v15: KMS11: docs/KMS11_design.md, tests/kms11, patch 56; v14: PCL11-B passes DEC's diagnostics, patch 52 v2; v13: PCL11-B: docs/PCL11_design.md, tests/pcl11, patch 52; v12: tools/swpslot is not needed, V1 has SYSGEN INSTALL; v11: tools/swpslot; v10: tests/dmc_unattached; v9: tests/fload; v8: tests/io_abort, tests/vmb_option; v7: tests/bad_block; v6: patch 6 v2 (one RB80), patch 5 v15; v5: patch 1 v11, DMV11 on the MicroVAX I; v4: patch 5 v14; v3: patch 5 v13; v2: RC25, patch 5 v12) -->
 # open-simh-extended: notes, tools and tests
 
 This is the `notes` branch of **vaxorcist/open-simh-extended**, a fork of
@@ -99,7 +99,7 @@ make vax780              # or any other simulator; SDL2 development files for so
 | `vmb_option/` | `SET CPU VMB=file` (known issue 250): `option.ini`; see `vmb_option/README.txt` |
 | `fload/` | FLOAD of the vax780 (known issue 255), and `mkrt11rx.py`, which makes RT-11 console floppy images; see `fload/README.txt` |
 | `dmc_unattached/` | a DMC11 or DMR11 that is not attached (known issue 256): `port.ini`; see `dmc_unattached/README.txt` |
-| `kms11/` | KMS11: `kms_test.py`, frames through lines and memory with small microprograms; `xxdp_kms.py`, DEC's diagnostics |
+| `kms11/` | KMS11: `kms_test.py`, frames through lines and memory with small microprograms; `dms_static.py`, static test of the DMS11-DA line unit; `xxdp_kms.py`, DEC's diagnostics |
 | `pcl11/` | PCL11-B: `pcl_test.py`, 18 tests with one to three simulators; see `pcl11/README.txt` |
 | `rc25/` | RC25 realism tests on the MicroVAX 3900 console (`c1`–`c9b`); see `rc25/README.txt` |
 

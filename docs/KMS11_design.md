@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/KMS11_design.md  v3, 2026-12-30 (v3: YNDRIVER for VMS V4.7; v2: DEC's KMS11-HDLC V2.0 runs) -->
+<!-- open-simh-extended/docs/KMS11_design.md  v4, 2026-12-30 (v4: DMS11-DA by its option description; v3: YNDRIVER for VMS V4.7; v2: DEC's KMS11-HDLC V2.0 runs) -->
 # KMS11: design and state
 
 `PDP11/pdp11_kms.c`, device `KMS`, branch `kms11`, patch 56. PDP-11 (Unibus),
@@ -51,10 +51,10 @@ in its tables (`KMS11`, `XSA`, "Support: no") but no driver.
 | USYNR/T chip | DPV11 Technical Manual EK-DPV11-TM-002; the model in `pdp11_dup.c`, which passes CVDPV |
 | Addresses, vectors | KMS11 option description (1979), KMS11-BD/BE installation manual (1983), SYSGEN |
 | DM11-BA | DM11-BB manual DEC-11-HDMBA-A-D |
-| DMS11-DA | **no manual found**: worked out from published UNIX (System V) microcode for the KMS11 |
+| DMS11-DA | DMS11-D Option Description YM-C061C-00 (from Ulli), with the data sheet of the COM 5025, which is the USYNR/T chip |
 
-The UNIX microcode was used only to learn the registers and for a
-private test (section 5). Nothing of it is in the fork or in this branch.
+Before that manual was available, the DMS11-DA was worked out from published UNIX (System V)
+microcode for the KMS11. Nothing of that microcode is in the fork or in this branch.
 
 DMS11-DA registers on the microprocessor's IBUS and OBUS:
 
@@ -62,12 +62,24 @@ DMS11-DA registers on the microprocessor's IBUS and OBUS:
 |---|---|---|
 | 10 | register of the selected chip | same |
 | 11 | line number in bits 6-4 | same |
-| 12 | chip register 0-7 in bits 7-5, bit 4 write | same, bit 0 resets the chip and selects the modem clock |
-| 13 | signals: 0 RDA, 1 RSA, 2 RX active, 4 TBMT, 6 TX active, 7 underrun | not known |
-| 14 | enables | 0 RX, 4 TX enable; 7-5: 0 no change, 2, 3 step on/off, 4 internal clock (which loops the data), 6, 7 loop on/off |
-| 15 | not known | not known |
-| 16 | transmitters ready, line 0 is bit 7 | |
-| 17 | receivers ready, line 0 is bit 7 | |
+| 12 | chip register 0-7 in bits 7-5, bit 4 write | same, bit 0 resets the line |
+| 13 | 0 RDA, 1 RSA, 2 receiver active, 3 sync or flag received (9 clocks), 4 TBMT, 6 transmitter active, 7 underrun | bit 5: CRC-32 mode, DMS11-D only |
+| 14 | same as written | 0 receiver, 4 transmitter enable; 7-5 maintenance select |
+| 15 | not used | not used |
+| 16 | TBMT or underrun, line 0 is bit 7 | |
+| 17 | RDA or RSA, line 0 is bit 7 | |
+
+Maintenance select:
+
+| Code | Clock | Data |
+|---|---|---|
+| 0, 1 | modem | line |
+| 2, 3 | single step, 3 is the high level | line (for the test connector) |
+| 4, 5 | oscillator on the board, 56 kHz here (real: 40 to 60) | internal loop |
+| 6, 7 | single step, 7 is the high level | internal loop, receiver on the other edge |
+
+With codes 2 and 3 and no test connector the simulated receiver sees ones, and nothing is
+sent to the network. The CRC-32 of the DMS11-D is not simulated; the KMS11 has the DMS11-DA.
 
 ## 3. How it works
 
@@ -116,10 +128,6 @@ The manuals leave these open or have them wrong:
   taken it. The firmware removes TEOM as soon as TBMT is on again. A closing flag always
   follows the CRC, even if TEOM is off by then.
 - DMS11-DA register 11: the firmware writes the line number to bits 6-4 and to bits 2-0.
-- DMS11-DA register 14: the firmware writes 221 (code 4) once at INIT for the internal
-  clock, or 021. Later it writes 020 and 021 to restart the receiver, also with the internal
-  clock. So code 0 can't mean "modem clock"; I read it as "no change". This is inferred,
-  not documented.
 - DM11-BA: at KMC11 address + 10, as simulated. The firmware reads and writes it
   with NPRs and scans the lines itself; it uses no DM11-BA interrupt.
 
@@ -131,6 +139,7 @@ The manuals leave these open or have them wrong:
 | CZKCD (jumps) | pass |
 | CZKCA | pass, except 65 (forced power fail) |
 | CZKCC | pass, except 63 and 132 |
+| `dms_static.py`: registers and frames of the DMS11-DA by its manual, clock stepped by hand | pass |
 | `kms_test.py`: frames of 2 to 1024 bytes, KMS11-B and KMS11-P, HDLC and byte protocol, TCP | pass; HDLC with UDP, too |
 | UNIX LAPB microcode on two lines of a KMS11-B | loads, runs, exchanges SABM, UA and DM frames |
 | CZPLB (PCL11-B) with the KMS enabled: shared interrupt | pass |
@@ -144,7 +153,7 @@ its own SEL6 with an NPR and expects a value that I can't explain.
 
 CZKCE, F and G need the older line units M8201 and M8202.
 
-Run them with `tests/kms11/kms_test.py` and `tests/kms11/xxdp_kms.py`.
+Run them with `tests/kms11/dms_static.py`, `tests/kms11/kms_test.py` and `tests/kms11/xxdp_kms.py`.
 
 ## 6. DEC's KMS11-HDLC V2.0 for VMS V5
 
@@ -200,7 +209,8 @@ YNDRIVER_V47_backport.md, section 2. That document also describes the driver for
 
 ## 7. Open
 
-- DMS11-DA: register 15 and writing register 13; I-frames with the UNIX microcode.
+- DEC's diagnostics for the DMS11 (YM-Z136D-10 and -20; BCRAD and BCRBD for AUTODIN): not found.
+- I-frames with the UNIX microcode.
 - The DM11-BA's interrupt has not been tested with software.
 - UETKMSS00 (UETP for the KMS11) has not been run.
 - Connection to a DUP11 or DPV11.

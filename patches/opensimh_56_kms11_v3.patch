@@ -1,7 +1,7 @@
 From 38e9bf66e8e039044e25f62320e9f810751b4b15 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 16:40:58 +0100
-Subject: [PATCH 1/3] KMS11 synchronous communications processor for the PDP-11
+Subject: [PATCH 1/4] KMS11 synchronous communications processor for the PDP-11
  and Unibus VAXen
 
 New device KMS (off by default), up to 4 per computer: KMS11-P (KMC11-B with
@@ -3561,7 +3561,7 @@ index 4da756ce..341bba77 100644
 From 7794225073726e097e6b612bfb0b27343bfec80a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 16:40:58 +0100
-Subject: [PATCH 2/3] README v46: KMS11
+Subject: [PATCH 2/4] README v46: KMS11
 
 ---
  README.md | 10 ++++++++--
@@ -3606,7 +3606,7 @@ index 1ed415be..6eb2f835 100644
 From faa80e2b8bf8da60312a7ecfca5a46f3add35291 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 20:25:55 +0100
-Subject: [PATCH 3/3] KMS11: works with DEC's KMS11-HDLC V2.0 for VMS V5
+Subject: [PATCH 3/4] KMS11: works with DEC's KMS11-HDLC V2.0 for VMS V5
 
 - KMC11-B: with RAM O set, writing SEL6 writes the control memory; the M8206
   needs no CRAM WRITE. DEC's driver loads its firmware this way.
@@ -3787,6 +3787,359 @@ index 6eb2f835..751d6270 100644
  - **DEC's XXDP+ diagnostics** run without errors on the DU11, DUV11, DMC11,
    DMR11, DUP11, DPV11, DMP11, DMV11 and PCL11, except for tests that need the
    board's own ROM or microprocessor. The DUP11's maintenance modes and the DPV11's
+-- 
+2.43.0
+
+
+From 35e3350a41e4add66bb7d8b2a79ff37a5c05d63d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 23:11:46 +0100
+Subject: [PATCH 4/4] KMS11: DMS11-DA line unit by its option description
+ YM-C061C-00
+
+- Register 14: codes 0 and 1 are the modem clock, 2 and 3 the two levels of a
+  single step clock, 4 and 5 the board's oscillator with the internal loop, 6
+  and 7 single step with the internal loop. It can be read back.
+- Register 13: sync/flag received; TBMT does not depend on the enable.
+- Register 16: underrun, too.
+- USYNR/T (COM 5025 data sheet): during a message every write to the control
+  register turns TBMT off until the next character; extended address and
+  control fields.
+---
+ PDP11/pdp11_kms.c | 117 ++++++++++++++++++++++++++++++----------------
+ README.md         |   2 +-
+ 2 files changed, 77 insertions(+), 42 deletions(-)
+
+diff --git a/PDP11/pdp11_kms.c b/PDP11/pdp11_kms.c
+index 8fc7cb58..2101950e 100644
+--- a/PDP11/pdp11_kms.c
++++ b/PDP11/pdp11_kms.c
+@@ -1,4 +1,4 @@
+-/* open-simh-extended/PDP11/pdp11_kms.c  v2
++/* open-simh-extended/PDP11/pdp11_kms.c  v3
+ 
+    pdp11_kms.c: KMS11 synchronous communications processor simulator
+ 
+@@ -23,10 +23,13 @@
+ 
+    kms          KMS11 synchronous communications processor (Unibus)
+ 
++   30-Dec-26    Ulli    DMS11-DA by its option description YM-C061C-00: maintenance
++                        select (register 14), sync/flag received, underrun in
++                        register 16; USYNR/T by the COM 5025 data sheet: TBMT,
++                        extended address and control fields
+    30-Dec-26    Ulli    Works with DEC's KMS11-HDLC V2.0 for VMS: M8206 control memory
+                         written without CRAM WRITE, TBMT off while a control bit
+-                        waits, closing flag also if TEOM is off by then, register 14
+-                        code 0 leaves the clock as it is; debug options POLL and BIT
++                        waits, closing flag also if TEOM is off by then, debug options POLL and BIT
+    30-Dec-26    Ulli    Initial implementation
+ 
+    The KMS11 is a microprocessor on the Unibus with a synchronous line unit.
+@@ -50,12 +53,11 @@
+      M8203 Line Unit Technical Manual (EK-M8203-TM-002)
+      DPV11 Technical Manual (EK-DPV11-TM-002): the USYNR/T chip
+      KMS11-BD/BE Installation Manual (EK-KBEVX-IN-001): addresses, vectors
++     DMS11-D Synchronous Line Unit Option Description (YM-C061C-00), with the
++        data sheet of the COM 5025, which is the USYNR/T chip
+      DM11-BB Modem Control Option Manual (DEC-11-HDMBA-A-D)
+ 
+-   No manual for the DMS11-DA line unit was available.  Its registers were
+-   worked out from the way published UNIX microcode for the KMS11 uses them;
+-   what that microcode doesn't use (register 15, writing register 13) is not
+-   simulated.  DEC's firmware for VMS (KMS11-HDLC V2.0) runs with it.
++   DEC's firmware for VMS (KMS11-HDLC V2.0) runs with the simulated KMS11-B.
+ 
+    Unibus registers of each KMS11 (020 bytes)
+ 
+@@ -170,6 +172,8 @@ static const char *kms_models[] = { "KMS11-P", "KMS11-B", "KMC11-A", "KMC11-B" }
+ #define MD_STRIP        0040
+ #define MD_CCP          0100                            /* byte (character) oriented */
+ #define MD_APA          0200
++#define LN_EXCON        0010                            /* register 7: 2 control characters */
++#define LN_EXADD        0020                            /* address goes on until bit 0 is set */
+ #define CRC_CCITT1      0                               /* CRC-CCITT, preset to ones */
+ #define CRC_CCITT0      1                               /* same, preset to zeros */
+ #define CRC_16          3
+@@ -224,6 +228,7 @@ static const char *kms_models[] = { "KMS11-P", "KMS11-B", "KMC11-A", "KMC11-B" }
+ #define D13_RDA         0001
+ #define D13_RSA         0002
+ #define D13_RAC         0004
++#define D13_SF          0010
+ #define D13_TBMT        0020
+ #define D13_TAC         0100
+ #define D13_TSA         0200
+@@ -235,6 +240,7 @@ static const char *kms_models[] = { "KMS11-P", "KMS11-B", "KMC11-A", "KMC11-B" }
+ #define CLK_MODEM       0
+ #define CLK_INT         1
+ #define CLK_STEP        2
++#define DA_RCRATE       56000                           /* its RC oscillator, 40 to 60 kHz */
+ 
+ /* DM11-BA */
+ 
+@@ -278,6 +284,7 @@ typedef struct {                                        /* USYNR/T */
+     uint8       tdb, tctl, sync, mode, len;             /* registers 2, 3, 4, 5, 7 */
+     uint8       rdb, rsr;                               /* registers 0, 1 */
+     uint8       rda, rsa, ract, tbmt, tact;             /* signals */
++    uint8       sfr;                                    /* sync or flag received: clocks left */
+     uint8       tena, rena;                             /* enables */
+     uint8       tso;                                    /* serial output */
+     /* transmitter */
+@@ -302,13 +309,15 @@ typedef struct {                                        /* USYNR/T */
+     uint32      rcrc;
+     uint32      rl;                                     /* its length, fixed when it begins */
+     uint32      rchars;                                 /* characters of this message */
++    uint32      rhdr;                                   /* 0 address, 1 and 2 control, 3 data */
+     uint32      rlast, rlcnt;                           /* byte protocols: two characters wait */
+     } USYNRT;
+ 
+ typedef struct {                                        /* one line */
+     USYNRT      u;
+     int32       clock;                                  /* CLK_ */
+-    uint8       loop;                                   /* output connected to the input */
++    uint8       ms;                                     /* DMS11: maintenance select, reg. 14 bits 7-5 */
++    uint8       ck;                                     /* DMS11: level of the single step clock */
+     uint8       dtr, rts;                               /* modem signals */
+     int32       acc;                                    /* bit clock */
+     /* wire, transmitter */
+@@ -557,6 +566,7 @@ static void kms_irq (void);
+ #define TLEN(u)         (((u)->len >> 5) ? (uint32) ((u)->len >> 5) : 8u)
+ #define RLEN(u)         (((u)->len & 7) ? (uint32) ((u)->len & 7) : 8u)
+ #define RXDELAY(u)      (ISCRC (ERRSEL (u)) ? 10u : 11u)    /* bits from the line to the character */
++#define SFR_CLKS        9                               /* sync/flag received stays on */
+ #define SDLC_OK         016417                          /* CRC after a good frame */
+ 
+ static uint32 u_crc (uint32 crc, uint32 bit, uint32 sel)
+@@ -668,6 +678,8 @@ else if ((u->tctl & TX_TEOM) && !(fresh && !u->tended)) {
+     }
+ else if (bop && (was == TS_CRC)) {                      /* closing flag, also if TEOM is off by now */
+     u_txsync (u);
++    if (!fresh)
++        u_empty (u);
+     return;
+     }
+ else if (fresh) {                                       /* data; with TEOM the last ones */
+@@ -695,6 +707,7 @@ else if (u->tena) {                                     /* nothing to send: unde
+         u->tstate = bop ? TS_ABORT : TS_MARK;
+         u->tleft = bop ? 8 : TLEN (u);
+         }
++    u_empty (u);
+     return;
+     }
+ u->tstate = TS_IDLE;
+@@ -767,12 +780,12 @@ if ((status & (RX_REOM | RX_RABT | RX_ROR)) ||
+ 
+ static uint32 u_rxlen (USYNRT *u)                       /* address and control: 8 bits */
+ {
+-return (BOP (u) && (u->rchars < 2)) ? 8 : RLEN (u);
++return (BOP (u) && (u->rhdr < 3)) ? 8 : RLEN (u);
+ }
+ 
+ static void u_rxhunt (USYNRT *u)
+ {
+-u->ron = u->racnt = u->rbcnt = u->rccnt = u->rchars = u->rlcnt = u->rlast = 0;
++u->ron = u->racnt = u->rbcnt = u->rccnt = u->rchars = u->rhdr = u->rlcnt = u->rlast = 0;
+ u->ra = u->ras = u->rb = u->rc = 0;
+ u->rl = u_rxlen (u);
+ }
+@@ -781,7 +794,7 @@ static void u_rxclear (USYNRT *u)                       /* receiver disabled */
+ {
+ u_rxhunt (u);
+ u->rsync = BOP (u) ? 0177777 : 0;
+-u->rda = u->rsa = u->ract = u->rsr = 0;
++u->rda = u->rsa = u->ract = u->rsr = u->sfr = 0;
+ }
+ 
+ static void u_txclear (USYNRT *u)                       /* transmitter reset */
+@@ -814,6 +827,12 @@ if (u->rchars++ == 0) {
+         }
+     status |= RX_RSOM;
+     }
++if (u->rhdr == 0) {                                     /* address: is there more of it? */
++    if (!(u->len & LN_EXADD) || (data & 1))
++        u->rhdr = (u->len & LN_EXCON) ? 1 : 2;
++    }
++else if (u->rhdr < 3)                                   /* control */
++    u->rhdr++;
+ u->rl = u_rxlen (u);
+ u_store (u, data, status);
+ return TRUE;
+@@ -857,6 +876,8 @@ u->rsync = ((u->rsync << 1) | bit) & 0177777;
+ flag = ((u->rsync & 0377) == 0176);
+ goahead = (u->mode & MD_STRIP) && ((u->rsync & 0377) == 0177);
+ abrt = !goahead && ((u->rsync & 0177) == 0177);
++if (flag)
++    u->sfr = SFR_CLKS;
+ if (flag || goahead) {
+     if (u->ron) {
+         uint32 sel = ERRSEL (u);
+@@ -927,6 +948,7 @@ if (u->ron == 0) {                                      /* the first sync, bit b
+     if (u->rccnt < tot)
+         u->rccnt++;
+     if ((u->rccnt >= tot) && (((u->rc >> (16 - tot)) & mask) == sync)) {
++        u->sfr = SFR_CLKS;
+         u->ron = 1;
+         u->rc = u->rccnt = 0;
+         u->rl = RLEN (u);
+@@ -939,6 +961,8 @@ u->rc |= bit << u->rccnt;
+ if (++u->rccnt < tot)
+     return;
+ data = u->rc & mask;
++if (data == sync)
++    u->sfr = SFR_CLKS;
+ if (tot > len) {
+     for (p = 0, i = u->rc; i; i >>= 1)
+         p ^= i & 1;
+@@ -985,6 +1009,8 @@ static void u_rxbit (USYNRT *u, uint32 bit)             /* receive clock */
+ {
+ if (!u->rena)
+     return;
++if (u->sfr)
++    u->sfr--;
+ if (BOP (u))
+     u_rxbop (u, bit);
+ else
+@@ -1034,8 +1060,8 @@ switch (reg) {
+         break;
+     case 3:
+         u->tctl = (uint8) (((d & TX_TSOM) ? 0 : (u->tctl & TX_TERR)) | (d & TX_CTL));
+-        if ((d & (TX_TSOM | TX_TEOM | TX_TABT)) && u->tbmt) {
+-            u->tbmt = 0;                                /* until it is taken */
++        if (u->tbmt && (u->tact || (d & (TX_TSOM | TX_TEOM | TX_TABT)))) {
++            u->tbmt = 0;                                /* until the next character */
+             u->tused = 1;                               /* no data with it */
+             }
+         break;
+@@ -1565,15 +1591,15 @@ switch (reg) {
+         break;
+     case 013:                                           /* its signals */
+         d = (u->rda ? D13_RDA : 0) | (u->rsa ? D13_RSA : 0) | (u->ract ? D13_RAC : 0) |
+-            ((u->tbmt && u->tena) ? D13_TBMT : 0) | (u->tact ? D13_TAC : 0) |
++            (u->sfr ? D13_SF : 0) | (u->tbmt ? D13_TBMT : 0) | (u->tact ? D13_TAC : 0) |
+             ((u->tctl & TX_TERR) ? D13_TSA : 0);
+         break;
+     case 014:
+-        d = (u->rena ? D14_RENA : 0) | (u->tena ? D14_TENA : 0);
++        d = (u->rena ? D14_RENA : 0) | (u->tena ? D14_TENA : 0) | (k->ln[k->dline >> 4].ms << 5);
+         break;
+     case 016:                                           /* transmitters ready, line 0 is bit 7 */
+         for (i = 0; i < KMS_NLN; i++)
+-            if (k->ln[i].u.tbmt && k->ln[i].u.tena)
++            if (k->ln[i].u.tbmt || (k->ln[i].u.tctl & TX_TERR))
+                 d |= 0200 >> i;
+         return d;
+     case 017:                                           /* receivers ready */
+@@ -1589,6 +1615,33 @@ else
+ return d;
+ }
+ 
++/* Maintenance select bits C, B, A of register 14
++
++   0, 1   clock of the modem
++   2, 3   single step, A is the level of the clock; for the test connector
++   4, 5   the board's oscillator, output looped to the input inside the USYNR/T
++   6, 7   single step, looped inside the USYNR/T
++
++   The rising edge sends a bit.  With the test connector the same edge takes the
++   bit that was on the line; the loop of the USYNR/T inverts the receive clock. */
++
++static void da_clock (LINE *l, uint32 ms, t_bool plug)
++{
++USYNRT *u = &l->u;
++uint8 lev = (ms & 2) ? (uint8) (ms & 1) : 0;
++
++l->ms = (uint8) ms;
++l->clock = (ms & 2) ? CLK_STEP : ((ms & 4) ? CLK_INT : CLK_MODEM);
++if (lev && !l->ck) {
++    if (!(ms & 4))
++        u_rxbit (u, plug ? u->tso : 1);
++    u->tso = (uint8) u_txbit (u);
++    }
++else if (!lev && l->ck && (ms & 2) && (ms & 4))
++    u_rxbit (u, u->tso);
++l->ck = lev;
++}
++
+ static void da_wr (KMS *k, int32 reg, int32 d)
+ {
+ LINE *l = &k->ln[k->dline >> 4];
+@@ -1615,7 +1668,7 @@ switch (reg) {
+             u_reset (u);
+             u->tena = u->rena = 0;
+             l->clock = CLK_MODEM;
+-            l->loop = 0;
++            l->ms = l->ck = 0;
+             wire_reset (l);
+             }
+         break;
+@@ -1626,27 +1679,7 @@ switch (reg) {
+         if (u->rena && !(d & D14_RENA))
+             u_rxclear (u);
+         u->rena = (d & D14_RENA) != 0;
+-        switch (d >> 5) {
+-            default:                                    /* 0, others: no change; DEC's firmware */
+-                break;
+-            case 2:                                     /* single step clock on */
+-                l->clock = CLK_STEP;
+-                u->tso = (uint8) u_txbit (u);
+-                break;
+-            case 3:                                     /* and off */
+-                l->clock = CLK_STEP;
+-                u_rxbit (u, l->loop ? u->tso : 1);
+-                break;
+-            case 4:
+-                l->clock = CLK_INT;
+-                break;
+-            case 6:
+-                l->loop = 1;
+-                break;
+-            case 7:
+-                l->loop = 0;
+-                break;
+-                }
++        da_clock (l, (d >> 5) & 7, kms_plug[LNUM (k, k->dline >> 4)]);
+         break;
+         }
+ }
+@@ -1684,7 +1717,7 @@ if (p) {
+         u->rena = 0;                                    /* half duplex: not while sending */
+     }
+ else
+-    loop = l->loop || (l->clock != CLK_MODEM);
++    loop = (l->clock != CLK_MODEM);
+ if (!loop && !kms_plug[ln])
+     ext = TRUE;
+ if (phase & 1) {
+@@ -1743,7 +1776,9 @@ for (i = 0; i < nl; i++) {
+     else {
+         if ((l->clock == CLK_STEP) || !(l->u.tena || l->u.rena || l->u.tact))
+             continue;
+-        if ((l->clock == CLK_MODEM) && !l->loop && !kms_plug[ln] && !kms_ldsc[ln].conn)
++        if (l->clock == CLK_INT)
++            rate = DA_RCRATE;
++        else if (!kms_plug[ln] && !kms_ldsc[ln].conn)
+             continue;                                   /* no modem, no clock */
+         }
+     for (l->acc += n * rate; l->acc >= KMS_UIPS; l->acc -= KMS_UIPS)
+@@ -2113,7 +2148,7 @@ else {
+         u_reset (&l->u);
+         l->u.tena = l->u.rena = 0;
+         l->clock = CLK_MODEM;
+-        l->loop = 0;
++        l->ms = l->ck = 0;
+         wire_reset (l);
+         }
+     }
+diff --git a/README.md b/README.md
+index 751d6270..35bb4413 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,4 @@
+-<!-- open-simh-extended/README.md  v47 (v47: KMS11: runs DEC's KMS11-HDLC V2.0 for VMS V5; v46: branch kms11: KMS11 synchronous communications processor; v45: branch vax750-boot-smallmem: 256K, 512K and 768K of memory on the vax750 and vax780, BOOT alone on the vax750; v44: branch set-all-disabled: SET ALL DISABLED and SHOW ENABLED; v43: branch xxdp-fixes: DEC's XXDP diagnostics pass on the synchronous interfaces; v42: SET PCL SPEED; v41: XPDRIVER and DECnet over the PCL11; v40: PCL11-B corrected with DEC's diagnostics; v39: branch pcl11: PCL11-B Parallel Communications Link; v38: branch dmc-unattached: a DMC11 that is not attached; v37: branch fload-message: FLOAD reports the bytes loaded; v36: branch uba-odd: Unibus DMA to odd addresses; v35: SET CPU VMB= on all VAXen whose BOOT starts VMB, branches io-abort (a cancelled disk or tape transfer) and vmb-option; v34: branch bad-block: the bad block table fills the whole last track; v33: Ulli's T10 on a 4-core host; v32: the multiprocessing paragraph brought up to date (step S9): hosts, interprocessor interrupts, breakpoints, user guide; v31: SET CPU MPIDLE for MP=TURNS; v30: MP=PROCESSES on the VAX 6600 too, the time window (MPWINDOW); v29: MP=PROCESSES on the VAX 8300 (VMS V4.7 multiprocessing) and with VMS V4.7 on the 8800; v28: MP=PROCESSES runs VMS V5.5 SMP on the VAX 6200-6500 too (with the FV64A), debug file per CPU process; v27: MP=PROCESSES runs VMS V5.5 SMP on the VAX 8800 family; v26: multiprocessor VAXen: SET CPU MP=PROCESSES (experimental, first steps), branch mp-processes; v25: vax6000: a DWMBA/DWMBB only with VAXBI devices, SET XBI DISABLED; v24: up to six DEMNAs (EX, EXB-EXF); v23: vax6000: DEMNA XMI Ethernet adapter (EX); v22: vax6000: tapes on the KDM70 (KDMT-KDMDT, TA81/TA90); v21: new simulator vax6000 (VAX 6200, 6300, 6400, 6500, 6600; FV64A vector processors; MS62A/MS65A memory; DWMBA/DWMBB with the VAXBI devices; KDM70; native console; VMS V5.5 SMP); shared SSC module; branches ssc-shared, vax6000; v20: SET CPU PRIMARY: another CPU of a VAX 8800/8820-8840 as the primary; v19: the two generations Nautilus and Polarstar, VAX 8810, 8820N/8810N; v18: VAX 8820/8830/8840 models of vax8800; v17: VAX 8800 with two NBIs and four VAXBIs; v16: new simulator vax8800 (VAX 8500/8550/8700/8800, two CPUs, NBI, VAXBI devices, console storage); branches bi-shared, vax8800; v15: VAX 8200/8300 battery-backed watch chip, no date prompt at every boot; branch ka820-toy; v14: VMS SHUTDOWN from the KDB50 no longer hangs at OPCCRASH (crash dump of physical page 0); branch rq-map0; v13: a saved KA820 EEPROM image (DEC's EBUCA EEPROM.IMA) attaches as it is, the console RCX50 as the diagnostics check it; v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
++<!-- open-simh-extended/README.md  v48 (v48: KMS11: DMS11-DA line unit by its option description; v47: KMS11: runs DEC's KMS11-HDLC V2.0 for VMS V5; v46: branch kms11: KMS11 synchronous communications processor; v45: branch vax750-boot-smallmem: 256K, 512K and 768K of memory on the vax750 and vax780, BOOT alone on the vax750; v44: branch set-all-disabled: SET ALL DISABLED and SHOW ENABLED; v43: branch xxdp-fixes: DEC's XXDP diagnostics pass on the synchronous interfaces; v42: SET PCL SPEED; v41: XPDRIVER and DECnet over the PCL11; v40: PCL11-B corrected with DEC's diagnostics; v39: branch pcl11: PCL11-B Parallel Communications Link; v38: branch dmc-unattached: a DMC11 that is not attached; v37: branch fload-message: FLOAD reports the bytes loaded; v36: branch uba-odd: Unibus DMA to odd addresses; v35: SET CPU VMB= on all VAXen whose BOOT starts VMB, branches io-abort (a cancelled disk or tape transfer) and vmb-option; v34: branch bad-block: the bad block table fills the whole last track; v33: Ulli's T10 on a 4-core host; v32: the multiprocessing paragraph brought up to date (step S9): hosts, interprocessor interrupts, breakpoints, user guide; v31: SET CPU MPIDLE for MP=TURNS; v30: MP=PROCESSES on the VAX 6600 too, the time window (MPWINDOW); v29: MP=PROCESSES on the VAX 8300 (VMS V4.7 multiprocessing) and with VMS V4.7 on the 8800; v28: MP=PROCESSES runs VMS V5.5 SMP on the VAX 6200-6500 too (with the FV64A), debug file per CPU process; v27: MP=PROCESSES runs VMS V5.5 SMP on the VAX 8800 family; v26: multiprocessor VAXen: SET CPU MP=PROCESSES (experimental, first steps), branch mp-processes; v25: vax6000: a DWMBA/DWMBB only with VAXBI devices, SET XBI DISABLED; v24: up to six DEMNAs (EX, EXB-EXF); v23: vax6000: DEMNA XMI Ethernet adapter (EX); v22: vax6000: tapes on the KDM70 (KDMT-KDMDT, TA81/TA90); v21: new simulator vax6000 (VAX 6200, 6300, 6400, 6500, 6600; FV64A vector processors; MS62A/MS65A memory; DWMBA/DWMBB with the VAXBI devices; KDM70; native console; VMS V5.5 SMP); shared SSC module; branches ssc-shared, vax6000; v20: SET CPU PRIMARY: another CPU of a VAX 8800/8820-8840 as the primary; v19: the two generations Nautilus and Polarstar, VAX 8810, 8820N/8810N; v18: VAX 8820/8830/8840 models of vax8800; v17: VAX 8800 with two NBIs and four VAXBIs; v16: new simulator vax8800 (VAX 8500/8550/8700/8800, two CPUs, NBI, VAXBI devices, console storage); branches bi-shared, vax8800; v15: VAX 8200/8300 battery-backed watch chip, no date prompt at every boot; branch ka820-toy; v14: VMS SHUTDOWN from the KDB50 no longer hangs at OPCCRASH (crash dump of physical page 0); branch rq-map0; v13: a saved KA820 EEPROM image (DEC's EBUCA EEPROM.IMA) attaches as it is, the console RCX50 as the diagnostics check it; v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
+ # open-simh-extended
+ 
+ **A fork of [Open SIMH](https://github.com/open-simh/simh) with new devices and
 -- 
 2.43.0
 
