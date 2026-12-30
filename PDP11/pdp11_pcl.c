@@ -357,9 +357,33 @@ static void pcl_send (int32 u, int32 to, const char *b, int32 len);
 
 extern int32 tmxr_poll;
 
+/* The PDP-11 simulator has no BR5 bit left: the PCL11-B shares one with the
+   KMS11, whose interrupt acknowledge routine calls this one first.  The bit
+   goes off when neither has a request. */
+
+#if defined (VM_VAX)
+#define PCL_IACK        &pcl_inta
+#define PCL_CLR_INT     CLR_INT (PCL)
+#else
+extern t_bool kms_ipend;
+extern int32 kms_pcl_inta (void);
+#define PCL_IACK        &kms_pcl_inta
+#define PCL_CLR_INT     if (!kms_ipend) CLR_INT (PCL)
+
+int32 pcl_shared_inta (void)
+{
+return pcl_ireq ? pcl_inta () : 0;
+}
+
+t_bool pcl_ipend (void)
+{
+return pcl_ireq != 0;
+}
+#endif
+
 static DIB pcl_dib = {
     IOBA_AUTO, IOLN_PCL, &pcl_rd, &pcl_wr,
-    1, IVCL (PCL), VEC_AUTO, { &pcl_inta }, IOLN_PCL
+    1, IVCL (PCL), VEC_AUTO, { PCL_IACK }, IOLN_PCL
     };
 
 static UNIT pcl_unit[3 * PCL_MAXU] = {
@@ -729,7 +753,7 @@ else
 if (pcl_ireq)
     SET_INT (PCL);
 else
-    CLR_INT (PCL);
+    PCL_CLR_INT;
 }
 
 static void pcl_irq (int32 u)
@@ -1833,7 +1857,7 @@ static t_stat pcl_reset (DEVICE *dptr)
 int32 u, old;
 
 pcl_ireq = 0;
-CLR_INT (PCL);
+PCL_CLR_INT;
 for (u = 0; u < PCL_MAXU; u++) {
     pcl_tlin[u] = pcl_rlin[u] = 0;
     pcl_tx_init (u);

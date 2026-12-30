@@ -82,6 +82,7 @@ extern DEVICE dmc_dev;
 extern DEVICE dmp_dev;
 extern DEVICE dup_dev;
 extern DEVICE pcl_dev;
+extern DEVICE kms_dev;
 extern DEVICE ch_dev;
 extern DEVICE uw_dev;
 
@@ -123,6 +124,7 @@ DEVICE *sim_devices[] = {
     &dmp_dev,                                   /* DMP11 (Unibus) */
     &dup_dev,
     &pcl_dev,
+    &kms_dev,
     &ch_dev,
     &uw_dev,
     NULL
