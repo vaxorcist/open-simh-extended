@@ -1,0 +1,263 @@
+From 135afedfe3a6e3f5ccd4f5c35006d083ebb8d9d8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 09:34:07 +0100
+Subject: [PATCH] SCP: SET ALL DISABLED and SHOW ENABLED
+
+SET ALL DISABLED disables every device that SET <dev> DISABLED can disable and
+their units, and the disk and tape drives of the devices that can't be disabled.
+The console always stays enabled.  -F detaches attached units.
+SHOW ENABLED shows the enabled devices only (as SHOW -E DEVICES).
+Nothing changes unless the commands are used.
+---
+ scp.c | 168 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 168 insertions(+)
+
+diff --git a/scp.c b/scp.c
+index 4df80a07..1aa51bc2 100644
+--- a/scp.c
++++ b/scp.c
+@@ -23,6 +23,9 @@
+    used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization from Robert M Supnik.
+ 
++   30-Dec-26    Ulli    Added SET ALL DISABLED (every device and unit that can be
++                        disabled, except the console) and SHOW ENABLED (the
++                        enabled devices only, as SHOW -E DEVICES)
+    20-Dec-26    Ulli    SET <dev> of a unit-only extended item on a device with a
+                         single unit (SET TS LOCKED) applies it to that unit, as
+                         HELP <dev> SET lists it (known issue 35); SEND refuses
+@@ -500,10 +503,12 @@ t_stat set_dev_radix (DEVICE *dptr, UNIT *uptr, int32 flag, CONST char *cptr);
+ t_stat set_dev_enbdis (DEVICE *dptr, UNIT *uptr, int32 flag, CONST char *cptr);
+ t_stat set_dev_debug (DEVICE *dptr, UNIT *uptr, int32 flag, CONST char *cptr);
+ t_stat set_unit_enbdis (DEVICE *dptr, UNIT *uptr, int32 flag, CONST char *cptr);
++t_stat set_all_devices (int32 flag, CONST char *cptr);
+ t_stat set_unit_append (DEVICE *dptr, UNIT *uptr, int32 flag, CONST char *cptr);
+ t_stat ssh_break (FILE *st, const char *cptr, int32 flg);
+ t_stat show_cmd_fi (FILE *ofile, int32 flag, CONST char *cptr);
+ t_stat show_config (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, CONST char *cptr);
++t_stat show_enabled (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, CONST char *cptr);
+ t_stat show_queue (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, CONST char *cptr);
+ t_stat show_time (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, CONST char *cptr);
+ t_stat show_mod_names (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, CONST char *cptr);
+@@ -1667,6 +1672,24 @@ static const char simh_help1[] =
+       "+SET <unit> arg{,arg...}     set unit parameters (see show modifiers)\n"
+       "+HELP <dev> SET              displays the device specific set commands\n"
+       "++++++++                     available\n"
++#define HLP_SET_ALL     "*Commands SET All"
++      "3All\n"
++      "+SET {-F} ALL DISABLED       disable all devices and units\n\n"
++      " SET ALL DISABLED disables every device that SET <dev> DISABLED can disable,\n"
++      " and all their units that can be disabled (RQ and RQ0, RQ1, ...).  After it, a\n"
++      " configuration file enables only what it needs:\n\n"
++      "++SET ALL DISABLED\n"
++      "++SET RQ ENABLED\n"
++      "++SET RQ0 ENABLED\n"
++      "++ATTACH RQ0 system.dsk\n"
++      "++SHOW ENABLED\n\n"
++      " The console always stays enabled, and so do devices that can't be disabled\n"
++      " (the CPU, for example); of these, only disk and tape drives are disabled.\n"
++      " A device with only one unit needs no SET <unit> ENABLED.  A device with\n"
++      " attached or busy units is reported and stays enabled, the others are still\n"
++      " disabled; -F detaches its units and disables it, too.\n\n"
++      " On the VAX 8200, 8800 and 6000 the bus adapters are options as well: enable\n"
++      " UBA (VAX 6000: XBI, then UBA) before the Unibus devices.\n"
+ #define HLP_NOAUTOSIZE  "*Commands SET NoAutosize"
+       "3NoAutosize\n"
+       "+SET NOAUTOSIZE              disables disk autosizing for all disks\n";
+@@ -1678,6 +1701,7 @@ static const char simh_help2[] =
+       "+sh{ow} con{figuration}      show configuration\n"
+       "+sh{ow} cons{ole} {arg}      show console options\n"
+       "+sh{ow} {-ei} dev{ices}      show devices\n"
++      "+sh{ow} en{abled}            show enabled devices only (same as show -e dev)\n"
+       "+sh{ow} fea{tures}           show system devices with descriptions\n"
+       "+sh{ow} m{odifiers}          show modifiers for all devices\n"
+       "+sh{ow} s{how}               show SHOW commands for all devices\n"
+@@ -1713,6 +1737,7 @@ static const char simh_help2[] =
+ #define HLP_SHOW_CONFIG         "*Commands SHOW"
+ #define HLP_SHOW_DEVICES        "*Commands SHOW"
+ #define HLP_SHOW_FEATURES       "*Commands SHOW"
++#define HLP_SHOW_ENABLED        "*Commands SHOW"
+ #define HLP_SHOW_QUEUE          "*Commands SHOW"
+ #define HLP_SHOW_TIME           "*Commands SHOW"
+ #define HLP_SHOW_MODIFIERS      "*Commands SHOW"
+@@ -1764,6 +1789,8 @@ static const char simh_help2[] =
+       "++SET <unit> ENABLED\n"
+       "++SET <unit> DISABLED\n\n"
+       " When a unit is disabled, it will not be displayed by SHOW DEVICE.\n\n"
++      " SET ALL DISABLED disables all devices and units that can be disabled, except\n"
++      " the console, and SHOW ENABLED shows what is left (see HELP SET ALL).\n\n"
+ #define HLP_ASSIGN      "*Commands Logical_Names"
+ #define HLP_DEASSIGN    "*Commands Logical_Names"
+       "2Logical Names\n"
+@@ -2746,6 +2773,7 @@ static CTAB set_glob_tab[] = {
+     { "RUNLIMIT",   &set_runlimit,              1, HLP_RUNLIMIT },
+     { "NORUNLIMIT", &set_runlimit,              0, HLP_RUNLIMIT },
+     { "NOAUTOSIZE", &sim_disk_set_noautosize,   1, HLP_NOAUTOSIZE },
++    { "ALL",        &set_all_devices,           0, HLP_SET_ALL },   /* after ASYNCH: SET A */
+     { NULL,         NULL,                       0 }
+     };
+ 
+@@ -2806,6 +2834,7 @@ static SHTAB show_glob_tab[] = {
+     { "ON",             &show_on,                  -1, HLP_SHOW_ON },
+     { "DO",             &show_do,                   0, HLP_SHOW_DO },
+     { "RUNLIMIT",       &show_runlimit,             0, HLP_SHOW_RUNLIMIT },
++    { "ENABLED",        &show_enabled,              1, HLP_SHOW_ENABLED },  /* after ETHERNET: SHOW E */
+     { NULL,             NULL,                       0 }
+     };
+ 
+@@ -6281,6 +6310,137 @@ else {
+ return SCPE_OK;
+ }
+ 
++/* SET ALL DISABLED
++
++   Disables every device that SET <dev> DISABLED can disable, and the units
++   that SET <unit> DISABLED can disable of each of these devices.  This gives
++   a configuration file a known state to begin with: after it, only what the
++   file enables is there.
++
++   - Devices that can't be disabled (CPU, clock, ...) keep their state.  Of
++     their units, the disk and tape drives are disabled (RZ0 of a MicroVAX
++     3100, RP0 of a PDP-10); what else they have (channels, memories, a
++     second CPU) belongs to the machine and stays.
++   - A console is never disabled, also where SET <dev> DISABLED allows it
++     (TTI and TTO of the PDP-11, DZ of the MicroVAX 3100), and not with -F:
++     every computer needs it.
++   - The last device goes first: bus adapters come before their devices in
++     the device table, and some (UBA of the VAX 8200, 8800 and 6000) refuse
++     to go while a device needs them, or bring back the devices they took
++     along when they are enabled again.
++   - The only unit of a one unit device stays enabled: it is the device, and
++     SET <dev> ENABLED alone has to bring it back.
++   - A device with attached or busy units is reported and left as it is, the
++     others are still disabled.  -F detaches its units, as in SET -F <dev>
++     DISABLED.
++*/
++
++static t_bool is_console_name (const char *name)
++{
++static const char * const names[] = {
++    "TTI", "TTO", "TTY", "TT", "CTY", "CON", "CONS",    /* console terminals */
++    "CSI", "CSO", "FE", "INQ", "KBD", "KEY", NULL };    /* console storage, front end, typewriter, keyboards */
++uint32 i;
++
++for (i = 0; names[i] != NULL; i++) {
++    if (strcmp (name, names[i]) == 0)
++        return TRUE;
++    }
++return FALSE;
++}
++
++/* Is this device the console?  Two names mean different things:
++   DZ   the console line of the machines without any other console device
++        (MicroVAX 2000 and 3100, VAXstation 3100 and 4000, InfoServer),
++        an ordinary option elsewhere
++   TTY  the terminal lines of the machines that have a CTY (PDP-10 KL),
++        the console elsewhere */
++
++static t_bool is_console_device (DEVICE *dptr)
++{
++uint32 i;
++
++if (strcmp (dptr->name, "DZ") == 0) {
++    for (i = 0; sim_devices[i] != NULL; i++) {
++        if (is_console_name (sim_devices[i]->name))
++            return FALSE;
++        }
++    return TRUE;
++    }
++if (strcmp (dptr->name, "TTY") == 0) {
++    for (i = 0; sim_devices[i] != NULL; i++) {
++        if (strcmp (sim_devices[i]->name, "CTY") == 0)
++            return FALSE;
++        }
++    }
++return is_console_name (dptr->name);
++}
++
++t_stat set_all_devices (int32 flag, CONST char *cptr)
++{
++char gbuf[CBUFSIZE];
++DEVICE *dptr;
++UNIT *uptr;
++uint32 i, j;
++t_bool drives;
++t_stat r, stat = SCPE_OK;
++int32 saved_switches = sim_switches;
++
++if ((cptr == NULL) || (*cptr == 0) || (*cptr == ';') || (*cptr == '#'))
++    return SCPE_2FARG;
++cptr = get_glyph (cptr, gbuf, 0);
++if (MATCH_CMD (gbuf, "DISABLED") != 0)
++    return sim_messagef (SCPE_ARG, "SET ALL can only be used with DISABLED, not: %s\n", gbuf);
++if ((*cptr != 0) && (*cptr != ';') && (*cptr != '#'))
++    return SCPE_2MARG;
++for (i = 0; sim_devices[i] != NULL; i++) ;              /* count the devices */
++while (i-- > 0) {                                       /* from the last to the first */
++    dptr = sim_devices[i];
++    if (is_console_device (dptr))                       /* never the console */
++        continue;
++    drives = ((DEV_TYPE (dptr) == DEV_DISK) || (DEV_TYPE (dptr) == DEV_TAPE));
++    if (dptr->flags & DEV_DISABLE) {                    /* can it be disabled? */
++        sim_switches = saved_switches;                  /* a reset may change them */
++        r = set_dev_enbdis (dptr, NULL, 0, NULL);
++        if (r != SCPE_OK) {
++            if ((r & SCPE_NOMESSAGE) == 0)              /* not reported yet? */
++                sim_printf ("%s: %s\n", sim_dname (dptr), sim_error_text (r));
++            stat = r | SCPE_NOMESSAGE;                  /* go on with the others */
++            }
++        if ((dptr->flags & DEV_DIS) == 0)               /* still there? */
++            continue;                                   /* its units stay, too */
++        }
++    else {
++        if (!drives)                                    /* part of the machine? */
++            continue;
++        }
++    if (dptr->numunits < 2)                             /* the unit is the device */
++        continue;
++    for (j = 0; j < dptr->numunits; j++) {              /* now its units */
++        uptr = dptr->units + j;
++        if (((uptr->flags & UNIT_DISABLE) == 0) || (uptr->flags & UNIT_DIS))
++            continue;
++        if ((uptr->flags & UNIT_ATT) || sim_is_active (uptr)) {
++            if ((saved_switches & SWMASK ('F')) == 0) { /* not forced? */
++                stat = sim_messagef (SCPE_NOFNC, "%s is attached or busy\n", sim_uname (uptr));
++                continue;
++                }
++            sim_cancel (uptr);
++            if (uptr->flags & UNIT_ATT) {
++                r = scp_detach_unit (dptr, uptr);
++                if (r != SCPE_OK) {
++                    stat = r;
++                    continue;
++                    }
++                }
++            }
++        uptr->flags |= UNIT_DIS;
++        }
++    }
++sim_switches = saved_switches;
++return stat;
++}
++
+ /* Set device/unit debug enabled/disabled routine */
+ 
+ t_stat set_dev_debug (DEVICE *dptr, UNIT *uptr, int32 flags, CONST char *cptr)
+@@ -7114,6 +7274,14 @@ dev_name_len = unit_name_len = 0;
+ return SCPE_OK;
+ }
+ 
++/* SHOW ENABLED: the same as SHOW -E DEVICES, the enabled devices only */
++
++t_stat show_enabled (FILE *st, DEVICE *dnotused, UNIT *unotused, int32 flag, CONST char *cptr)
++{
++sim_switches |= SWMASK ('E');
++return show_config (st, dnotused, unotused, flag, cptr);
++}
++
+ t_stat show_log_names (FILE *st, DEVICE *dnotused, UNIT *unotused, int32 flag, CONST char *cptr)
+ {
+ int32 i;
+-- 
+2.43.0
+
