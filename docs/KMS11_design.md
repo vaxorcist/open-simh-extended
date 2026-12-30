@@ -33,7 +33,8 @@ model `KMS11-B`. The KMS11-P has its own driver.
 
 Registers: 20 (octal) bytes for each KMS11 at a floating address: SEL0 to SEL6 of
 the KMC11 at +0 to +6, DM11-BA at +10 and +12. Vectors, floating: KMC11 at V and
-V+4, DM11-BA at V+10; the next KMS11 has V+20. BR5.
+V+4, DM11-BA at V+10; the next KMS11 has V+20. All interrupt at BR5 (the real
+DM11-BA at BR4).
 
 SYSGEN of VMS V4.7 finds the simulated board: `AUTOCONFIGURE ALL/LOG` prints
 `XSA0`, and `CONFIGURE` computes the same addresses and vectors as SIMH (three
@@ -52,7 +53,7 @@ in its tables (`KMS11`, `XSA`, "Support: no") but no driver.
 | DM11-BA | DM11-BB manual DEC-11-HDMBA-A-D |
 | DMS11-DA | **no manual found**: worked out from published UNIX (System V) microcode for the KMS11 |
 
-The UNIX microcode was used only to learn the registers and, for a
+The UNIX microcode was used only to learn the registers and for a
 private test (section 5). Nothing of it is in the fork or in this branch.
 
 DMS11-DA registers on the microprocessor's IBUS and OBUS:
