@@ -1,0 +1,16 @@
+$! YOSTART.COM  v1 (2026-12-31): connects the KMS11 (YODRIVER) on VMS V3.7
+$!   P1 = vector (octal), P2 = CSR (octal).  The defaults are those of the simulator
+$!   vax780 with 32 DZ11 lines; SHOW -O KMS in SIMH shows the current values.
+$ IF P1 .EQS. "" THEN P1 = "340"
+$ IF P2 .EQS. "" THEN P2 = "760420"
+$ OPEN/WRITE YO_F SYS$MANAGER:YOCONN.TMP
+$ WRITE YO_F "$ RUN SYS$SYSTEM:SYSGEN"
+$ N = 0
+$LOOP:
+$ WRITE YO_F "CONNECT YOA",N,"/CSR=%O",P2,"/ADAPTER=UB0/VECTOR=%O",P1,"/NUMVEC=2/MAXUNITS=8/DRIVER=YODRIVER"
+$ N = N + 1
+$ IF N .LT. 8 THEN GOTO LOOP
+$ WRITE YO_F "EXIT"
+$ CLOSE YO_F
+$ @SYS$MANAGER:YOCONN.TMP
+$ DELETE SYS$MANAGER:YOCONN.TMP;*
