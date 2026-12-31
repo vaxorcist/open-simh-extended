@@ -123,6 +123,7 @@ extern DEVICE du_dev;
 extern DEVICE duv_dev;
 extern DEVICE pcl_dev;
 extern DEVICE kms_dev;
+extern DEVICE kmv_dev;
 extern DEVICE dmp_dev;
 extern DEVICE dmv_dev;
 extern DEVICE kmc_dev;
@@ -216,6 +217,7 @@ DEVICE *sim_devices[] = {
     &duv_dev,
     &pcl_dev,
     &kms_dev,
+    &kmv_dev,
     &dmp_dev,
     &dmv_dev,
     &kmc_dev,

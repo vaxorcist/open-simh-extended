@@ -1,0 +1,1690 @@
+; open-simh-extended/PDP11/pdp11_kmv_rom.mac  v1
+;
+;	pdp11_kmv_rom.mac: root firmware of the simulated KMV1A
+;
+;	Copyright (c) 2026, Ulli and Claude (Anthropic)
+;
+;	Permission is hereby granted, free of charge, to any person obtaining a
+;	copy of this software and associated documentation files (the "Software"),
+;	to deal in the Software without restriction, including without limitation
+;	the rights to use, copy, modify, merge, publish, distribute, sublicense,
+;	and/or sell copies of the Software, and to permit persons to whom the
+;	Software is furnished to do so, subject to the following conditions:
+;
+;	The above copyright notice and this permission notice shall be included in
+;	all copies or substantial portions of the Software.
+;
+;	THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+;	IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+;	FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+;	THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+;	IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+;	CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+;
+;	31-Dec-26    Ulli    Initial implementation
+;
+;	This is not DEC's PROM: no image of that one was available.  It is new
+;	code that does what the KMV11 Technical Manual (EK-KMV11-TM-001), the
+;	KMV1A User's Guide (EK-KMV1A-UG-002) and the test descriptions of DEC's
+;	diagnostics say about the root firmware:
+;
+;	  - initialization after power-up, INIT, master clear and HALT
+;	  - application mode: write, read and run through BSEL1
+;	  - maintenance modes 2 (NOP loop) and 1 (micro tests for the host)
+;	  - self-test
+;	  - the kernel for application firmware (see there)
+;
+;	The simulated DCT11 executes it.  pdp11_kmv_rom.h is made from it by
+;
+;	    macro11 -o kmvrom.obj -l kmvrom.lst pdp11_kmv_rom.mac
+;	    python3 kmvrom.py kmvrom.obj pdp11_kmv_rom.h
+;
+;	(kmvrom.py: notes branch, tests/kmv1a; it also puts in the checksum).
+;
+;	RAM: the micro tests and the self-test overwrite it; without them only
+;	the four bytes under the stack pointer at the time of a master clear are
+;	lost.  The stack is at the end of the RAM.
+
+	.TITLE	KMVROM
+	.ENABL	AMA
+
+; Registers of the board
+
+SEL0	= 100000		; the host's eight registers
+BSEL1	= 100001
+SEL2	= 100002
+SEL4	= 100004
+SEL6	= 100006
+SEL10	= 100010
+SEL12	= 100012
+SEL14	= 100014
+SEL16	= 100016
+DIN	= 100020		; DMA: data and addresses
+DOUT	= 100022
+AIN	= 100024
+AOUT	= 100026
+SHPB	= 100030		; scratch: what port B has
+SCRX	= 100032		; scratch: kept over the RAM tests
+XIN	= 100034		; writing starts the transfer
+XOUT	= 100036
+RXA	= 110000		; 7201
+TXA	= 110002
+STA	= 110004
+CMA	= 110006
+STB	= 110014
+CMB	= 110016
+LC1RD	= 120000		; 8254
+LC1WR	= 120002
+LC2WR	= 120006
+RTCWR	= 120012
+CLKCTL	= 120016
+PORTA	= 130000		; 8255
+PORTC	= 130006
+PORTB	= 130012
+PCTL	= 130016
+QBCTL	= 140000
+
+; BSEL1
+
+RUN	= 200
+MCLR	= 100
+WRITE	= 40
+MODE	= 30
+MODE1	= 10
+MODE2	= 30
+READ	= 4
+ERROR	= 1
+
+; Port A, B, C
+
+A.DIP1	= 4			; 0: switch E13-8 is on
+A.DIP2	= 20			; 0: switch E29-10 is on
+A.112	= 40			; 1: on
+A.142	= 100			; 1: on
+B.111	= 1
+B.141	= 4
+B.TIS	= 20
+B.QDE	= 40
+B.DTR	= 200
+C.GRN	= 2
+C.YEL	= 4
+C.RED	= 10
+C.SLM	= 20
+C.SCM	= 40
+C.EC0	= 100
+C.EC2	= 200
+
+; Test results
+
+BAD	= 100			; BSEL0: error
+TMO	= 200			; BSEL0: timeout
+
+STACK	= 100000
+RAMTOP	= 77700			; the RAM tests end here
+
+; Variables of the line tests, above everything that test 22 uses
+
+V	= 76000
+RXERR	= V			; error bits (SEL16)
+RXCNT	= V+2			; bytes received
+TXDONE	= V+4
+RXDONE	= V+6
+IDLCNT	= V+10
+TXLEN	= V+12			; bytes
+SPEED	= V+14
+EXTERN	= V+16			; external loop
+INTR	= V+20			; with interrupts
+TXBUF	= 1000			; 2000 bytes, and some
+RXBUF	= 24000
+
+E.FCS	= 40000			; SEL16
+E.OVR	= 20000
+E.ILL	= 400
+E.ABT	= 200
+E.UND	= 100
+E.CNT	= 40
+E.DIN	= 20
+E.DOUT	= 10
+E.CLK	= 4
+E.CMP	= 2
+
+	.ASECT
+	. = 160000
+
+	.WORD	0
+	.WORD	2		; revision
+
+; --------------------------------------------------------------------------
+; Application mode: the host loads, reads and starts firmware
+; --------------------------------------------------------------------------
+
+APPMON:	MOVB	@#BSEL1,R0
+	BITB	#WRITE,R0
+	BNE	10$
+	BITB	#READ,R0
+	BNE	20$
+	TSTB	R0			; run?
+	BPL	APPMON
+	JSR	PC,ADDRCK
+	BCS	5$
+	BICB	#RUN!ERROR,@#BSEL1
+	JMP	(R1)
+
+5$:	BISB	#ERROR,@#BSEL1
+	BICB	#RUN,@#BSEL1
+	BR	APPMON
+
+10$:	BICB	#ERROR,@#BSEL1
+	MOV	@#SEL4,R1
+	BMI	12$			; not RAM
+	BIT	#1,R1
+	BNE	12$			; odd
+	MOV	@#SEL6,(R1)
+	BR	14$
+12$:	BISB	#ERROR,@#BSEL1
+14$:	BICB	#WRITE,@#BSEL1
+	BR	APPMON
+
+20$:	BICB	#ERROR,@#BSEL1
+	JSR	PC,ADDRCK
+	BCS	22$
+	MOV	(R1),@#SEL6
+	BR	24$
+22$:	BISB	#ERROR,@#BSEL1
+24$:	BICB	#READ,@#BSEL1
+	BR	APPMON
+
+; Address in SEL4: even and in RAM or ROM?  To R1, carry if not
+
+ADDRCK:	MOV	@#SEL4,R1
+	BIT	#1,R1
+	BNE	8$
+	TST	R1
+	BPL	4$
+	CMP	R1,#160000
+	BLO	8$
+4$:	CLC
+	RTS	PC
+8$:	SEC
+	RTS	PC
+
+; --------------------------------------------------------------------------
+; Micro tests for the host: number in BSEL0, parameters in SEL2 to SEL16.
+; Afterwards BSEL0 is 0, or 100 (error) or 200 (timeout).
+; --------------------------------------------------------------------------
+
+TSTMON:	MOVB	@#SEL0,R0
+	BEQ	TSTMON
+	BIC	#177400,R0
+	CMP	R0,#47
+	BHI	TSTMON			; an old result
+	MOV	R0,-(SP)
+	ASL	R0
+	MOV	TSTTAB(R0),R0
+	BEQ	2$
+	MOVB	#C.YEL,@#PORTC		; green goes off
+	MOV	R0,R1
+	MOV	(SP),R0
+	JSR	PC,(R1)			; R0: 0, BAD or TMO
+	TST	(SP)+
+	MOVB	R0,@#SEL0
+	BEQ	1$
+	MOVB	#C.YEL!C.RED,@#PORTC
+	BR	TSTMON
+1$:	MOVB	#C.YEL!C.GRN,@#PORTC
+	BR	TSTMON
+2$:	TST	(SP)+
+	BR	TSTMON
+
+TSTTAB:	.WORD	0,T1,T2,T3,T3,T3,T3,T3		;  0 -  7
+	.WORD	T3,T11,0,T13,T14,T15,T16,T17	; 10 - 17
+	.WORD	T20,T21,T22,T23,T24,T25,T26,T27	; 20 - 27
+	.WORD	T30,0,0,T33,0,0,T36,0		; 30 - 37
+	.WORD	T40,0,T42,0,0,T45,0,T47		; 40 - 47
+
+GOOD:	CLR	R0
+	RTS	PC
+
+; 1, 2: SEL2 has the pattern
+
+T1:	MOV	#052525,R1
+	BR	T2A
+T2:	MOV	#125252,R1
+T2A:	MOV	@#SEL2,R2
+	CMP	R1,R2
+	BEQ	GOOD
+	CLR	R3
+CMPERR:	MOV	R1,@#SEL2		; expected
+	MOV	R2,@#SEL4		; found
+	MOV	R3,@#SEL6		; address
+	MOV	#BAD,R0
+	RTS	PC
+
+; 3 to 10: SEL4 to SEL16 to SEL2
+
+T3:	ASL	R0
+	ADD	#SEL4-6,R0
+	MOV	(R0),@#SEL2
+	BR	GOOD
+
+; 11: multiples of SEL2 in the other registers
+
+T11:	MOV	@#SEL2,R1
+	MOV	R1,R2
+	MOV	#SEL4,R3
+	MOV	#6,R4
+1$:	ADD	R1,R2
+	MOV	R2,(R3)+
+	SOB	R4,1$
+	BR	GOOD
+
+; 13: RAM with the pattern in SEL2
+
+T13:	MOV	@#SEL2,R1
+	CLR	R3
+1$:	MOV	R1,(R3)+
+	CMP	R3,#RAMTOP
+	BLO	1$
+	CLR	R3
+2$:	MOV	(R3),R2
+	CMP	R1,R2
+	BNE	CMPERR
+	TST	(R3)+
+	CMP	R3,#RAMTOP
+	BLO	2$
+	BR	GOOD
+
+; 14, 15: every word has its address, or the complement of it
+
+T14:	CLR	R4
+	BR	T15A
+T15:	MOV	#-1,R4
+T15A:	CLR	R3
+1$:	MOV	R3,R1
+	XOR	R4,R1
+	MOV	R1,(R3)+
+	CMP	R3,#RAMTOP
+	BLO	1$
+	CLR	R3
+2$:	MOV	R3,R1
+	XOR	R4,R1
+	MOV	(R3),R2
+	CMP	R1,R2
+	BNE	CMPERR
+	TST	(R3)+
+	CMP	R3,#RAMTOP
+	BLO	2$
+	JMP	GOOD
+
+; DMA: a word from the host's memory (R1: address, R2: its high bits) to R0.
+; Next address to R1, R2.  Carry: timeout
+
+DMARD:	MOV	R1,@#AIN
+	MOV	R2,@#XIN		; starts it
+	MOV	@#DIN,R0
+	TSTB	@#PORTA
+	BMI	DMATMO
+DMANXT:	ADD	#2,R1
+	ADC	R2
+	CLC
+	RTS	PC
+DMATMO:	SEC
+	RTS	PC
+
+; R0 to the host's memory
+
+DMAWR:	MOV	R0,@#DOUT
+	MOV	R1,@#AOUT
+	MOV	R2,@#XOUT
+	TSTB	@#PORTA
+	BMI	DMATMO
+	BR	DMANXT
+
+; 16, 17: from the host: 0, 1, 2 ... or addresses.  SEL12: address, BSEL10:
+; its high bits, SEL14: words
+
+T16:	CLR	R4
+	MOV	#1,R5
+	BR	T17A
+T17:	MOV	@#SEL12,R4
+	MOV	#2,R5
+T17A:	MOV	@#SEL12,R1
+	MOVB	@#SEL10,R2
+	MOV	@#SEL14,R3
+1$:	JSR	PC,DMARD
+	BCS	DMAERR
+	CMP	R0,R4
+	BNE	2$
+	ADD	R5,R4
+	SOB	R3,1$
+	JMP	GOOD
+2$:	SUB	#2,R1
+	SBC	R2
+	MOVB	R2,@#SEL10
+	MOV	R1,R3
+	MOV	R4,R1
+	MOV	R0,R2
+	JMP	CMPERR
+DMAERR:	MOV	#TMO,R0
+	RTS	PC
+
+; 20, 21: to the host
+
+T20:	CLR	R4
+	MOV	#1,R5
+	BR	T21A
+T21:	MOV	@#SEL12,R4
+	MOV	#2,R5
+T21A:	MOV	@#SEL12,R1
+	MOVB	@#SEL10,R2
+	MOV	@#SEL14,R3
+1$:	MOV	R4,R0
+	JSR	PC,DMAWR
+	BCS	DMAERR
+	ADD	R5,R4
+	SOB	R3,1$
+	JMP	GOOD
+
+; 22: SEL14 words from SEL12 (high bits BSEL10) to the RAM at SEL16, then to
+; SEL4 (high bits BSEL2); the rest of the RAM must stay as it was
+
+T22:	MOV	#125252,R0
+	MOV	#RAMTOP-100/20,R3
+	CLR	R4
+1$:	.REPT	10
+	MOV	R0,(R4)+
+	.ENDR
+	SOB	R3,1$
+	MOV	@#SEL12,R1
+	MOVB	@#SEL10,R2
+	MOV	@#SEL14,R3
+	MOV	@#SEL16,R4
+2$:	JSR	PC,DMARD
+	BCS	DMAERR
+	MOV	R0,(R4)+
+	SOB	R3,2$
+	MOV	@#SEL4,R1
+	MOVB	@#SEL2,R2
+	MOV	@#SEL14,R3
+	MOV	@#SEL16,R4
+3$:	MOV	(R4)+,R0
+	JSR	PC,DMAWR
+	BCS	DMAERR
+	SOB	R3,3$
+	MOV	#125252,R1
+	CLR	R3
+	MOV	@#SEL16,R4		; before it
+4$:	CMP	R3,R4
+	BHIS	5$
+	CMP	(R3)+,R1
+	BEQ	4$
+	BR	7$
+5$:	ADD	@#SEL14,R3		; after it
+	ADD	@#SEL14,R3
+	MOV	#RAMTOP-100,R4
+6$:	CMP	R3,R4
+	BHIS	8$
+	CMP	(R3)+,R1
+	BEQ	6$
+7$:	MOV	-(R3),R2
+	JMP	CMPERR
+8$:	JMP	GOOD
+
+; 23, 24: interrupt to the host, vector xx0 or xx4
+
+T23:	MOV	#40,R1
+	BR	T24A
+T24:	MOV	#100,R1
+T24A:	CLRB	@#QBCTL
+	MOVB	R1,@#QBCTL
+	CLRB	@#QBCTL
+	JMP	GOOD
+
+; All vectors to an illegal interrupt routine, which puts BAD in R0 and the
+; vector in R2
+
+SETVEC:	MOV	#60,R1
+1$:	MOV	#ILLINT,(R1)+
+	MOV	R1,R2
+	SUB	#62,R2			; vector - 60 ...
+	ASR	R2
+	ASR	R2			; ... / 4 in the condition codes and T ...
+	BIC	#177760,R2		; ... no: only the condition codes
+	BIS	#340,R2
+	MOV	R2,(R1)+
+	CMP	R1,#160
+	BLO	1$
+	RTS	PC
+
+; Which vector?  The condition codes have (vector - 60) / 4, which is unique
+; for 60, 70, 100, 110, 120, 130, 140 and 150: 0 2 4 6 10 12 14 16
+
+ILLINT:	MFPS	R2
+	BIC	#177760,R2
+	ASL	R2
+	ASL	R2
+	ADD	#60,R2
+	MOV	#BAD,R0
+	MOV	R2,@#SEL4
+	CLR	R3			; ends the loops that wait
+	BIS	#340,2(SP)
+	RTI
+
+; 25, 26: a write to BSEL0 or BSEL2 interrupts the DCT11, a write to other
+; registers doesn't
+
+T25:	MOV	#60,R5
+	MOV	#C.EC0!C.YEL,R4
+	BR	T26A
+T26:	MOV	#70,R5
+	MOV	#C.EC2!C.YEL,R4
+T26A:	JSR	PC,SETVEC
+	MOV	#1$,(R5)
+	CLR	R0
+	MOV	#-1,R3
+	MOVB	#C.YEL,@#PORTC
+	MOVB	R4,@#PORTC
+	MTPS	#0
+2$:	TST	R3
+	BMI	2$
+	MTPS	#340
+	MOVB	#C.YEL,@#PORTC
+	RTS	PC
+1$:	CLR	R3			; the right one
+	BIS	#340,2(SP)
+	RTI
+
+; 27: real time clock
+
+T27:	JSR	PC,SETVEC
+	MOV	#7$,@#130
+	MOVB	#260,@#CLKCTL		; counter 2, mode 0
+	CLR	R0
+	CLR	R3
+	MOVB	#C.YEL,@#PORTC
+	MOVB	#C.YEL!1,@#PORTC	; enable
+	MOVB	#4324.&377,@#RTCWR	; 80 ms
+	MOVB	#4324./400,@#RTCWR
+	MTPS	#0
+	MOV	#6800.,R4		; 65 ms (66 clocks a turn)
+1$:	TST	R3
+	BNE	3$
+	TST	R0
+	BNE	4$
+	SOB	R4,1$
+	MOV	#3200.,R4		; 30 ms more
+2$:	TST	R3
+	BNE	5$
+	TST	R0
+	BNE	4$
+	SOB	R4,2$
+	MOV	#1,R1			; no interrupt
+	BR	9$
+3$:	MOV	#10,R1			; too early
+	BR	9$
+4$:	MOV	#2,R1			; bad vector
+	BR	9$
+5$:	MTPS	#340			; now without enable
+	MOVB	#C.YEL,@#PORTC
+	CLR	R0
+	CLR	R3
+	MOVB	#260,@#CLKCTL
+	MOVB	#4324.&377,@#RTCWR
+	MOVB	#4324./400,@#RTCWR
+	MTPS	#0
+	MOV	#10000.,R4		; 95 ms
+6$:	TST	R3
+	BNE	8$
+	TST	R0
+	BNE	8$
+	SOB	R4,6$
+	MTPS	#340
+	JMP	GOOD
+7$:	INC	R3			; the right interrupt
+	MOVB	#C.YEL,@#PORTC
+	RTI
+8$:	MOV	#4,R1			; interrupt without enable
+9$:	MTPS	#340
+	MOVB	#C.YEL,@#PORTC
+	MOV	#130,@#SEL2
+	MOV	R1,@#SEL6
+	MOV	#BAD,R0
+	RTS	PC
+
+; 30: line clock, status and count with the longest period, 9.5 ms
+
+T30:	MOVB	#066,@#CLKCTL		; counter 0, mode 3
+	CLRB	@#LC1WR
+	CLRB	@#LC1WR
+	MOV	#50.,R4
+1$:	SOB	R4,1$
+	JSR	PC,LCSTAT		; first half: out = 1
+	TST	R1
+	BPL	7$
+	TSTB	R0
+	BPL	8$
+	JSR	PC,LCWAIT
+	JSR	PC,LCSTAT		; second half: 0
+	TSTB	R0
+	BMI	9$
+	JSR	PC,LCWAIT
+	JSR	PC,LCSTAT
+	TSTB	R0
+	BPL	10$
+	JMP	GOOD
+7$:	MOV	#1,R1
+	BR	12$
+8$:	MOV	#2,R1
+	BR	12$
+9$:	MOV	#10,R1
+	BR	12$
+10$:	MOV	#40,R1
+12$:	MOV	R1,@#SEL6
+	MOV	#BAD,R0
+	RTS	PC
+
+LCSTAT:	MOVB	#302,@#CLKCTL		; read back status and count of counter 0
+	MOVB	@#LC1RD,R0
+	MOVB	@#LC1RD,R1
+	BIC	#177400,R1
+	MOVB	@#LC1RD,R2
+	SWAB	R2
+	BIC	#377,R2
+	BIS	R2,R1
+	RTS	PC
+
+LCWAIT:	MOV	#1820.,R4		; 4.74 ms
+1$:	SOB	R4,1$
+	RTS	PC
+
+; 33: checksum of the ROM
+
+T33:	CLR	R1
+	MOV	#160000,R2
+	MOV	#4096.,R3
+1$:	ADD	(R2)+,R1
+	SOB	R3,1$
+	TST	R1
+	BNE	2$
+	JMP	GOOD
+2$:	MOV	R1,@#SEL2
+	MOV	#BAD,R0
+	RTS	PC
+
+; 36, 40, 42: HDLC frame from the host's memory through the line controller
+; and back.  SEL2: table, SEL4: words, BSEL6 and BSEL7: high bits of the two
+; addresses, SEL12: table for the received data, SEL14: divider of the clock.
+; SEL10: difference of the byte counts, SEL16: errors
+
+T36:	CLR	@#EXTERN
+	CLR	@#INTR
+	BR	T42A
+T40:	CLR	@#EXTERN
+	BR	T42B
+T42:	MOV	#1,@#EXTERN
+T42B:	MOV	#1,@#INTR
+T42A:	CLR	@#RXERR
+	MOV	@#SEL14,@#SPEED
+	MOV	@#SEL4,R3
+	MOV	R3,R0
+	ASL	R0
+	MOV	R0,@#TXLEN
+	MOV	@#SEL2,R1
+	MOVB	@#SEL6,R2
+	MOV	#TXBUF,R4
+1$:	JSR	PC,DMARD
+	BCS	5$
+	MOV	R0,(R4)+
+	SOB	R3,1$
+	JSR	PC,LINTST
+	MOV	@#SEL12,R1
+	MOVB	@#SEL6+1,R2
+	MOV	@#RXCNT,R3
+	ASR	R3
+	CMP	R3,@#SEL4
+	BLOS	2$
+	MOV	@#SEL4,R3
+2$:	TST	R3
+	BEQ	4$
+	MOV	#RXBUF,R4
+3$:	MOV	(R4)+,R0
+	JSR	PC,DMAWR
+	BCS	6$
+	SOB	R3,3$
+4$:	MOV	@#TXLEN,R1
+	SUB	@#RXCNT,R1
+	MOV	R1,@#SEL10
+	MOV	@#RXERR,R0
+	MOV	R0,@#SEL16
+	BNE	8$
+	JMP	GOOD
+5$:	BIS	#E.DIN,@#RXERR
+	BR	7$
+6$:	BIS	#E.DOUT,@#RXERR
+7$:	MOV	@#RXERR,@#SEL16
+8$:	MOV	#BAD,R0
+	RTS	PC
+
+; TXLEN bytes from TXBUF through the line to RXBUF.  Errors to RXERR
+
+LINTST:	MOVB	#066,@#CLKCTL		; line clock
+	MOVB	@#SPEED,@#LC1WR
+	MOVB	@#SPEED+1,@#LC1WR
+	MOV	#C.YEL!C.SCM!C.SLM,R0
+	TST	@#EXTERN
+	BEQ	1$
+	MOV	#C.YEL,R0
+1$:	MOVB	R0,@#PORTC
+	JSR	PC,LINIT		; reset the 7201
+	MOVB	#30,@#CMA
+	NOP
+	NOP
+	MOV	#LINPAR,R1		; HDLC, 8 bits, receiver hunts
+2$:	MOVB	(R1)+,@#CMA
+	CMP	R1,#LINPND
+	BLO	2$
+	CLR	@#RXCNT
+	CLR	@#RXDONE
+	CLR	@#TXDONE
+	JSR	PC,CHRTIM		; R5: turns of the loop for some characters
+	MOV	#TXBUF,R2
+	MOV	#RXBUF,R3
+	MOV	@#TXLEN,R4
+	TST	@#INTR
+	BEQ	NOINT
+	JMP	WITHIN
+
+; Registers of the 7201: channel A for HDLC as in the User's Guide
+
+LINPAR:	.BYTE	2,26			; DMA requests of A: vectors 140 and 100
+	.BYTE	4,40			; HDLC
+	.BYTE	7,176			; flag
+	.BYTE	6,0
+	.BYTE	1,0			; no interrupts
+	.BYTE	5,153			; 8 bits, sender on, RTS, CRC
+	.BYTE	3,331			; 8 bits, receiver on, hunt, CRC
+	.BYTE	20			; reset external/status
+	.BYTE	50			; reset sender's request
+LINPND:	.EVEN
+
+; Without interrupts: poll
+
+NOINT:	JSR	PC,WAITFL		; a few flags
+	MOVB	#200,@#CMA		; CRC generator
+	MOVB	(R2)+,@#TXA
+	DEC	R4
+	MOVB	#300,@#CMA		; the CRC follows when the data ends
+	MOV	R5,@#IDLCNT
+1$:	MOVB	@#STA,R0
+	BIT	#1,R0			; character received
+	BNE	10$
+	BIT	#4,R0			; buffer empty
+	BNE	20$
+2$:	DEC	@#IDLCNT
+	BNE	1$
+	BIS	#E.CLK,@#RXERR
+	JMP	LINEND
+
+10$:	MOVB	#1,@#CMA		; status of the character
+	MOVB	@#STA,R1
+	MOVB	@#RXA,(R3)+
+	INC	@#RXCNT
+	MOV	R5,@#IDLCNT
+	TSTB	R1			; end of frame
+	BMI	15$
+	BIT	#40,R1
+	BEQ	1$
+	BIS	#E.OVR,@#RXERR
+	BR	LINEND
+15$:	BIT	#40,R1
+	BEQ	16$
+	BIS	#E.OVR,@#RXERR
+16$:	BIT	#100,R1
+	BEQ	17$
+	BIS	#E.FCS,@#RXERR
+17$:	BR	LINEND
+
+20$:	TST	R4
+	BLE	2$
+	MOVB	(R2)+,@#TXA
+	DEC	R4
+	BR	2$
+
+; The frame is over: byte count without CRC, 7201 off
+
+LINEND:	MTPS	#340
+	SUB	#2,@#RXCNT
+	BPL	1$
+	CLR	@#RXCNT
+1$:	CMP	@#RXCNT,@#TXLEN
+	BEQ	2$
+	BIS	#E.CNT,@#RXERR
+2$:	JSR	PC,LINIT
+	MOVB	#C.YEL,@#PORTC
+	RTS	PC
+
+; With interrupts.  R2, R3, R4 belong to the interrupt routines
+
+WITHIN:	JSR	PC,WAITFL
+	MOV	R2,-(SP)
+	JSR	PC,SETVEC
+	MOV	(SP)+,R2
+	MOV	#RXINT,@#140
+	MOV	#TXINT,@#100
+	MOV	#EXINT,@#120
+	MOVB	#1,@#CMB
+	MOVB	#4,@#CMB		; status affects vector
+	MOVB	#1,@#CMA
+	MOVB	#17,@#CMA		; interrupts and requests
+	MOVB	#20,@#CMA
+	MOVB	#40,@#CMA		; next character
+	MOVB	#200,@#CMA
+	CLR	R0
+	MOVB	(R2)+,@#TXA
+	DEC	R4
+	MOVB	#300,@#CMA
+	MTPS	#0
+	MOV	@#RXCNT,R1
+1$:	MOV	R5,@#IDLCNT
+2$:	TST	@#RXDONE
+	BNE	8$
+	TST	R0
+	BNE	7$
+	CMP	R3,R1
+	BNE	3$
+	DEC	@#IDLCNT
+	BNE	2$
+	BIS	#E.CLK,@#RXERR
+	BR	8$
+3$:	MOV	R3,R1
+	BR	1$
+7$:	BIS	#E.ILL,@#RXERR
+8$:	MTPS	#340
+	SUB	#RXBUF,R3
+	MOV	R3,@#RXCNT
+	BR	LINEND
+
+RXINT:	MOVB	#1,@#CMA		; status
+	TSTB	@#STA
+	BMI	1$
+	MOVB	@#RXA,(R3)+
+	RTI
+1$:	MOVB	#1,@#CMA
+	MOV	R0,-(SP)
+	MOVB	@#STA,R0
+	MOVB	@#RXA,(R3)+
+	BIT	#40,R0
+	BEQ	2$
+	BIS	#E.OVR,@#RXERR
+2$:	BIT	#100,R0
+	BEQ	3$
+	BIS	#E.FCS,@#RXERR
+3$:	MOVB	#60,@#CMA		; error reset
+	MOV	(SP)+,R0
+	INC	@#RXDONE
+	RTI
+
+TXINT:	DEC	R4
+	BMI	1$
+	MOVB	(R2)+,@#TXA
+	RTI
+1$:	MOVB	#50,@#CMA		; no more
+	RTI
+
+EXINT:	MOV	R0,-(SP)
+	MOVB	@#STA,R0		; CRC is being sent: all characters sent?
+	BIT	#100,R0
+	BEQ	1$
+	TST	R4
+	BLE	1$
+	BIS	#E.UND,@#RXERR
+	INC	@#RXDONE
+1$:	MOVB	#20,@#CMA
+	MOVB	#2,@#CMB		; vector: accepts the interrupt ...
+	MOVB	@#STB,R0
+	MOVB	#70,@#CMA		; ... and ends it
+	MOV	(SP)+,R0
+	RTI
+
+; Time for four characters, in turns of the loops above (about 25 us)
+
+CHRTIM:	MOV	@#SPEED,R5
+	ASR	R5
+	BIC	#100000,R5
+	ADD	#200.,R5
+	RTS	PC
+
+; Wait for some flags: 16 bit times or more
+
+WAITFL:	MOV	@#SPEED,R1
+1$:	SOB	R1,1$
+	RTS	PC
+
+; 45: modem signals with the loopback connector
+
+T45:	JSR	PC,LINIT
+	MOV	#MDMTAB,R5
+1$:	MOV	(R5)+,R1		; bit of the signal in SEL2
+	BEQ	9$
+	MOV	(R5)+,R2		; signals that must follow, as in SEL4
+	JSR	PC,MDMSET
+	JSR	PC,MDMGET
+	MOV	R3,R4
+	BIC	R2,R4
+	CMP	R3,R4
+	BEQ	7$			; none came
+	BIC	R3,R2
+	BNE	7$			; not all
+	MOV	-(R5),R2
+	TST	(R5)+
+	MOV	R1,R4
+	CLR	R1
+	JSR	PC,MDMSET		; all off
+	JSR	PC,MDMGET
+	MOV	R4,R1
+	BIT	R2,R3
+	BNE	8$
+	BR	1$
+7$:	MOV	#1,R4			; failed when set
+	BR	10$
+8$:	CLR	R4
+10$:	MOV	R1,@#SEL2
+	MOV	R3,@#SEL4
+	MOV	R4,@#SEL10
+	JSR	PC,MDMOFF
+	MOV	#BAD,R0
+	RTS	PC
+9$:	JSR	PC,MDMOFF
+	JMP	GOOD
+
+; Signals: 105 = 1, 108 = 2, 111 = 4, TIS = 10, 141 = 20
+; Status: 106 = 1, 107 = 2, 112 = 4, 142 = 10, 109 = 40, 125 = 100
+
+MDMTAB:	.WORD	1,41			; RTS: clear to send, carrier
+	.WORD	2,2			; DTR: data set ready
+	.WORD	4,4
+	.WORD	10,100
+	.WORD	20,10
+	.WORD	0
+
+MDMOFF:	CLR	R1
+MDMSET:	MOV	#B.QDE,R0
+	BIT	#2,R1
+	BEQ	1$
+	BIS	#B.DTR,R0
+1$:	BIT	#4,R1
+	BEQ	2$
+	BIS	#B.111,R0
+2$:	BIT	#10,R1
+	BEQ	3$
+	BIS	#B.TIS,R0
+3$:	BIT	#20,R1
+	BEQ	4$
+	BIS	#B.141,R0
+4$:	MOVB	R0,@#PORTB
+	MOVB	R0,@#SHPB
+	MOVB	#5,@#CMA
+	CLR	R0
+	BIT	#1,R1
+	BEQ	5$
+	MOV	#2,R0
+5$:	MOVB	R0,@#CMA
+	MOV	#100.,R0		; the signals need some time
+6$:	SOB	R0,6$
+	RTS	PC
+
+MDMGET:	CLR	R3			; those in the 7201 are 0 when on
+	MOVB	#20,@#CMA
+	MOVB	#20,@#CMB
+	MOVB	@#STA,R0
+	BIT	#40,R0
+	BNE	1$
+	BIS	#1,R3
+1$:	BIT	#10,R0
+	BNE	2$
+	BIS	#40,R3
+2$:	MOVB	@#STB,R0
+	BIT	#10,R0
+	BNE	3$
+	BIS	#2,R3
+3$:	BIT	#40,R0
+	BNE	4$
+	BIS	#100,R3
+4$:	MOVB	@#PORTA,R0
+	BIT	#A.112,R0
+	BEQ	5$
+	BIS	#4,R3
+5$:	BIT	#A.142,R0
+	BEQ	6$
+	BIS	#10,R3
+6$:	RTS	PC
+
+; 47: read or write any address
+
+T47:	MOV	@#SEL2,R1
+	BIT	#1,@#SEL6
+	BEQ	1$
+	MOV	@#SEL4,(R1)
+	JMP	GOOD
+1$:	MOV	(R1),@#SEL4
+	JMP	GOOD
+
+; --------------------------------------------------------------------------
+; Self-test: tests by the numbers of the User's Guide, table 5-3
+; --------------------------------------------------------------------------
+
+SLFTST:	MOVB	#C.YEL,@#PORTC
+	MOVB	#C.YEL!C.GRN,@#PORTC
+	MOV	#NORTAB,R5
+	BITB	#A.DIP1,@#PORTA		; E13-8 off, E29-10 on: extended
+	BEQ	1$
+	BITB	#A.DIP2,@#PORTA
+	BNE	1$
+	MOV	#EXTTAB,R5
+1$:	TST	(R5)
+	BEQ	9$
+	MOV	R5,@#SCRX
+	MOVB	(R5),@#SEL0		; number of the test
+	JSR	PC,@2(R5)
+	MOV	@#SCRX,R5
+	TST	R0
+	BNE	8$
+	ADD	#4,R5
+	BR	1$
+8$:	BISB	(R5),R0			; error: 1xx or 2xx
+	MOVB	R0,@#SEL0
+	MOVB	#C.RED,@#PORTC
+	SEC
+	RTS	PC
+9$:	CLRB	@#SEL0
+	MOVB	#C.GRN,@#PORTC
+	CLC
+	RTS	PC
+
+NORTAB:	.WORD	1,S1,2,S2,3,S3,4,S4
+	.WORD	5,S5,6,S6,7,S7,10,S10
+	.WORD	11,T27,12,T30,15,T33
+	.WORD	20,S20,22,S22,24,S24
+	.WORD	0
+EXTTAB:	.WORD	1,S1,2,S2,3,S3,4,S4
+	.WORD	5,S5,6,S6,7,S7,10,S10
+	.WORD	11,T27,12,T30,14,S14,15,T33
+	.WORD	20,S20,22,S22,24,S24,26,S26,30,S30
+	.WORD	0
+
+; The registers but SEL0, those that start transfers and the scratch words
+
+S1:	MOV	#052525,R1
+	BR	S2A
+S2:	MOV	#125252,R1
+S2A:	MOVB	#0,@#PORTB		; no DMA
+	MOV	#SEL2,R3
+1$:	CMP	R3,#SHPB
+	BEQ	2$
+	CMP	R3,#SCRX
+	BEQ	2$
+	MOV	R1,(R3)
+	MOV	(R3),R2
+	CLR	(R3)
+	CMP	R1,R2
+	BNE	SBAD
+2$:	TST	(R3)+
+	CMP	R3,#XOUT
+	BLOS	1$
+SBOK:	MOVB	@#SHPB,@#PORTB
+	JMP	GOOD
+SBAD:	MOVB	@#SHPB,@#PORTB
+	JMP	CMPERR
+
+S3:	MOV	#252,R1
+	BR	S4A
+S4:	MOV	#125,R1
+S4A:	MOVB	#0,@#PORTB
+	MOV	#SEL2,R3
+1$:	CMP	R3,#SHPB
+	BLO	2$
+	CMP	R3,#XIN
+	BLO	3$
+2$:	MOVB	R1,(R3)
+	MOVB	(R3),R2
+	BIC	#177400,R2
+	CLRB	(R3)
+	CMP	R1,R2
+	BNE	SBAD
+3$:	INC	R3
+	CMP	R3,#XOUT+1
+	BLOS	1$
+	BR	SBOK
+
+S5:	MOV	#052525,@#SEL2
+	JMP	T13
+S6:	MOV	#125252,@#SEL2
+	JMP	T13
+S7	= T14
+S10	= T15
+
+; Each word: does writing it change another one?  An hour, or about
+
+S14:	CLR	R1
+	CLR	R3
+1$:	CLR	(R3)+
+	CMP	R3,#RAMTOP
+	BLO	1$
+	CLR	R4
+2$:	MOV	#-1,(R4)
+	CLR	R3
+3$:	MOV	(R3)+,R2
+	BEQ	4$
+	TST	-(R3)
+	CMP	R3,R4
+	BNE	9$
+	TST	(R3)+
+4$:	CMP	R3,#RAMTOP
+	BLO	3$
+	CLR	(R4)+
+	CMP	R4,#RAMTOP
+	BLO	2$
+	JMP	GOOD
+9$:	JMP	CMPERR
+
+; Line: own data, compared here
+
+S20:	CLR	@#EXTERN
+	CLR	@#INTR
+	MOV	#5760.,@#SPEED		; 1.2 kbit/s
+	MOV	#64.,@#TXLEN
+	BR	SLINE
+S22:	CLR	@#EXTERN
+	MOV	#1,@#INTR
+	MOV	#5760.,@#SPEED
+	MOV	#64.,@#TXLEN
+	BR	SLINE
+S24:	CLR	@#EXTERN
+	BR	S26A
+S26:	MOV	#1,@#EXTERN
+S26A:	MOV	#1,@#INTR
+	MOV	#108.,@#SPEED		; 64 kbit/s
+	MOV	#1024.,@#TXLEN
+SLINE:	CLR	@#RXERR
+	MOV	#TXBUF,R3
+	MOV	#RXBUF,R4
+	MOV	#512.,R2
+	MOV	#123456,R1
+1$:	MOV	R1,(R3)+
+	CLR	(R4)+
+	ADD	#054321,R1
+	SOB	R2,1$
+	JSR	PC,LINTST
+	MOV	@#RXERR,R0
+	BNE	3$
+	MOV	#TXBUF,R3
+	MOV	#RXBUF,R4
+	MOV	@#TXLEN,R2
+2$:	CMPB	(R3)+,(R4)+
+	BNE	3$
+	SOB	R2,2$
+	JMP	GOOD
+3$:	MOV	#BAD,R0
+	RTS	PC
+
+S30	= T45
+
+; --------------------------------------------------------------------------
+; Initialization
+; --------------------------------------------------------------------------
+
+; Line controller: both channels reset, no interrupts, no requests
+
+LINIT:	MOVB	#30,@#CMA
+	NOP
+	NOP
+	MOVB	#30,@#CMB
+	NOP
+	NOP
+	MOVB	#2,@#CMA
+	MOVB	#26,@#CMA
+	MOVB	#2,@#CMB
+	CLRB	@#CMB
+	MOVB	#50,@#CMA
+	RTS	PC
+
+INIT:	RESET
+	MOVB	#220,@#PCTL
+	MOVB	#C.YEL,@#PORTC
+	MOV	#B.QDE,R0
+	MOVB	R0,@#PORTB
+	MOV	R0,@#SHPB
+	CLRB	@#QBCTL
+	MOVB	#260,@#CLKCTL		; clocks: loaded nothing, they stand still
+	MOVB	#066,@#CLKCTL
+	MOVB	#166,@#CLKCTL
+	JSR	PC,LINIT
+	RTS	PC
+
+; Power-up
+
+PWRUP:	MOV	#77774,R1		; two words for the stack
+	MOV	#052525,R0
+	MOV	R0,(R1)
+	COM	R0
+	MOV	R0,2(R1)
+	CMP	(R1)+,#052525
+	BNE	8$
+	CMP	(R1),#125252
+	BNE	8$
+	MOV	#STACK,SP
+	JSR	PC,INIT
+	CLRB	@#SEL0
+	CLRB	@#BSEL1
+	BITB	#A.DIP1,@#PORTA
+	BNE	2$			; E13-8 off: for ever
+	BITB	#A.DIP2,@#PORTA
+	BEQ	3$			; both on: none
+	JSR	PC,SLFTST
+	BCC	3$
+1$:	BR	1$			; error: waits for a master clear
+2$:	JSR	PC,SLFTST
+	BCC	2$
+	BR	1$
+3$:	MOVB	#C.GRN,@#PORTC
+	JMP	APPMON
+8$:	MOVB	#220,@#PCTL		; no RAM: no stack
+	MOVB	#C.RED,@#PORTC
+	MOVB	#BAD,@#SEL0
+9$:	BR	9$
+
+; Master clear, INIT, HALT
+
+RESTRT:	MOV	#STACK,SP
+	JSR	PC,INIT
+	MOVB	@#BSEL1,R0
+	BITB	#MCLR,R0
+	BNE	2$
+	CLRB	@#BSEL1			; INIT or HALT: application mode
+1$:	MOVB	#C.GRN,@#PORTC
+	JMP	APPMON
+2$:	BIC	#^C<MODE>,R0
+	BEQ	3$
+	CMP	R0,#MODE1
+	BEQ	5$
+	CMP	R0,#MODE2
+	BEQ	6$
+	BICB	#MCLR,@#BSEL1		; reserved mode
+	BR	1$
+3$:	TSTB	@#BSEL1			; application mode: with self-test?
+	BPL	4$
+	BITB	#A.DIP2,@#PORTA
+	BEQ	4$			; E29-10 on: without
+	JSR	PC,SLFTST
+	BCC	4$
+	BICB	#MCLR,@#BSEL1		; error: RUN stays
+7$:	BR	7$
+4$:	BICB	#RUN!MCLR,@#BSEL1
+	BR	1$
+5$:	BICB	#MCLR,@#BSEL1
+	JMP	TSTMON
+6$:	BICB	#MCLR,@#BSEL1		; the host tests the registers
+8$:	NOP
+	BR	8$
+
+; --------------------------------------------------------------------------
+; Kernel for application firmware
+;
+; DEC's firmware for the KMV11 calls subroutines in the ROM, at fixed
+; addresses.  They are in no manual; what they have to do follows from the
+; way that the firmware of DEC's functional diagnostic (CVKMC) calls them,
+; and from the names in the listing of that program.  The code is new.
+;
+; The firmware consists of processes: LLC, DLC (line protocol) and DDM (line
+; driver).  Messages between them are control blocks with a function code; the
+; kernel puts them in a queue and calls the processes one after the other,
+; when the last interrupt routine has ended.  Buffers (RDB) are control
+; blocks, too, with the data behind them.
+;
+; Control block
+;
+;   0 link		 3 kind: 2 CCB, 4 RDB	 4 work: its process (here)
+;   6 line, 7 station	10 function, 11 modifier	12 status
+;  16 buffer address	20 its length		30 length of the data
+;
+; Tables of the firmware
+;
+;   (200)	addresses of the process descriptors.  Descriptor: 0 dispatch
+;		table (by function), 6 flags (4: LLC), 10 data base of an LLC
+;   (202)	addresses of the line tables, by line number.  Line table: 0
+;		flags (10: timer), 2 DDM, 3 DLC (bytes; index of the
+;		descriptor * 2), 4 data base of the DDM, 6 that of the DLC
+;   (204)	by line number: a word, whose high byte is the LLC
+;
+; A process is called with R4: control block, R5: data base, R3: modifier,
+; R0: buffer.  All registers are its own.  The priority is 0, that of a DDM 5:
+; modem signals that it changes must interrupt after it has ended, or the
+; answer to its caller comes too late.
+; --------------------------------------------------------------------------
+
+PDVTA	= 200
+SLTMA	= 202
+LLCTA	= 204
+SLTNM	= 210			; number of lines
+RDBSZ	= 220			; length of a buffer
+CCBCT	= 222			; free CCBs, free RDBs
+RDBCT	= 224
+CCBAF	= 226			; how often there was none
+RDBAF	= 230
+STKDP	= 240			; 1: no interrupt, no process active
+FRKHD	= 242			; queue of messages: first, address of last
+CCBLH	= 246			; lists of free ones
+RDBLH	= 250
+RDQSL	= 252			; bytes: buffers that the lines wait for
+CLKDC	= 260			; ticks until the long timer, and their number
+STMDA	= 262			; short timers of the lines 1 and 2
+STMFC	= 266			; function and modifier for the short timers
+LTFNC	= 270			; and for the long one
+
+FC.RCE	= 2			; functions: receive enable
+FC.KIL	= 4
+FC.CTL	= 6
+FC.XCP	= 12			; transmit complete
+FC.RCP	= 14			; receive complete
+FC.KCP	= 16			; kill complete
+FC.CCP	= 20			; control complete
+
+; Message for a process.  R5: address of its descriptor, + 1 for a DDM
+; (R5 is lost)
+
+POST:	MFPS	-(SP)
+	MTPS	#340
+	MOV	R5,4(R4)
+	CLR	(R4)
+	MOV	@#FRKHD+2,R5
+	MOV	R4,(R5)
+	MOV	R4,@#FRKHD+2
+	MTPS	(SP)+
+	RTS	PC
+
+; To the LLC, the DLC or the DDM of the line in the control block
+
+TOLLC:	MOV	R5,-(SP)
+	MOVB	6(R4),R5
+	ASL	R5
+	ADD	@#LLCTA,R5
+	MOVB	1(R5),R5
+	BIC	#177400,R5
+	ADD	@#PDVTA,R5
+	MOV	(R5),R5
+	BR	TOPDV
+TODLC:	MOV	R5,-(SP)
+	JSR	PC,GETSLT
+	MOVB	3(R5),R5
+	BIC	#177400,R5
+	ADD	@#PDVTA,R5
+	MOV	(R5),R5
+TOPDV:	JSR	PC,POST
+	MOV	(SP)+,R5
+	RTS	PC
+TODDM:	MOV	R5,-(SP)
+	JSR	PC,GETSLT
+	MOVB	2(R5),R5
+	BIC	#177400,R5
+	ADD	@#PDVTA,R5
+	MOV	(R5),R5
+	INC	R5
+	BR	TOPDV
+
+GETSLT:	MOVB	6(R4),R5		; line table to R5
+	ASL	R5
+	ADD	@#SLTMA,R5
+	MOV	(R5),R5
+	RTS	PC
+
+; LLC to DLC, and DLC to LLC, with the function that is in the control block
+
+LLCRQ	= TODLC
+DLCRQ:	MOV	R3,12(R4)
+	BR	TOLLC
+
+; DLC to LLC, R3: status
+
+XMCMP:	MOVB	#FC.XCP,10(R4)
+	BR	DLCRQ
+CTCMP:	MOVB	#FC.CCP,10(R4)
+	BR	DLCRQ
+KLCMP:	MOVB	#FC.KCP,10(R4)
+	BR	DLCRQ
+RCCMP:	MOVB	#FC.RCP,10(R4)
+	BR	DLCRQ
+
+; DDM to DLC, R3: status
+
+DDXMP:	MOVB	#FC.XCP,10(R4)
+	BR	DDSTS
+DDRCP:	MOVB	#FC.RCP,10(R4)
+	BR	DDSTS
+DDKCP:	MOVB	#FC.KCP,10(R4)
+	BR	DDSTS
+DDCCP:	MOVB	#FC.CCP,10(R4)
+DDSTS:	MOV	R3,12(R4)
+	BR	TODLC
+
+; DLC to DDM: transmit, kill, control functions
+
+DDXME:	CLRB	10(R4)
+	BR	TODDM
+DDKIE:	MOVB	#FC.KIL,10(R4)
+	BR	TODDM
+DDSTR:	MOV	#0*400+FC.CTL,10(R4)	; start
+	BR	TODDM
+DDSTP:	MOV	#2*400+FC.CTL,10(R4)	; stop
+	BR	TODDM
+DDENB:	MOV	#4*400+FC.CTL,10(R4)	; enable
+	BR	TODDM
+DDDIS:	MOV	#6*400+FC.CTL,10(R4)	; disable
+	BR	TODDM
+DDMSN:	MOV	#10*400+FC.CTL,10(R4)	; modem signals
+	BR	TODDM
+
+; Queues.  R3: two words, first and address of the last; R4: control block
+
+CMQIN:	MFPS	-(SP)
+	MTPS	#340
+	CLR	(R4)
+	MOV	R4,@2(R3)
+	MOV	R4,2(R3)
+	MTPS	(SP)+
+	RTS	PC
+
+CMQRM:	MFPS	-(SP)
+	MTPS	#340
+	MOV	(R3),R4			; carry: it is empty
+	BEQ	2$
+	MOV	(R4),(R3)
+	BNE	1$
+	MOV	R3,2(R3)
+1$:	MTPS	(SP)+
+	CLC
+	RTS	PC
+2$:	MTPS	(SP)+
+	SEC
+	RTS	PC
+
+; Pools.  Get: carry if there is none
+
+RDBGT:	MFPS	-(SP)
+	MTPS	#340
+	MOV	@#RDBLH,R4
+	BEQ	1$
+	MOV	(R4),@#RDBLH
+	DEC	@#RDBCT
+	MTPS	(SP)+
+	CLC
+	RTS	PC
+1$:	INC	@#RDBAF
+	MTPS	(SP)+
+	SEC
+	RTS	PC
+
+RDBRT:	MFPS	-(SP)
+	MTPS	#340
+	MOVB	#4,3(R4)
+	MOV	R4,16(R4)
+	ADD	#34,16(R4)
+	MOV	@#RDBSZ,20(R4)
+	MOV	@#RDBSZ,30(R4)
+	MOV	R5,-(SP)
+	MOV	#RDQSL,R5		; does a line wait for one?
+1$:	TSTB	(R5)+
+	BNE	2$
+	CMP	R5,#RDQSL+4
+	BLO	1$
+	MOV	(SP)+,R5
+	MOV	@#RDBLH,(R4)
+	MOV	R4,@#RDBLH
+	INC	@#RDBCT
+	MTPS	(SP)+
+	RTS	PC
+2$:	DECB	-(R5)
+	SUB	#RDQSL,R5		; its number
+	MOV	R5,6(R4)
+	MOV	#FC.RCE,10(R4)
+	MOV	#1,12(R4)
+	MOV	(SP)+,R5
+	JSR	PC,TODDM
+	MTPS	(SP)+
+	RTS	PC
+
+CCBRT:	MFPS	-(SP)
+	MTPS	#340
+	MOVB	#2,3(R4)
+	MOV	@#CCBLH,(R4)
+	MOV	R4,@#CCBLH
+	INC	@#CCBCT
+	MTPS	(SP)+
+	RTS	PC
+
+; The line in R4 waits for a buffer; it doesn't any more
+
+RDBWT:	INCB	RDQSL(R4)
+	RTS	PC
+RDBQP:	TSTB	RDQSL(R4)
+	BEQ	1$
+	DECB	RDQSL(R4)
+1$:	RTS	PC
+
+; Beginning of an interrupt routine:	JSR	R5,1$
+;					.WORD	^C<priority>
+;				1$:	JSR	R4,@#INTSX
+; It goes on with this priority; R4 and R5 are saved.  It ends with RTS PC
+
+INTSX:	DEC	@#STKDP
+	MOV	(R5),R5
+	COM	R5
+	BIC	#^C340,R5
+	MTPS	R5
+	JSR	PC,(R4)
+	JMP	@#173346
+
+; End: if this was the outermost one, call the processes
+
+INTXT:	MTPS	#340
+	INC	@#STKDP
+	BLE	9$
+	TST	@#FRKHD
+	BEQ	9$
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	CLR	@#STKDP			; interrupts don't come here now
+1$:	MTPS	#340
+	MOV	@#FRKHD,R4
+	BEQ	8$
+	MOV	(R4),@#FRKHD
+	BNE	2$
+	MOV	#FRKHD,@#FRKHD+2
+2$:	MTPS	#0
+	MOV	4(R4),R1		; process
+	BIT	#1,R1
+	BEQ	3$
+	DEC	R1			; DDM
+	JSR	PC,GETSLT
+	MOV	4(R5),R5
+	MTPS	#240
+	BR	5$
+3$:	BIT	#4,6(R1)
+	BEQ	4$
+	MOV	10(R1),R5		; LLC
+	BR	5$
+4$:	JSR	PC,GETSLT		; DLC
+	MOV	6(R5),R5
+5$:	MOVB	10(R4),R2		; function
+	BIC	#177741,R2
+	ADD	(R1),R2
+	MOVB	11(R4),R3		; modifier
+	BIC	#177400,R3
+	MOV	16(R4),R0
+	JSR	PC,@(R2)+
+	BR	1$
+8$:	INC	@#STKDP
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+9$:	MOV	(SP)+,R4
+	MOV	(SP)+,R5
+	RTI
+
+; Interrupt of the real time clock
+
+CKINT:	JSR	R5,1$
+	.WORD	^C240
+1$:	JSR	R4,@#173246
+	MOVB	#0,@#PCTL		; acknowledge
+	MOVB	#1,@#PCTL
+	MOV	R3,-(SP)
+	MOV	R2,-(SP)
+	MOV	R1,-(SP)
+	MOV	#1,R1			; short timers
+	MOV	#STMDA,R2
+2$:	CMP	R1,@#SLTNM
+	BHIS	4$
+	TSTB	(R2)
+	BEQ	3$
+	DECB	(R2)
+	BNE	3$
+	MOV	@#STMFC,R3
+	JSR	PC,TIMMSG
+3$:	TST	(R2)+
+	INC	R1
+	CMP	R1,#3
+	BLO	2$
+4$:	DECB	@#CLKDC			; long timer
+	BNE	9$
+	MOVB	@#CLKDC+1,@#CLKDC
+	CLR	R1
+5$:	CMP	R1,@#SLTNM
+	BHIS	9$
+	MOV	R1,R2
+	ASL	R2
+	ADD	@#SLTMA,R2
+	BIT	#10,@(R2)+
+	BEQ	6$
+	MOV	@#LTFNC,R3
+	JSR	PC,TIMMSG
+6$:	INC	R1
+	BR	5$
+9$:	MOV	(SP)+,R1
+	MOV	(SP)+,R2
+	MOV	(SP)+,R3
+	RTS	PC
+
+; Function R3 to the DLC of line R1, in a buffer
+
+TIMMSG:	JSR	PC,RDBGT
+	BCS	1$
+	MOV	R1,6(R4)
+	MOV	R3,10(R4)
+	MOV	#1,12(R4)
+	JSR	PC,TODLC
+1$:	RTS	PC
+
+; A process that only returns buffers
+
+AUXRET:	JMP	RDBRT
+
+; Entry points of the DCT11, and of the kernel
+
+	. = 172000
+	JMP	PWRUP
+	JMP	RESTRT
+
+	. = 172044
+	JMP	RDBGT			; get buffer (large ones are the same)
+
+	. = 172074
+	JMP	RDBGT			; get buffer
+
+	. = 172140
+	JMP	RDBWT			; wait for a buffer
+
+	. = 172162
+	JMP	RDBQP			; no longer
+
+	. = 172216
+	JMP	RDBRT			; return buffer
+
+	. = 172352
+	JMP	CCBRT			; return CCB
+
+	. = 172406
+	JMP	DDXME			; DLC to DDM: transmit
+
+	. = 172422
+	JMP	DDKIE			; kill
+
+	. = 172452
+	JMP	DDSTR			; start
+
+	. = 172460
+	JMP	DDSTP			; stop
+
+	. = 172466
+	JMP	DDENB			; enable
+
+	. = 172474
+	JMP	DDDIS			; disable
+
+	. = 172502
+	JMP	DDMSN			; modem signals
+
+	. = 172602
+	JMP	DDXMP			; DDM to DLC: transmitted
+
+	. = 172612
+	JMP	DDRCP			; received
+
+	. = 172622
+	JMP	DDKCP			; killed
+
+	. = 172632
+	JMP	DDCCP			; control function done
+
+	. = 172776
+	JMP	XMCMP			; DLC to LLC: transmitted
+
+	. = 173006
+	JMP	CTCMP			; control function done
+
+	. = 173016
+	JMP	KLCMP			; killed
+
+	. = 173026
+	JMP	RCCMP			; received
+
+	. = 173034
+	JMP	DLCRQ			; DLC to LLC: request
+
+	. = 173116
+	JMP	LLCRQ			; LLC to DLC: request
+
+	. = 173246
+	JMP	INTSX			; interrupt: save registers
+
+	. = 173346
+	JMP	INTXT			; interrupt: exit
+
+	. = 173610
+	JMP	CMQIN			; queue: insert
+
+	. = 173624
+	JMP	CMQRM			; queue: remove
+
+	. = 174042
+	JMP	CKINT			; clock interrupt
+
+	. = 174372			; dispatch table of the auxiliary process
+	.WORD	AUXRET,AUXRET,AUXRET,AUXRET,AUXRET,AUXRET,AUXRET,AUXRET,AUXRET
+
+	. = 177776
+	.WORD	0			; checksum
+
+	.END

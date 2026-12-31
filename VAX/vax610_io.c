@@ -26,6 +26,8 @@
 
    qba          Qbus adapter
 
+   31-Dec-2026  Ulli    Transfers from and to memory that doesn't exist: an error
+                        of the device, not a machine check of the CPU
    15-Feb-2012  MB      First Version
 */
 
@@ -368,7 +370,12 @@ return "Qbus adapter";
    Map_ReadW    -       fetch word buffer from memory
    Map_WriteB   -       store byte buffer into memory
    Map_WriteW   -       store word buffer into memory
+
+   They return the number of bytes that were not transferred because there is
+   no memory
 */
+
+#define DMA_IS_MEM(x)   (ADDR_IS_MEM (x) || ADDR_IS_QVM (x))
 
 int32 Map_ReadB (uint32 ba, int32 bc, uint8 *buf)
 {
@@ -378,12 +385,16 @@ uint32 dat;
 
 if ((ba | bc) & 03) {                                   /* check alignment */
     for (i = 0; i < bc; i++, buf++) {              /* by bytes */
+        if (!DMA_IS_MEM (ma))                           /* no memory: timeout */
+            return (bc - i);
         *buf = ReadB (ma);
         ma = ma + 1;
         }
     }
 else {
     for (i = 0; i < bc; i = i + 4, buf++) {        /* by longwords */
+        if (!DMA_IS_MEM (ma))                           /* no memory: timeout */
+            return (bc - i);
         dat = ReadL (ma);                               /* get lw */
         *buf++ = dat & BMASK;                           /* low 8b */
         *buf++ = (dat >> 8) & BMASK;                    /* next 8b */
@@ -405,12 +416,16 @@ ba = ba & ~01;
 bc = bc & ~01;
 if ((ba | bc) & 03) {                                   /* check alignment */
     for (i = 0; i < bc; i = i + 2, buf++) {             /* by words */
+        if (!DMA_IS_MEM (ma))                           /* no memory: timeout */
+            return (bc - i);
         *buf = ReadW (ma);
         ma = ma + 2;
         }
     }
 else {
     for (i = 0; i < bc; i = i + 4, buf++) {             /* by longwords */
+        if (!DMA_IS_MEM (ma))                           /* no memory: timeout */
+            return (bc - i);
         dat = ReadL (ma);                               /* get lw */
         *buf++ = dat & WMASK;                           /* low 16b */
         *buf = (dat >> 16) & WMASK;                     /* high 16b */
@@ -428,12 +443,16 @@ uint32 dat;
 
 if ((ba | bc) & 03) {                                   /* check alignment */
     for (i = 0; i < bc; i++, buf++) {                   /* by bytes */
+        if (!DMA_IS_MEM (ma))                           /* no memory: timeout */
+            return (bc - i);
         WriteB (ma, *buf);
         ma = ma + 1;
         }
     }
 else {
     for (i = 0; i < bc; i = i + 4, buf++) {             /* by longwords */
+        if (!DMA_IS_MEM (ma))                           /* no memory: timeout */
+            return (bc - i);
         dat = (uint32) *buf++;                          /* get low 8b */
         dat = dat | (((uint32) *buf++) << 8);           /* merge next 8b */
         dat = dat | (((uint32) *buf++) << 16);          /* merge next 8b */
@@ -455,12 +474,16 @@ ba = ba & ~01;
 bc = bc & ~01;
 if ((ba | bc) & 03) {                                   /* check alignment */
     for (i = 0; i < bc; i = i + 2, buf++) {             /* by words */
+        if (!DMA_IS_MEM (ma))                           /* no memory: timeout */
+            return (bc - i);
         WriteW (ma, *buf);
         ma = ma + 2;
         }
     }
 else {
     for (i = 0; i < bc; i = i + 4, buf++) {             /* by longwords */
+        if (!DMA_IS_MEM (ma))                           /* no memory: timeout */
+            return (bc - i);
         dat = (uint32) *buf++;                          /* get low 16b */
         dat = dat | (((uint32) *buf) << 16);            /* merge hi 16b */
         WriteL (ma, dat);                               /* store lw */
