@@ -66,6 +66,11 @@ Where the manuals disagree with DEC's firmware, the firmware was followed:
 - **Between simulators**: HDLC frames as packets with CRC, without flags; byte protocols and
   asynchronous characters as bytes. The frame format is that of the KMS11, DUP11 and DPV11.
 
+- **Idle line with byte protocols**: the sender puts 8 sync characters on the network and stops; the
+  receiver goes on with them by itself. A pause after fewer than 8 stops the receive clock, for the last
+  character can be data with the same code. (The first version went on after one; if the network was
+  late just then, the message got extra characters. About every second run of 200 messages lost one.)
+
 Not simulated: DMA latency and memory refresh; frames whose length is not a multiple of 8
 bits go through the loops but not over the network.
 
@@ -107,7 +112,7 @@ Making the header after a change of the ROM: `tests/kmv1a/kmvrom.py`.
 | DEC VKMAC0 (logic: registers, RAM, DMA, interrupts), 3 passes | 0 errors, "PROM REVISION: 2" |
 | DEC VKMBC0 (line controller, clocks, modem signals), internal and connector, 3 passes | 0 errors |
 | DEC VKMCA1 (functional, with DEC's HDLC firmware), connector, 3 passes, `RATE` 12 and 20 | 0 errors |
-| Two KMV1As over TCP and UDP, own firmware, both directions at once (`kmv_line.py`): HDLC, 8N1, 7E1, monosync | 100 to 200 messages each way, none lost or bad |
+| Two KMV1As over TCP and UDP, own firmware, both directions at once (`kmv_line.py`): HDLC, 8N1, 7E1, monosync | 100 to 200 messages each way, none lost or bad; monosync 15 runs, 6 of them on a loaded computer |
 | MicroVAX I, II, 3900 without an operating system (`kmv_vax.py`): DMA in and out through the map, timeout, both interrupts | pass |
 | DMA to the registers of another KMV1A (I/O page), and to an address that doesn't exist | pass |
 | Self-test: once; extended with and without connector | pass; without connector it stops at test 26, red light |
