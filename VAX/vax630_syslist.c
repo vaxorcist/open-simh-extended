@@ -24,6 +24,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   31-Dec-2026  Ulli    Added the KMV1A (KMV device)
    29-Nov-2026  Ulli    Added the DUV11 (DUV device)
    08-Nov-2026  Ulli    Realistic CPU speed for the realism mode
                         (MicroVAX II: THROTTLE 450K, provisional)
@@ -85,6 +86,7 @@ extern DEVICE lk_dev;
 extern DEVICE vs_dev;
 extern DEVICE dpv_dev;
 extern DEVICE duv_dev;
+extern DEVICE kmv_dev;
 extern DEVICE dmv_dev;
 
 DEVICE *sim_devices[] = { 
@@ -121,6 +123,7 @@ DEVICE *sim_devices[] = {
 #if !defined(VAX_620)
     &dpv_dev,
     &duv_dev,
+    &kmv_dev,
     &dmv_dev,
 #endif
     NULL

@@ -24,6 +24,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author(s).
 
+   31-Dec-2026  Ulli    KMV1A interrupt (KMV)
    29-Nov-2026  Ulli    DUV11 interrupts (DUVRX/DUVTX)
    07-Nov-2026  Ulli    DMV11 interrupts (DMCRX/DMCTX)
    15-Feb-2012  MB      First Version
@@ -281,6 +282,7 @@ typedef struct {
 #define INT_V_DMCTX     25
 #define INT_V_DUVRX     26                              /* DUV11 */
 #define INT_V_DUVTX     27
+#define INT_V_KMV       28                              /* KMV1A */
 
 #define INT_CLK         (1u << INT_V_CLK)
 #define INT_RQ          (1u << INT_V_RQ)
@@ -311,6 +313,7 @@ typedef struct {
 #define INT_DMCTX       (1u << INT_V_DMCTX)
 #define INT_DUVRX       (1u << INT_V_DUVRX)
 #define INT_DUVTX       (1u << INT_V_DUVTX)
+#define INT_KMV         (1u << INT_V_KMV)
 
 #define IPL_CLK         (0x16 - IPL_HMIN)                       /* relative IPL */
 #define IPL_RQ          (0x14 - IPL_HMIN)
@@ -339,6 +342,7 @@ typedef struct {
 #define IPL_TDTX        (0x14 - IPL_HMIN)
 #define IPL_DUVRX       (0x14 - IPL_HMIN)
 #define IPL_DUVTX       (0x14 - IPL_HMIN)
+#define IPL_KMV         (0x14 - IPL_HMIN)
 #define IPL_DMCRX       (0x14 - IPL_HMIN)
 #define IPL_DMCTX       (0x14 - IPL_HMIN)
 
