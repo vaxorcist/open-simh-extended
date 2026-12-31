@@ -1,0 +1,239 @@
+; open-simh-extended/tests/kmv1a/kmvline.mac  v1, 2026-12-31
+; Test firmware for the line of the KMV1A (runs in the DCT11, from 1000).
+; It sends messages and receives those of the other board at the same time,
+; polling the 7201.  Clock and carrier come from the modem.
+;   SEL2  protocol: 0 HDLC, 1 asynchronous 8N1, 2 monosync with CRC-16,
+;         3 asynchronous 7E1 (only 7 bits of the data)
+;   SEL4  number of messages
+;   BSEL0 not 0: send them
+; Results: SEL10 sent, SEL12 received, SEL14 bad ones, SEL16 last bad status
+; Message: number, length, then number + 2, number + 3 ...
+	.TITLE	KMVLIN
+	.ENABL	AMA
+SEL0=100000
+SEL2=100002
+SEL4=100004
+SEL10=100010
+SEL12=100012
+SEL14=100014
+SEL16=100016
+RXA=110000
+TXA=110002
+STA=110004
+CMA=110006
+PORTC=130006
+PORTB=130012
+	.ASECT
+	.=1000
+START:	MOV	#1000,SP
+	MTPS	#340
+	CLR	@#SEL10
+	CLR	@#SEL12
+	CLR	@#SEL14
+	CLR	@#SEL16
+	MOVB	#240,@#PORTB		; DTR, DMA
+	MOVB	#4,@#PORTC		; clock of the modem
+	MOV	@#SEL2,R5		; protocol
+	MOVB	#30,@#CMA
+	NOP
+	NOP
+	MOV	R5,R0
+	ASL	R0
+	MOV	PARTAB(R0),R1
+1$:	MOVB	(R1)+,R0
+	CMPB	R0,#377
+	BEQ	2$
+	MOVB	R0,@#CMA
+	BR	1$
+2$:	CLR	TXSTA
+	CLR	TXNUM
+	CLR	RXN
+	CLR	RXNUM
+	CLR	RXBAD
+3$:	MOVB	#20,@#CMA		; wait for the carrier (0: on)
+	BITB	#10,@#STA
+	BNE	3$
+
+LOOP:	MOVB	@#STA,R0
+	BITB	#1,R0
+	BEQ	1$
+	JSR	PC,RX
+1$:	MOV	TXSTA,R1
+	JSR	PC,@TXTAB(R1)
+	BR	LOOP
+
+; Sender
+
+TXTAB:	.WORD	TXNEW,TXDAT,TXEND,TXGAP
+TXSTA:	.WORD	0
+TXNUM:	.WORD	0
+TXCNT:	.WORD	0
+TXCH:	.WORD	0
+TXTIM:	.WORD	0
+
+TXNEW:	TSTB	@#SEL0			; the host starts all at the same time
+	BEQ	9$
+	CMP	TXNUM,@#SEL4
+	BHIS	9$
+	BITB	#4,@#STA
+	BEQ	9$
+	MOV	TXNUM,R0		; length: 2 to 253
+	ASL	R0
+	ASL	R0
+	ADD	TXNUM,R0
+	BIC	#177600,R0
+	CMP	R5,#3
+	BNE	1$
+	BIC	#100,R0
+1$:	ADD	#2,R0
+	MOV	R0,TXLEN
+	CLR	TXCNT
+	MOV	#2,TXSTA
+	MOVB	#200,@#CMA		; CRC generator
+	MOV	#2,TXSTA
+	JSR	PC,TXPUT
+	MOVB	#300,@#CMA
+9$:	RTS	PC
+TXLEN:	.WORD	0
+
+TXDAT:	BITB	#4,@#STA
+	BEQ	9$
+	CMP	TXCNT,TXLEN
+	BLO	TXPUT
+	MOV	#4,TXSTA
+9$:	RTS	PC
+TXPUT:	MOV	TXCNT,R0
+	BNE	1$
+	MOV	TXNUM,R0
+	BR	3$
+1$:	CMP	R0,#1
+	BNE	2$
+	MOV	TXLEN,R0
+	BR	3$
+2$:	ADD	TXNUM,R0
+3$:	MOVB	R0,@#TXA
+	INC	TXCNT
+	RTS	PC
+
+TXEND:	BIT	#1,R5			; the CRC is over?  (asynchronous: all sent)
+	BNE	1$
+	MOVB	#20,@#CMA
+	BITB	#100,@#STA
+	BEQ	9$
+	BITB	#4,@#STA
+	BEQ	9$
+	BR	2$
+1$:	MOVB	#1,@#CMA
+	BITB	#1,@#STA
+	BEQ	9$
+2$:	INC	TXNUM
+	INC	@#SEL10
+	MOV	#6,TXSTA
+	MOV	#200.,TXTIM
+9$:	RTS	PC
+TXGAP:	DEC	TXTIM
+	BNE	9$
+	CLR	TXSTA
+9$:	RTS	PC
+
+; Receiver
+
+RXN:	.WORD	0
+RXBAD:	.WORD	0
+RXNUM:	.WORD	0
+RX:	MOVB	#1,@#CMA
+	MOVB	@#STA,R1
+	MOVB	@#RXA,R0
+	BIC	#177400,R0
+	CMP	R5,#3
+	BNE	1$
+	BIC	#200,R0
+1$:	MOV	RXN,R2
+	CMP	R2,#600.
+	BHIS	2$
+	MOVB	R0,BUF(R2)
+	INC	RXN
+	CMP	R2,#5			; compare the one before the last two
+	BLO	2$			; (monosync: last three)
+	CMP	R5,#2
+	BNE	4$
+	DEC	R2
+4$:	MOVB	BUF-2(R2),R0
+	ADD	RXNUM,R2
+	SUB	#2,R2
+	CMP	R5,#3
+	BNE	3$
+	BIC	#200,R2
+3$:	CMPB	R0,R2
+	BEQ	2$
+	INC	RXBAD
+2$:	TST	R5
+	BNE	10$
+	TSTB	R1			; HDLC: end of frame?
+	BPL	9$
+	MOVB	#60,@#CMA
+	BIC	#177400,R1
+	CMP	R1,#207
+	BNE	BAD
+	MOVB	BUF+1,R2
+	BIC	#177400,R2
+	ADD	#2,R2
+	CMP	R2,RXN
+	BNE	BAD
+	SUB	#2,RXN
+	BR	CHECK
+9$:	RTS	PC
+10$:	BIT	#1,R5
+	BEQ	20$
+	BITB	#160,R1			; asynchronous
+	BNE	BAD
+	CMP	RXN,#2
+	BLO	9$
+	MOVB	BUF+1,R2
+	BIC	#177400,R2
+	CMP	RXN,R2
+	BLO	9$
+	BR	CHECK
+20$:	CMP	RXN,#1			; monosync: first character
+	BNE	21$
+	MOVB	#100,@#CMA		; CRC checker
+	MOVB	#3,@#CMA
+	MOVB	#311,@#CMA		; from now on no characters are left out
+	RTS	PC
+21$:	MOVB	BUF+1,R2
+	BIC	#177400,R2
+	ADD	#3,R2			; CRC, and one more
+	CMP	RXN,R2
+	BLO	9$
+	MOVB	#1,@#CMA
+	MOVB	@#STA,R1
+	MOVB	#3,@#CMA
+	MOVB	#333,@#CMA		; hunt for the next one
+	BIT	#100,R1
+	BNE	BAD
+	SUB	#3,RXN
+CHECK:	CMPB	BUF,RXNUM		; number
+	BNE	BAD
+	TST	RXBAD
+	BNE	BAD
+	INC	@#SEL12
+	BR	DONE
+BAD:	MOVB	#60,@#CMA
+	INC	@#SEL14
+	MOV	R1,@#SEL16
+DONE:	INC	RXNUM
+	CLR	RXBAD
+	CMP	R5,#3
+	BNE	1$
+	BIC	#200,RXNUM
+1$:	CLR	RXN
+	RTS	PC
+
+PARTAB:	.WORD	PHDLC,PASYN,PMONO,PASY7
+PHDLC:	.BYTE	2,26,4,40,7,176,6,0,1,0,5,153,3,331,20,377
+PASYN:	.BYTE	2,26,4,104,1,0,5,152,3,301,20,377
+PMONO:	.BYTE	2,26,4,0,7,226,6,226,1,0,5,157,3,333,20,377	; sync 226: no message begins with it
+PASY7:	.BYTE	2,26,4,107,1,0,5,52,3,101,20,377
+	.EVEN
+BUF:	.BLKB	602.
+END:	.END

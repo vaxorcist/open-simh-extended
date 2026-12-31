@@ -1,0 +1,30 @@
+; open-simh-extended/tests/kmv1a/kmvhost.mac  v1, 2026-12-31
+; Host program (PDP-11): loads kmvline into the board whose CSR is in R1 and
+; starts it.  R2: protocol, R3: messages.  Firmware from 10000 on, R4 words.
+	.TITLE	KMVHST
+	.ASECT
+	.=1000
+START:	MOV	#1000,SP
+	MOV	#40000,(R1)		; master clear
+1$:	BIT	#40000,(R1)
+	BNE	1$
+	MOV	#1000,R0		; address in the board
+	MOV	#10000,R5
+2$:	MOV	R0,4(R1)
+	MOV	(R5)+,6(R1)
+	MOV	#20000,(R1)
+3$:	BIT	#20000,(R1)
+	BNE	3$
+	BIT	#400,(R1)
+	BNE	9$
+	ADD	#2,R0
+	SOB	R4,2$
+	MOV	R2,2(R1)
+	MOV	#1000,4(R1)		; start
+	MOV	#100000,(R1)
+4$:	TST	(R1)
+	BMI	4$
+	MOV	R3,4(R1)		; it reads this one later
+	HALT
+9$:	HALT
+	.END	START
