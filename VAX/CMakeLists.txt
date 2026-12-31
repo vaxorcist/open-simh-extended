@@ -48,7 +48,11 @@ set(VAX
     ${PDP11D}/pdp11_dup.c
     ${PDP11D}/pdp11_dmc.c
     ${PDP11D}/pdp11_duv.c
-    ${PDP11D}/pdp11_kmv.c)
+    ${PDP11D}/pdp11_kmv.c
+    ${PDP11D}/pdp11_vsv.c
+    ${PDP11D}/pdp11_vsv_vt.c
+    ${PDP11D}/pdp11_vsv_cpu.c
+    ${PDP11D}/hd63484.c)
 
 set(VAX420
     ${VAXD}/vax_cpu.c
@@ -132,7 +136,11 @@ set(VAX630
     ${PDP11D}/pdp11_dup.c
     ${PDP11D}/pdp11_dmc.c
     ${PDP11D}/pdp11_duv.c
-    ${PDP11D}/pdp11_kmv.c)
+    ${PDP11D}/pdp11_kmv.c
+    ${PDP11D}/pdp11_vsv.c
+    ${PDP11D}/pdp11_vsv_vt.c
+    ${PDP11D}/pdp11_vsv_cpu.c
+    ${PDP11D}/hd63484.c)
 
 
 add_simulator(infoserver100
@@ -235,6 +243,10 @@ add_simulator(microvax1
         ${PDP11D}/pdp11_dmc.c
         ${PDP11D}/pdp11_duv.c
         ${PDP11D}/pdp11_kmv.c
+        ${PDP11D}/pdp11_vsv.c
+        ${PDP11D}/pdp11_vsv_vt.c
+        ${PDP11D}/pdp11_vsv_cpu.c
+        ${PDP11D}/hd63484.c
     INCLUDES
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${PDP11D}

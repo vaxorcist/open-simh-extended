@@ -25,6 +25,7 @@
    in this Software without prior written authorization from the author(s).
 
    31-Dec-26    Ulli    KMV1A interrupt (KMV)
+   31-Dec-26    Ulli    VSV21 interrupt (VSV)
    29-Nov-26    Ulli    DUV11 interrupts (DUVRX/DUVTX)
    08-Nov-12    MB      First version
 
@@ -349,6 +350,7 @@ typedef struct {
 #define INT_V_DUVRX     28                              /* DUV11 */
 #define INT_V_DUVTX     29
 #define INT_V_KMV       30                              /* KMV1A */
+#define INT_V_VSV       31                              /* VSV21 */
 
 #define INT_CLK         (1u << INT_V_CLK)
 #define INT_RQ          (1u << INT_V_RQ)
@@ -382,6 +384,7 @@ typedef struct {
 #define INT_DUVRX       (1u << INT_V_DUVRX)
 #define INT_DUVTX       (1u << INT_V_DUVTX)
 #define INT_KMV         (1u << INT_V_KMV)
+#define INT_VSV         (1u << INT_V_VSV)
 
 #define IPL_CLK         (0x16 - IPL_HMIN)                       /* relative IPL */
 #define IPL_RQ          (0x14 - IPL_HMIN)
@@ -415,6 +418,7 @@ typedef struct {
 #define IPL_DUVRX       (0x14 - IPL_HMIN)
 #define IPL_DUVTX       (0x14 - IPL_HMIN)
 #define IPL_KMV         (0x14 - IPL_HMIN)
+#define IPL_VSV         (0x14 - IPL_HMIN)
 
 #define IPL_HMAX        0x17                            /* highest hwre level */
 #define IPL_HMIN        0x14                            /* lowest hwre level */

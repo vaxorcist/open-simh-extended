@@ -25,6 +25,7 @@
    in this Software without prior written authorization from the author(s).
 
    31-Dec-2026  Ulli    Added the KMV1A (KMV device)
+   31-Dec-2026  Ulli    Added the VSV21 (VSV and VSL devices)
    29-Nov-2026  Ulli    Added the DUV11 (DUV device)
    07-Nov-2026  Ulli    Added the DMV11 (DMV device)
    15-Feb-2012  MB      First version
@@ -68,6 +69,8 @@ extern DEVICE vs_dev;
 extern DEVICE dmv_dev;
 extern DEVICE duv_dev;
 extern DEVICE kmv_dev;
+extern DEVICE vsv_dev;
+extern DEVICE vsl_dev;
 
 DEVICE *sim_devices[] = { 
     &cpu_dev,
@@ -100,6 +103,8 @@ DEVICE *sim_devices[] = {
     &dmv_dev,                                   /* DMV11 (the KA610 supports it) */
     &duv_dev,                                   /* DUV11 */
     &kmv_dev,                                   /* KMV1A */
+    &vsv_dev,                                   /* VSV21 */
+    &vsl_dev,
     NULL
     };
 

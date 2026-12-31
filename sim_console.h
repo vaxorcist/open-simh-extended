@@ -116,6 +116,8 @@ EXPECT *sim_cons_get_expect (void);
 t_stat sim_show_cons_send_input (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, CONST char *cptr);
 t_stat sim_set_noconsole_port (void);
 t_stat sim_set_stable_registers_state (void);
+extern t_stat (*sim_con_wired_in) (void);                 /* terminal wired to the console port: input */
+extern t_bool (*sim_con_wired_out) (int32 c);             /* output: FALSE = not available */
 t_stat sim_poll_kbd (void);
 t_stat sim_putchar (int32 c);
 t_stat sim_putchar_s (int32 c);

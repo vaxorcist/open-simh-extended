@@ -23,6 +23,10 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from the author.
 
+   31-Dec-2026  Ulli    Windows with their own input queue (SIM_VID_WINDOW_INPUT):
+                        keys by character and position, typed characters, mouse;
+                        displays with non-square dots (vid_set_display_aspect);
+                        screenshots of such windows
    08-Nov-2013  MB      Added globals for current mouse status
    11-Jun-2013  MB      First version
 */
@@ -346,6 +350,15 @@ typedef struct {
     int32 count;
     } MOUSE_EVENT_QUEUE;
 
+#define MAX_WINDOW_INPUT         64                             /* max events of a SIM_VID_WINDOW_INPUT window */
+
+typedef struct {
+    SIM_WINDOW_INPUT events[MAX_WINDOW_INPUT];
+    SDL_mutex *lock;
+    int32 head;
+    int32 count;
+    } INPUT_QUEUE;
+
 int vid_thread (void* arg);
 int vid_video_events (VID_DISPLAY *vptr);
 void vid_show_video_event (void);
@@ -379,6 +392,9 @@ t_bool vid_blending;
 SDL_Rect *vid_dst_last;
 SDL_Rect vid_rect;
 uint32 *vid_data_last;
+int32 vid_aspect_w;                                     /* shape of the display, 0 = as the video buffer */
+int32 vid_aspect_h;
+INPUT_QUEUE vid_input;                                  /* SIM_VID_WINDOW_INPUT: events of this window */
 };
 
 SDL_Thread *vid_thread_handle = NULL;                   /* event thread handle */
@@ -400,11 +416,12 @@ SDL_WindowEvent *wev;
 SDL_UserEvent *uev;
 SDL_version ver;
 
-if (windowID == lastID)
+if ((windowID == lastID) && (last_display != NULL) &&  /* numbers start again after all windows were closed */
+    last_display->vid_ready && (last_display->vid_windowID == windowID))
     return last_display;
 
 for (vptr = &vid_first; vptr != NULL; vptr = vptr->next) {
-    if (windowID == vptr->vid_windowID) {
+    if ((windowID == vptr->vid_windowID) && (vptr->vid_window != NULL)) {
         lastID = windowID;
         return last_display = vptr;
         }
@@ -726,6 +743,10 @@ vptr->vid_mouse_captured = FALSE;
 vptr->vid_cursor_visible = (vptr->vid_flags & SIM_VID_INPUTCAPTURED);
 vptr->vid_blending = FALSE;
 vptr->vid_ready = FALSE;
+vptr->vid_aspect_w = vptr->vid_aspect_h = 0;
+memset (&vptr->vid_input, 0, sizeof (vptr->vid_input));
+if (flags & SIM_VID_WINDOW_INPUT)
+    vptr->vid_input.lock = SDL_CreateMutex ();
 
 if (!vid_active) {
     vid_key_events.head = 0;
@@ -1442,6 +1463,140 @@ void vid_controller_button (SDL_ControllerButtonEvent *event)
 #endif
 }
 
+/* Input of the windows opened with SIM_VID_WINDOW_INPUT.
+
+   vid_poll_kb and vid_poll_mouse serve one queue for all windows, and report keys by the US
+   keyboard.  These windows have a queue each, which holds the keys (by character and by
+   position), the characters as typed on the host's keyboard, whatever its language is, and
+   the mouse.
+*/
+
+static uint32 vid_input_mod (void)
+{
+SDL_Keymod m = SDL_GetModState ();
+
+return ((m & KMOD_SHIFT) ? SIM_KEYMOD_SHIFT : 0) | ((m & KMOD_CTRL) ? SIM_KEYMOD_CTRL : 0) |
+       ((m & (KMOD_RALT | KMOD_MODE)) ? SIM_KEYMOD_ALTGR : 0) |
+       ((m & (KMOD_LALT | KMOD_LGUI)) ? SIM_KEYMOD_ALT : 0) | ((m & KMOD_CAPS) ? SIM_KEYMOD_CAPS : 0);
+}
+
+static void vid_input_put (VID_DISPLAY *vptr, SIM_WINDOW_INPUT *ev)
+{
+INPUT_QUEUE *q = &vptr->vid_input;
+
+if (!sim_is_running || (q->lock == NULL))
+    return;
+ev->mod = vid_input_mod ();
+SDL_LockMutex (q->lock);
+if (q->count > 0) {                                     /* add to a motion that was not read yet */
+    SIM_WINDOW_INPUT *last = &q->events[(q->head + q->count - 1) % MAX_WINDOW_INPUT];
+
+    if ((ev->state == SIM_MOUSE_INPUT) && (last->state == SIM_MOUSE_INPUT) && (last->buttons == ev->buttons)) {
+        last->x_rel += ev->x_rel;
+        last->y_rel += ev->y_rel;
+        SDL_UnlockMutex (q->lock);
+        return;
+        }
+    }
+if (q->count < MAX_WINDOW_INPUT) {
+    q->events[(q->head + q->count) % MAX_WINDOW_INPUT] = *ev;
+    q->count++;
+    }
+else
+    sim_debug (SIM_VID_DBG_KEY, vptr->vid_dev, "Window input event discarded\n");
+SDL_UnlockMutex (q->lock);
+}
+
+t_stat vid_poll_input_window (VID_DISPLAY *vptr, SIM_WINDOW_INPUT *ev)
+{
+INPUT_QUEUE *q;
+t_stat r = SCPE_EOF;
+
+if ((vptr == NULL) || !vptr->vid_ready || (vptr->vid_input.lock == NULL))
+    return SCPE_EOF;
+q = &vptr->vid_input;
+SDL_LockMutex (q->lock);
+if (q->count > 0) {
+    *ev = q->events[q->head];
+    q->head = (q->head + 1) % MAX_WINDOW_INPUT;
+    q->count--;
+    r = SCPE_OK;
+    }
+SDL_UnlockMutex (q->lock);
+return r;
+}
+
+/* Key sym of a position: the key that a US keyboard has there */
+
+static uint32 vid_map_position (SDL_Scancode sc)
+{
+static const uint8 punct[] = {                          /* SDL_SCANCODE_MINUS to SDL_SCANCODE_SLASH */
+    SIM_KEY_MINUS, SIM_KEY_EQUALS, SIM_KEY_LEFT_BRACKET, SIM_KEY_RIGHT_BRACKET, SIM_KEY_BACKSLASH,
+    SIM_KEY_BACKSLASH, SIM_KEY_SEMICOLON, SIM_KEY_SINGLE_QUOTE, SIM_KEY_BACKQUOTE, SIM_KEY_COMMA,
+    SIM_KEY_PERIOD, SIM_KEY_SLASH };
+
+if ((sc >= SDL_SCANCODE_A) && (sc <= SDL_SCANCODE_Z))
+    return SIM_KEY_A + (sc - SDL_SCANCODE_A);
+if ((sc >= SDL_SCANCODE_1) && (sc <= SDL_SCANCODE_9))
+    return SIM_KEY_1 + (sc - SDL_SCANCODE_1);
+if (sc == SDL_SCANCODE_0)
+    return SIM_KEY_0;
+if ((sc >= SDL_SCANCODE_MINUS) && (sc <= SDL_SCANCODE_SLASH))
+    return punct[sc - SDL_SCANCODE_MINUS];
+if (sc == SDL_SCANCODE_NONUSBACKSLASH)
+    return SIM_KEY_LEFT_BACKSLASH;
+return vid_map_key (SDL_GetKeyFromScancode (sc));       /* other keys are the same everywhere */
+}
+
+static void vid_input_key (VID_DISPLAY *vptr, SDL_KeyboardEvent *event)
+{
+SIM_WINDOW_INPUT ev;
+
+memset (&ev, 0, sizeof (ev));
+ev.key = vid_map_key (event->keysym.sym);
+ev.pos = vid_map_position (event->keysym.scancode);
+ev.state = (event->state != SDL_PRESSED) ? SIM_KEYPRESS_UP : (event->repeat ? SIM_KEYPRESS_REPEAT : SIM_KEYPRESS_DOWN);
+sim_debug (SIM_VID_DBG_KEY, vptr->vid_dev, "Window key event: state: %d, key: %s, position: %s\n", ev.state, vid_key_name (ev.key), vid_key_name (ev.pos));
+vid_input_put (vptr, &ev);
+}
+
+static void vid_input_text (SDL_TextInputEvent *event)
+{
+VID_DISPLAY *vptr = vid_get_event_window ((SDL_Event *)event, event->windowID);
+const uint8 *p = (const uint8 *)event->text;
+SIM_WINDOW_INPUT ev;
+
+if ((vptr == NULL) || !(vptr->vid_flags & SIM_VID_WINDOW_INPUT))
+    return;
+while (*p) {                                            /* UTF-8 */
+    uint32 c = *p++, n = (c < 0xC0) ? 0 : ((c < 0xE0) ? 1 : ((c < 0xF0) ? 2 : 3));
+
+    if (n > 0)
+        c &= (0x3F >> n);
+    for ( ; (n > 0) && ((*p & 0xC0) == 0x80); n--)
+        c = (c << 6) | (*p++ & 0x3F);
+    memset (&ev, 0, sizeof (ev));
+    ev.key = ev.pos = SIM_KEY_UNKNOWN;
+    ev.state = SIM_KEYPRESS_TEXT;
+    ev.ucs = c;
+    vid_input_put (vptr, &ev);
+    }
+}
+
+static void vid_input_mouse (VID_DISPLAY *vptr, int32 dx, int32 dy, uint32 state)
+{
+SIM_WINDOW_INPUT ev;
+
+memset (&ev, 0, sizeof (ev));
+ev.key = ev.pos = SIM_KEY_UNKNOWN;
+ev.state = SIM_MOUSE_INPUT;
+ev.x_rel = dx;
+ev.y_rel = dy;
+ev.buttons = ((state & SDL_BUTTON (SDL_BUTTON_LEFT)) ? 1 : 0) | ((state & SDL_BUTTON (SDL_BUTTON_MIDDLE)) ? 2 : 0) |
+             ((state & SDL_BUTTON (SDL_BUTTON_RIGHT)) ? 4 : 0);
+vid_input_put (vptr, &ev);
+}
+
 void vid_key (SDL_KeyboardEvent *event)
 {
 SIM_KEY_EVENT ev;
@@ -1449,6 +1604,10 @@ VID_DISPLAY *vptr = vid_get_event_window ((SDL_Event *)event, event->windowID);
 if (vptr == NULL)
    return;
 
+if (vptr->vid_flags & SIM_VID_WINDOW_INPUT) {
+    vid_input_key (vptr, event);
+    return;
+    }
 if (vptr->vid_mouse_captured) {
     static const Uint8 *KeyStates = NULL;
     static int numkeys;
@@ -1508,6 +1667,10 @@ VID_DISPLAY *vptr = vid_get_event_window ((SDL_Event *)event, event->windowID);
 if (vptr == NULL)
    return;
 
+if (vptr->vid_flags & SIM_VID_WINDOW_INPUT) {
+    vid_input_mouse (vptr, event->xrel, event->yrel, event->state);
+    return;
+    }
 if ((!vptr->vid_mouse_captured) && (vptr->vid_flags & SIM_VID_INPUTCAPTURED))
     return;
 
@@ -1583,6 +1746,10 @@ VID_DISPLAY *vptr = vid_get_event_window ((SDL_Event *)event, event->windowID);
 if (vptr == NULL)
    return;
 
+if (vptr->vid_flags & SIM_VID_WINDOW_INPUT) {
+    vid_input_mouse (vptr, 0, 0, SDL_GetMouseState (NULL, NULL));
+    return;
+    }
 if ((!vptr->vid_mouse_captured) && (vptr->vid_flags & SIM_VID_INPUTCAPTURED)) {
     if ((event->state == SDL_PRESSED) &&
         (event->button == SDL_BUTTON_LEFT)) {               /* left click and cursor not captured? */
@@ -1654,6 +1821,13 @@ while (SDL_PushEvent (&user_event) < 0)
 #endif
 }
 
+void vid_set_display_aspect (VID_DISPLAY *vptr, int32 w, int32 h)
+{
+vptr->vid_aspect_w = w;
+vptr->vid_aspect_h = h;
+vid_set_window_size (vptr, w, h);
+}
+
 void vid_render_set_logical_size (VID_DISPLAY *vptr, int32 w, int32 h)
 {
 SDL_Event user_event;
@@ -1717,16 +1891,18 @@ static void vid_stretch(VID_DISPLAY *vptr, SDL_Rect *r)
    the buffer and the window have the same sizes, but if the window is
    resized, or fullscreen is in effect, they are not. */
 int w, h;
+int bw = vptr->vid_aspect_w ? vptr->vid_aspect_w : vptr->vid_width;
+int bh = vptr->vid_aspect_h ? vptr->vid_aspect_h : vptr->vid_height;
 SDL_GetRendererOutputSize(vptr->vid_renderer, &w, &h);
-if ((double)h / vptr->vid_height < (double)w / vptr->vid_width) {
-    r->w = vptr->vid_width * h / vptr->vid_height;
+if ((double)h / bh < (double)w / bw) {
+    r->w = bw * h / bh;
     r->h = h;
     r->x = (w - r->w) / 2;
     r->y = 0;
     }
 else {
     r->w = w;
-    r->h = vptr->vid_height * w / vptr->vid_width;
+    r->h = bh * w / bw;
     r->x = 0;
     r->y = (h - r->h) / 2;
     }
@@ -1853,7 +2029,15 @@ if (vptr->vid_flags & SIM_VID_RESIZABLE) {
 }
 #endif
 
-SDL_StopTextInput ();
+{                                                       /* typed characters are only needed by SIM_VID_WINDOW_INPUT windows */
+VID_DISPLAY *v;
+
+for (v = &vid_first; (v != NULL) && !(v->vid_active_window && (v->vid_flags & SIM_VID_WINDOW_INPUT)); v = v->next) ;
+if (v != NULL)
+    SDL_StartTextInput ();
+else
+    SDL_StopTextInput ();
+}
 
 vptr->vid_windowID = SDL_GetWindowID (vptr->vid_window);
 
@@ -2076,6 +2260,10 @@ while (vid_active) {
             case SDL_KEYDOWN:
             case SDL_KEYUP:
                 vid_key (&event.key);
+                break;
+
+            case SDL_TEXTINPUT:
+                vid_input_text (&event.text);
                 break;
 
             case SDL_MOUSEBUTTONDOWN:
@@ -2604,6 +2792,7 @@ return _show_stat;
 static t_stat _vid_screenshot (VID_DISPLAY *vptr, const char *filename)
 {
 int stat;
+int w = vptr->vid_width, h = vptr->vid_height;
 char *fullname = NULL;
 
 if (!vid_active) {
@@ -2614,8 +2803,18 @@ fullname = (char *)malloc (strlen(filename) + 5);
 if (!fullname)
     return SCPE_MEM;
 if (1) {
-    SDL_Surface *sshot = sim_end ? SDL_CreateRGBSurface(0, vptr->vid_width, vptr->vid_height, 32, 0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000) :
-                                   SDL_CreateRGBSurface(0, vptr->vid_width, vptr->vid_height, 32, 0x0000ff00, 0x000ff000, 0xff000000, 0x000000ff) ;
+    SDL_Surface *sshot;
+
+    if (vptr->vid_aspect_w) {                           /* non-square dots: the picture as the window shows it */
+        SDL_Rect r;
+
+        SDL_GetRendererOutputSize (vptr->vid_renderer, &w, &h);
+        vid_stretch (vptr, &r);                         /* the last frame is gone after it was presented */
+        SDL_RenderClear (vptr->vid_renderer);
+        SDL_RenderCopy (vptr->vid_renderer, vptr->vid_texture, NULL, &r);
+        }
+    sshot = sim_end ? SDL_CreateRGBSurface(0, w, h, 32, 0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000) :
+                      SDL_CreateRGBSurface(0, w, h, 32, 0x0000ff00, 0x000ff000, 0xff000000, 0x000000ff) ;
     if (!sshot)
         return SCPE_MEM;
     if (SDL_RenderReadPixels(vptr->vid_renderer, NULL, SDL_PIXELFORMAT_ARGB8888, sshot->pixels, sshot->pitch) != 0) {
@@ -2951,6 +3150,16 @@ return;
 const char *vid_key_name (uint32 key)
 {
 return "";
+}
+
+void vid_set_display_aspect (VID_DISPLAY *vptr, int32 w, int32 h)
+{
+return;
+}
+
+t_stat vid_poll_input_window (VID_DISPLAY *vptr, SIM_WINDOW_INPUT *ev)
+{
+return SCPE_EOF;
 }
 
 #endif /* defined(USE_SIM_VIDEO) */
