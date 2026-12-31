@@ -1,4 +1,4 @@
-/* open-simh-extended/PDP11/pdp11_kms.c  v4
+/* open-simh-extended/PDP11/pdp11_kms.c  v5
 
    pdp11_kms.c: KMS11 synchronous communications processor simulator
 
@@ -23,6 +23,10 @@
 
    kms          KMS11 synchronous communications processor (Unibus)
 
+   31-Dec-26    Ulli    DMS11-DA: a status that arrives between the selection of the
+                        receiver status register and its reading is not cleared by
+                        this reading.  DEC's HDLC firmware (KMS11-HDLC V2.0) missed
+                        the end of a frame now and then, and lost the next one
    31-Dec-26    Ulli    USYNR/T: when TEOM or TSOM goes off just before the end of
                         a flag, one more flag is sent instead of an underrun; DEC's
                         X.25 firmware (KMS11-X.25 V2.0) lost a frame now and then.
@@ -290,6 +294,7 @@ typedef struct {                                        /* USYNR/T */
     uint8       tdb, tctl, sync, mode, len;             /* registers 2, 3, 4, 5, 7 */
     uint8       rdb, rsr;                               /* registers 0, 1 */
     uint8       rda, rsa, ract, tbmt, tact;             /* signals */
+    uint8       rnew;                                   /* status came since the register was selected */
     uint8       sfr;                                    /* sync or flag received: clocks left */
     uint8       tena, rena;                             /* enables */
     uint8       tso;                                    /* serial output */
@@ -789,6 +794,7 @@ if (u->rda)
     status |= RX_ROR;
 u->rdb = (uint8) data;
 u->rsr = (uint8) status;
+u->rnew = 1;
 u->rda = u->ract = 1;
 if ((status & (RX_REOM | RX_RABT | RX_ROR)) ||
     (!BOP (u) && ISVRC (ERRSEL (u)) && (status & RX_ERR)))
@@ -1599,8 +1605,16 @@ int32 i, d = 0;
 
 switch (reg) {
     case 010:                                           /* register of the selected chip */
-        if (!(k->dsel & D12_WRITE))
+        if (!(k->dsel & D12_WRITE)) {
+            uint8 sts = u->rsr, rsa = u->rsa;
+
             d = u_read (u, k->dsel >> 5);
+            if (((k->dsel >> 5) == 1) && u->rnew) {     /* arrived during the read pulse, which */
+                u->rsr = sts;                           /* begins with the selection: it stays */
+                u->rsa = rsa;
+                }
+            u->rnew = 0;
+            }
         break;
     case 011:
         d = k->dline;
@@ -1683,6 +1697,8 @@ switch (reg) {
         break;
     case 012:
         k->dsel = (uint8) (d & 0360);
+        if (!(d & D12_WRITE))                           /* DPENA goes on until register 10 is read */
+            u->rnew = 0;
         if (d & D12_RESET) {
             u_reset (u);
             u->tena = u->rena = 0;
