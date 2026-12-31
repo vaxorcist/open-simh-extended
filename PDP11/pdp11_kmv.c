@@ -33,7 +33,8 @@
 
    The ROM holds the root firmware: initialization, loading and starting,
    self-test, and tests for the host's diagnostics.  DEC's is not here; the
-   one in pdp11_kmv_rom.mac is new code with the documented functions.
+   one in pdp11_kmv_rom.mac is new code with the documented functions and
+   the kernel routines that DEC's application firmware calls.
 
    Sources
 
