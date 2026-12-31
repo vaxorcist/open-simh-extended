@@ -109,7 +109,8 @@ DEC's ROM image was not to be found. The ROM here is new PDP-11 code. It has
 
 The kernel was a surprise: no manual mentions it. The firmware in DEC's functional
 diagnostic (HDLC and SDLC framing) calls 28 subroutines in the ROM at fixed addresses, from
-172044 (`$LDBGT`) to 174042 (`$CKINT`). The firmware of UWDRV and UWX25 calls the same ones and five more. It is a small version of the communications
+172044 (`$LDBGT`) to 174042 (`$CKINT`). The firmware of UWDRV and UWX25 calls
+most of them and five more. It is a small version of the communications
 executive of DECnet-RSX: processes (LLC, DLC, DDM), control blocks with a function code,
 buffer pools, a work queue, short and long timers. What each routine has to do was worked
 out from the calls, the tables of the firmware and the names in the listing. The code is new.
