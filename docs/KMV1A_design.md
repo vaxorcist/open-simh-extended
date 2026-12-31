@@ -57,7 +57,7 @@ Where the manuals disagree with DEC's firmware, the firmware was followed:
   traps, eight vectored interrupts. The board's time is counted in clocks of its 6.912 MHz
   oscillator, and timer, bit clock and instructions share it.
 - **7201**, bit by bit: HDLC/SDLC (flags, inserted zeros, abort, address search, residue
-  codes, CRC), monosync and bisync (CRC-16, CRC-CCITT), asynchronous (5 to 8 bits, parity,
+  codes, CRC), monosync and bisync (CRC-16, CRC-CCITT; the network link only tested with monosync), asynchronous (5 to 8 bits, parity,
   break, x1 to x64), three character FIFO with overrun, latched external/status, vectors,
   priorities, in-service logic. Channel B has only its modem signals, as on the board.
 - **8254**: modes 0, 2 and 3 (others count like mode 0), BCD, latch and read back.
@@ -65,7 +65,6 @@ Where the manuals disagree with DEC's firmware, the firmware was followed:
 - **Clock of the line**: the modem's (`SPEED`), or the board's (SCM bit, loopback connector).
 - **Between simulators**: HDLC frames as packets with CRC, without flags; byte protocols and
   asynchronous characters as bytes. The frame format is that of the KMS11, DUP11 and DPV11.
-
 - **Idle line with byte protocols**: the sender puts 8 sync characters on the network and stops; the
   receiver goes on with them by itself. A pause after fewer than 8 stops the receive clock, for the last
   character can be data with the same code. (The first version went on after one; if the network was
