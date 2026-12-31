@@ -267,6 +267,7 @@ typedef struct {
     int32       wtbit;
     int32       wtn;                                    /* bytes in the buffer */
     int32       wtsyn;                                  /* sync characters in sequence */
+    int32       wrsyn;                                  /* received sync characters in sequence */
     uint8       wtsnd;                                  /* the buffer waits for the network */
     /* wire, receiver */
     int32       wrst, wrp, wrn;                         /* state; frame: position, length */
@@ -1352,7 +1353,8 @@ if (SDLC (ch)) {                                        /* wrst: 0 flags, 2 data
     return bit;
     }
 if (k->wrbit == 0) {                                    /* wrst: 0 idle, 1 syncs, 2 data, */
-    c = (lp->conn && on && (k->wrst != 1)) ? tmxr_getc_ln (lp) : 0; /* 3 pause, 4 marks */
+                                                        /* 3 pause, 4 marks, 5 idle with syncs */
+    c = (lp->conn && on && (k->wrst != 1)) ? tmxr_getc_ln (lp) : 0;
     if (c)
         k->busy = KMV_LAZY;
     c = (c & TMXR_VALID) ? (c & 0377) : -1;
@@ -1377,25 +1379,30 @@ if (k->wrbit == 0) {                                    /* wrst: 0 idle, 1 syncs
             else {
                 k->wrsh = k->wrlast = k->wrb[0];
                 k->wrst = 2;
+                k->wrsyn = 0;
                 }
             break;
         case 2:
             k->wrtim = kmv_polls;
         case 3:
+        case 5:
             if (c >= 0) {
                 k->wrlast = (uint8) c;
+                k->wrsyn = (c == ch->cr[7]) ? k->wrsyn + 1 : 0;
                 k->wrsh = c;
                 k->wrst = 2;
                 break;
                 }
-            if (k->wrlast == ch->cr[7]) {               /* the sender goes on with these */
+            if (k->wrst != 5) {
+                k->wrst = 3;                            /* the network may be late: no clock. */
+                if ((kmv_polls - k->wrtim) < 20)        /* also after a sync character, which */
+                    return -1;                          /* can be data */
+                }
+            if (lp->conn && (k->wrsyn >= KMV_NSYNC)) {  /* the sender goes on with these */
                 k->wrsh = k->wrlast;
-                k->wrst = 2;
+                k->wrst = 5;
                 break;
                 }
-            k->wrst = 3;
-            if ((kmv_polls - k->wrtim) < 20)
-                return -1;
             k->wrsh = 0377;
             k->wrst = 4;
             k->wrn = 4;
