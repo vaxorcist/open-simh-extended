@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-# notes/tests/set_all_disabled/check.py  v1
+# notes/tests/set_all_disabled/check.py  v2 (v2: SHOW ENABLED lists the enabled units)
 # Checks SET ALL DISABLED and SHOW ENABLED on every simulator of a BIN directory.
 # usage: check.py <BIN directory> [simulator ...]
 # Per simulator it prints the devices that stay enabled, the messages, and
-#   - whether SHOW ENABLED equals SHOW -E DEVICES,
+#   - whether SHOW ENABLED lists the same devices as SHOW -E DEVICES,
+#   - whether, with only unit 0 of a disk or tape device enabled, SHOW ENABLED names that unit and no other,
 #   - whether a console device that was enabled before is still enabled (also with -F),
 #   - whether each device that was switched off can be enabled again.
 import os, re, subprocess, sys, tempfile
@@ -39,8 +40,8 @@ for s in sys.argv[2:] or sorted(os.listdir(path)):
     before, after = devs(between(o, '@0', '@1')), devs(between(o, '@2', '@3'))
     force = devs(between(o, '@5', '@6'))
     msgs = [l for l in between(o, '@1', '@2').split('\n') if l.strip()]
-    bad = []
-    if between(o, '@2', '@3').strip() != between(o, '@3', '@4').strip(): bad.append('SHOW ENABLED differs from SHOW -E DEVICES')
+    bad, one = [], []
+    if after != devs(between(o, '@3', '@4')): bad.append('SHOW ENABLED lists other devices than SHOW -E DEVICES')
     lost = [d for d in before if d not in force or d not in after]
     con = [d for d in lost if d in CONSOLE]
     if con: bad.append('console-like names off: ' + ' '.join(con))
@@ -54,7 +55,17 @@ for s in sys.argv[2:] or sorted(os.listdir(path)):
     again = devs(between(o, '@7', '@8'))
     fail = [d for d in lost if d not in again]
     if fail: bad.append('not enabled again: ' + ' '.join(fail))
+    # one unit of a device with several units: SHOW ENABLED must name it, and only it
+    for d in [x for x in ('RQ', 'RP', 'RL', 'RK', 'TU', 'TQ', 'HK') if x in lost]:
+        rc, o = run(sim, cm[:3 if 'XBI' in before else 2 if 'UBA' in lost else 1] +
+                    ['set %s enabled' % d, 'set %s0 enabled' % d, 'echo @9', 'show enabled', 'echo @10'])
+        t = between(o, '@9', '@10')
+        units = re.findall(r'^ +(%s\d+) ' % d, t, re.M)
+        if units != [d + '0'] or not re.search(r'^%s .*1 of \d+ units enabled' % d, t, re.M):
+            bad.append('%s: units shown: %s' % (d, ' '.join(units) or 'none'))
+        else: one.append(d)
     print('%-18s left: %s' % (s, ' '.join(after)))
     if force != after: print('   with -F left: ' + ' '.join(force))
+    print('   single unit named: ' + ' '.join(one))
     for m in msgs: print('   msg: ' + m[:150])
     for b in bad: print('   ** ' + b)
