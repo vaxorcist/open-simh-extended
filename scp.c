@@ -23,6 +23,9 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   31-Dec-26    Ulli    SHOW ENABLED also shows the enabled units of each device
+                        (RQ0, ...); with some units disabled, SHOW ENABLED and
+                        SHOW -E DEVICES tell how many of them are enabled
    30-Dec-26    Ulli    Added SET ALL DISABLED (every device and unit that can be
                         disabled, except the console) and SHOW ENABLED (the
                         enabled devices only, as SHOW -E DEVICES)
@@ -1701,7 +1704,7 @@ static const char simh_help2[] =
       "+sh{ow} con{figuration}      show configuration\n"
       "+sh{ow} cons{ole} {arg}      show console options\n"
       "+sh{ow} {-ei} dev{ices}      show devices\n"
-      "+sh{ow} en{abled}            show enabled devices only (same as show -e dev)\n"
+      "+sh{ow} en{abled}            show enabled devices and their enabled units\n"
       "+sh{ow} fea{tures}           show system devices with descriptions\n"
       "+sh{ow} m{odifiers}          show modifiers for all devices\n"
       "+sh{ow} s{how}               show SHOW commands for all devices\n"
@@ -1790,7 +1793,8 @@ static const char simh_help2[] =
       "++SET <unit> DISABLED\n\n"
       " When a unit is disabled, it will not be displayed by SHOW DEVICE.\n\n"
       " SET ALL DISABLED disables all devices and units that can be disabled, except\n"
-      " the console, and SHOW ENABLED shows what is left (see HELP SET ALL).\n\n"
+      " the console, and SHOW ENABLED shows the devices and units that are left (see\n"
+      " HELP SET ALL).\n\n"
 #define HLP_ASSIGN      "*Commands Logical_Names"
 #define HLP_DEASSIGN    "*Commands Logical_Names"
       "2Logical Names\n"
@@ -2834,7 +2838,7 @@ static SHTAB show_glob_tab[] = {
     { "ON",             &show_on,                  -1, HLP_SHOW_ON },
     { "DO",             &show_do,                   0, HLP_SHOW_DO },
     { "RUNLIMIT",       &show_runlimit,             0, HLP_SHOW_RUNLIMIT },
-    { "ENABLED",        &show_enabled,              1, HLP_SHOW_ENABLED },  /* after ETHERNET: SHOW E */
+    { "ENABLED",        &show_enabled,              0, HLP_SHOW_ENABLED },  /* after ETHERNET: SHOW E */
     { NULL,             NULL,                       0 }
     };
 
@@ -6755,7 +6759,10 @@ else {
         }
     else if ((ucnt > 1) || (udbl > 0)) {
         fprint_sep (st, &toks);
-        fprintf (st, "%d units\n", ucnt + udbl);
+        if ((udbl > 0) && (sim_switches & SWMASK ('E')))/* enabled only? */
+            fprintf (st, "%d of %d units enabled\n", ucnt, ucnt + udbl);
+        else
+            fprintf (st, "%d units\n", ucnt + udbl);
         }
     else
         if ((flag != 2) || !dptr->description || toks)
@@ -7274,7 +7281,11 @@ dev_name_len = unit_name_len = 0;
 return SCPE_OK;
 }
 
-/* SHOW ENABLED: the same as SHOW -E DEVICES, the enabled devices only */
+/* SHOW ENABLED: the enabled devices, each with its enabled units
+
+   SHOW -E DEVICES shows the same devices with one line each.  The command
+   table passes flag = 0, so that show_device lists the units, too; units that
+   are disabled are left out. */
 
 t_stat show_enabled (FILE *st, DEVICE *dnotused, UNIT *unotused, int32 flag, CONST char *cptr)
 {
