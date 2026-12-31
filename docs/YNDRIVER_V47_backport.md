@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/YNDRIVER_V47_backport.md  v2, 2026-12-30 (v2: corrected driver for VMS V5) -->
+<!-- open-simh-extended/docs/YNDRIVER_V47_backport.md  v3, 2026-12-31 (v3: the programs also handle YODRIVER, see YODRIVER_V47_backport.md; v2: corrected driver for VMS V5) -->
 # YNDRIVER (KMS11-HDLC) for VMS V4.7
 
 DEC's KMS11-HDLC V2.0 needs VMS V5.0 or later. Ulli asked on 2026-12-30 for a backport of

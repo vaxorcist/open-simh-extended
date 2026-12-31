@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/KMS11_design.md  v4, 2026-12-30 (v4: DMS11-DA by its option description; v3: YNDRIVER for VMS V4.7; v2: DEC's KMS11-HDLC V2.0 runs) -->
+<!-- open-simh-extended/docs/KMS11_design.md  v5, 2026-12-31 (v5: DEC's KMS11-X.25 V2.0; flag after TEOM; modem on while attached; v4: DMS11-DA by its option description; v3: YNDRIVER for VMS V4.7; v2: DEC's KMS11-HDLC V2.0 runs) -->
 # KMS11: design and state
 
 `PDP11/pdp11_kms.c`, device `KMS`, branch `kms11`, patch 56. PDP-11 (Unibus),
@@ -98,8 +98,9 @@ sent to the network. The CRC-32 of the DMS11-D is not simulated; the KMS11 has t
   time stay in the simulator, and the receiver gets some before data after a pause.
   These are the formats of the DUP11 and DPV11 simulators; a connection to
   them has not been tested.
-- **Modem signals**: data set ready and carrier are on while the line is connected,
-  clear to send follows request to send. RING is only simulated for the test
+- **Modem signals**: an attached line has a modem that is switched on, with clock and data
+  set ready; the carrier is on while the line is connected, clear to send follows
+  request to send. RING is only simulated for the test
   connector.
 - **PDP-11 interrupt**: that simulator has no BR5 bit left. PCL and KMS share one; the
   acknowledge routine asks the PCL11-B first.
@@ -127,6 +128,13 @@ The manuals leave these open or have them wrong:
 - USYNR/T: TBMT goes off when TSOM, TEOM or TABORT is written, too, until the chip has
   taken it. The firmware removes TEOM as soon as TBMT is on again. A closing flag always
   follows the CRC, even if TEOM is off by then.
+- USYNR/T: after TEOM has gone off there is one character time to load the first
+  character; until then another flag is sent. The X.25 firmware clears TEOM and loads the
+  character 3 microinstructions later. If the end of a flag lies between, the model sent an
+  abort until v3, and the frame was lost: about one frame in 260, enough to
+  make the installation test of KMS11-X.25 fail now and then. The data sheet does not
+  describe this case; the rule comes from the DPV11 manual (underrun: buffer not
+  serviced for more than one character time, and not with TEOM).
 - DMS11-DA register 11: the firmware writes the line number to bits 6-4 and to bits 2-0.
 - DM11-BA: at KMC11 address + 10, as simulated. The firmware reads and writes it
   with NPRs and scans the lines itself; it uses no DM11-BA interrupt.
@@ -146,6 +154,8 @@ The manuals leave these open or have them wrong:
 | DEC's KMS11-HDLC V2.0, VMS V5.5-2, vax780: installation test YN$IVP, 8 lines | "tested successfully" |
 | Same, firmware KMUX.TSK with modem control: line 0 to line 1 over TCP | frames arrive in both directions |
 | Same between two VAX-11/780s over TCP | frames arrive in both directions |
+| DEC's KMS11-X.25 V2.0, VMS V5.5-2, vax780: YO$IVP, 8 lines, 7 runs | "tested successfully" |
+| KMS11-X.25 between VMS V4.7 and V5.5-2 over TCP | frames arrive in both directions |
 
 CZKCA 65 and CZKCC 132 let the microcode force a power failure of the computer (AC LO);
 that bit does nothing in the simulator. CZKCC 63 has the KMC11 write into
@@ -207,7 +217,13 @@ The old version ;1 stays. Load the driver after the next boot.
 The driver has more errors, found when it was read for the backport: see
 YNDRIVER_V47_backport.md, section 2. That document also describes the driver for VMS V4.7.
 
-## 7. Open
+## 7. DEC's KMS11-X.25 V2.0 for VMS V5
+
+Driver YODRIVER (devices YOA0 to YOA7), firmware `X25.TSK` (LAPB in the KMS11), test program
+YO$TEST. Requirements and vector as for the HDLC kit. Use, errors in the driver and
+the version for VMS V4.7: YODRIVER_V47_backport.md.
+
+## 8. Open
 
 - DEC's diagnostics for the DMS11 (YM-Z136D-10 and -20; BCRAD and BCRBD for AUTODIN): not found.
 - I-frames with the UNIX microcode.

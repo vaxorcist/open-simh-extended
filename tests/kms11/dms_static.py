@@ -1,4 +1,4 @@
-# open-simh-extended/tests/kms11/dms_static.py  v1, 2026-12-30
+# open-simh-extended/tests/kms11/dms_static.py  v2, 2026-12-31 (v2: next frame after TEOM at every position in the flag)
 # Static test of the DMS11-DA line unit of the simulated KMS11-B, by the option
 # description YM-C061C-00 and the COM 5025 data sheet in it.  It works like DEC's
 # static diagnostic as that manual describes it (which was not available): single
@@ -97,4 +97,20 @@ for ln, k, what in ((0o24, 3, 'extended address'), (0o34, 4, 'extended address a
     want = h[:k]
     for x in h[k:]: want += [x & 15, x >> 4]
     ck('%s: %d header bytes of 8 bits, then 4 bits' % (what, k), [c[0] for c in chars(r, n)], want)
+# --- next frame after flags for TEOM: TEOM off, the first character one bit time later, at
+#     every position within the flag; the end of the flag may lie between the two
+def second(pos, late):
+    t = T(*SET); en = 0o21; n = 0; t.wr(0o11, 0o60); t.wr(0o12, 1); t.wr(0o14, 6 << 5 | en); t.chip(3, 1)
+    def clock(k, what):
+        nonlocal n
+        for _ in range(k):
+            n += 1; t.wr(0o14, 7 << 5 | en); t.wr(0o14, 6 << 5 | en)
+            t.rd(0o13, (what, n)); t.get(1, ('st', n)); t.get(0, ('d', n))
+    clock(4, 'a'); t.chip(3, 0); t.chip(2, 1); clock(8, 'a'); t.chip(2, 0o57); clock(8, 'a'); t.chip(3, 2)
+    clock(8 + 16 + 8 + 8 + pos, 'a')                    # rest of the frame, CRC, flags
+    t.chip(3, 0); clock(late, 'b'); t.chip(2, 1); clock(8, 'b'); t.chip(2, 0o143); clock(8, 'b'); t.chip(3, 2); clock(60, 'b')
+    r = t.run()
+    return [r['d', i] for i in range(1, n+1) if r.get(('b', i), 0) & 1], any(r.get(('b', i), 0) & 0o200 for i in range(1, n+1))
+ck('TEOM off, first character 1 bit time later, all 8 positions', [second(p, 1) for p in range(8)], [([1, 0o143], False)] * 8)
+ck('TEOM off, first character 17 bit times later: abort, frame lost', [second(p, 17)[0] for p in range(8)], [[]] * 8)
 print('all passed' if not bad else '%d FAILED' % bad); sys.exit(bad != 0)

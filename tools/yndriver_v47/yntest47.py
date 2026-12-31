@@ -1,5 +1,5 @@
-# open-simh-extended/tools/yndriver_v47/yntest47.py  v1 (2026-12-30)
-# DEC's test program YN$TEST.EXE (KMS11-HDLC V2.0) for VMS V4.7: the image
+# open-simh-extended/tools/yndriver_v47/yntest47.py  v2 (2026-12-31; v2: also for YO$TEST.EXE of KMS11-X.25 V2.0)
+# DEC's test programs YN$TEST.EXE and YO$TEST.EXE (KMS11-HDLC, -X.25 V2.0) for VMS V4.7: the image
 # asks for LIBRTL 1.14 (VMS V5) or later; V4.7 has 1.13.  It calls only two
 # routines of LIBRTL, at offsets 410 and 530, which V4.7 has as well, so the
 # minor identification in its global image section descriptor is lowered.
