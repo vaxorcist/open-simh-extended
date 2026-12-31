@@ -272,6 +272,7 @@ typedef struct {
     uint32      wrsh;
     int32       wrbit, wrones;
     uint32      wrtim;
+    uint8       wrlast;                                 /* byte protocols: last character */
     uint8       wtb[KMV_FRAME];
     uint8       wrb[KMV_FRAME];
     } KMV;
@@ -1074,7 +1075,6 @@ if (r) {
 switch ((d >> 6) & 3) {                                 /* CRC control */
     case 1:
         c->rcrc = SDLC (c) ? 0xFFFF : 0;
-        c->rpv = 0;
         break;
     case 2:
         c->tcrc = SDLC (c) ? 0xFFFF : 0;
@@ -1165,8 +1165,9 @@ switch (reg & 6) {
 
    Bit protocols: a frame goes as a packet with its CRC, without flags and
    inserted zeros.  Byte protocols: the bytes; of sync characters sent to fill
-   the time only the first few go to the network, and the receiver finds some
-   before data that comes after a pause.  Asynchronous: the characters. */
+   the time only the first few go to the network; the receiver finds the others
+   after those, and some before data that comes after a pause.  Asynchronous:
+   the characters. */
 
 static void wire_show (KMV *k, const char *what, const uint8 *b, int32 n)
 {
@@ -1373,7 +1374,7 @@ if (k->wrbit == 0) {                                    /* wrst: 0 idle, 1 syncs
             if (k->wrn-- > 0)
                 k->wrsh = ch->cr[7];
             else {
-                k->wrsh = k->wrb[0];
+                k->wrsh = k->wrlast = k->wrb[0];
                 k->wrst = 2;
                 }
             break;
@@ -1381,7 +1382,13 @@ if (k->wrbit == 0) {                                    /* wrst: 0 idle, 1 syncs
             k->wrtim = kmv_polls;
         case 3:
             if (c >= 0) {
+                k->wrlast = (uint8) c;
                 k->wrsh = c;
+                k->wrst = 2;
+                break;
+                }
+            if (k->wrlast == ch->cr[7]) {               /* the sender goes on with these */
+                k->wrsh = k->wrlast;
                 k->wrst = 2;
                 break;
                 }

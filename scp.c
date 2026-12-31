@@ -23,6 +23,8 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   31-Dec-26    Ulli    SET <dev> DISABLED: a device's internal units (they are disabled
+                        units) may be active, it only must not have attached or busy ones
    31-Dec-26    Ulli    SHOW ENABLED also shows the enabled units of each device
                         (RQ0, ...); with some units disabled, SHOW ENABLED and
                         SHOW -E DEVICES tell how many of them are enabled
@@ -6281,13 +6283,16 @@ else {
         return SCPE_OK;
     for (i = 0; i < dptr->numunits; i++) {              /* check units */
         up = (dptr->units) + i;                         /* att or active? */
-        if ((up->flags & UNIT_ATT) || sim_is_active (up)) {
+        if ((up->flags & UNIT_ATT) ||                   /* (disabled units: the device's own, they don't count) */
+            (sim_is_active (up) && !(up->flags & UNIT_DIS))) {
             if ((sim_switches & SWMASK ('F')) == 0)     /* no forced disable? */
                 return sim_messagef (SCPE_NOFNC, "%s has attached or busy units\n", sim_dname (dptr));                  /* can't do it */
             sim_cancel (up);
             (void)scp_detach_unit (dptr, up);
             }
         }
+    for (i = 0; i < dptr->numunits; i++)                /* stop what is still active */
+        sim_cancel ((dptr->units) + i);
     dptr->flags = dptr->flags | DEV_DIS;                /* disable */
     }
 if (dptr->reset)                                        /* reset device */
