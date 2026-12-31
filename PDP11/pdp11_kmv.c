@@ -65,6 +65,27 @@
    The simulator runs as many as fit the time that passes for the host's CPU,
    or a number for each instruction of the CPU (SET KMV RATE).
 
+   Drivers wait for the board with loops that read a register a number of
+   times (DEC's UWDRIVER for VMS: 100 times).  On a simulated CPU, that is
+   many times faster than the real one, these are over too early.  But on a
+   real Q-bus each access takes its time, however fast the CPU, and the board
+   goes on meanwhile.  So does this one: it runs KMV_QBCYC clocks for each
+   access and gives them back afterwards, up to a limit: loading firmware takes
+   hundreds of thousands of accesses.
+
+   After the start of the firmware UWDRIVER sends its first request without
+   asking whether the firmware is ready.  DEC's needs more than 20 ms to set up
+   its buffers, and a request before it has enabled the interrupt is lost.  So
+   the first write after the start also gives the firmware the time to do
+   that, at most KMV_START.
+
+   Programs also rely on the time between two of their own requests: DEC's
+   installation test of UWDRIVER configures the line and sends data at once,
+   which the firmware refuses while it is still configuring.  Therefore the
+   board runs for KMV_BOOST instructions after each access at least as fast,
+   compared to the CPU, as with a CPU of 1 MIPS.  It waits afterwards until
+   the time has caught up.
+
    Lines
 
    Between simulators a line carries what those of the KMS11, DUP11 and DPV11
@@ -104,12 +125,19 @@ extern int32 tmxr_poll;
 #define KMV_DEFSPD      56000
 #define KMV_RUNUS       10                              /* microseconds between runs at real speed */
 #define KMV_CPUWAIT     20                              /* CPU instructions between runs */
+#define KMV_QBCYC       14                              /* clocks for a register access of the host: 2 us */
+#define KMV_START       (KMV_CLK / 1000 * 50)           /* longest start of firmware: 50 ms */
+#define KMV_AHEAD       69120                           /* it gives back 10 ms at most */
+#define KMV_HOST        7                               /* clocks for an instruction of a host at 1 MIPS */
+#define KMV_BOOST       10000                           /* instructions after an access with that speed */
+#define KMV_BAHEAD      (KMV_CLK / 5)                   /* that far ahead at most: 200 ms */
 #define KMV_LAZY        20000                           /* runs without activity until it slows down */
 #define KMV_NEVER       0x7FFFFFFFFFFFFFFFLL
 
 /* BSEL1 */
 
 #define B1_MCLR         0100
+#define B1_RUN          0200
 
 /* DCT11 addresses */
 
@@ -268,6 +296,8 @@ typedef struct {
     int32       wtn;                                    /* bytes in the buffer */
     int32       wtsyn;                                  /* sync characters in sequence */
     int32       wrsyn;                                  /* received sync characters in sequence */
+    int32       boost;                                  /* instructions left at the speed of a slow host */
+    t_bool      start;                                  /* firmware started, interrupt not enabled yet */
     uint8       wtsnd;                                  /* the buffer waits for the network */
     /* wire, receiver */
     int32       wrst, wrp, wrn;                         /* state; frame: position, length */
@@ -283,7 +313,8 @@ static KMV kmv_ctl[KMV_MAX];
 static int32 kmv_num = 1;                               /* number of KMV1As */
 static int32 kmv_rate = 0;                              /* clocks per CPU instruction, 0: real speed */
 static int32 kmv_dip = 1;                               /* self-test: index in kmv_tests */
-static double kmv_part[KMV_MAX];                        /* clocks left */
+static double kmv_part[KMV_MAX];                        /* clocks left; less than 0: ahead */
+static t_bool kmv_running = FALSE;                      /* a DCT11 is executing */
 static int32 kmv_speed[KMV_MAX];                        /* the modem's clock, bits/s */
 static uint8 kmv_plug[KMV_MAX];                         /* loopback connector */
 static uint32 kmv_polls = 0;
@@ -2296,6 +2327,7 @@ kmv_next (k);
 
 static void kmv_run (KMV *k, t_int64 until)
 {
+kmv_running = TRUE;
 while (k->clk < until) {
     if (k->clk >= k->next)
         kmv_events (k);
@@ -2328,6 +2360,7 @@ while (k->clk < until) {
         k->notrace = 0;
         }
     }
+kmv_running = FALSE;
 }
 
 /* Service: run the DCT11 for some time.  While nothing happens it is a
@@ -2356,6 +2389,20 @@ else {                                                  /* real speed */
     if (n > KMV_CLK / 1000)
         n = KMV_CLK / 1000;
     }
+if ((k->boost > 0) && !kmv_rate && (k->busy > 0)) {
+    double m = (double) wait * KMV_HOST;
+
+    k->boost -= wait;
+    if ((m > n) && (kmv_part[u] > -KMV_BAHEAD)) {
+        t_int64 until = k->clk + (t_int64) m;
+
+        kmv_run (k, until);
+        kmv_part[u] += n - m - (double) (k->clk - until);
+        n = 0.0;
+        }
+    }
+else if (kmv_part[u] < -1000.0)                         /* catching up: wait a quarter of it */
+    n *= 4;
 n += kmv_part[u];                                       /* what the last instruction took too much */
 if (n >= 1.0) {
     t_int64 until = k->clk + (t_int64) n;
@@ -2399,12 +2446,26 @@ kmv_part[KNUM (k)] = 0.0;
 
 /* Q-bus registers */
 
+static void kmv_access (KMV *k)                         /* the time of an access by the host */
+{
+double *part = &kmv_part[KNUM (k)];
+
+if (kmv_rate || kmv_running)
+    return;
+k->boost = KMV_BOOST;
+kmv_run (k, k->clk + KMV_QBCYC);
+if (*part > -KMV_AHEAD)
+    *part -= KMV_QBCYC;
+}
+
 static t_stat kmv_rd (int32 *data, int32 PA, int32 access)
 {
 int32 u = ((PA - kmv_dib.ba) & IOPAGEMASK) / IOLN_KMV, reg = (PA >> 1) & 7;
 
 if ((u < 0) || (u >= kmv_num))
     return SCPE_NXM;
+if (access == READ)
+    kmv_access (&kmv_ctl[u]);
 *data = kmv_ctl[u].csr[reg];
 sim_debug (DBG_REG, &kmv_dev, "KMV%d: SEL%o read %06o\n", u, reg * 2, *data);
 return SCPE_OK;
@@ -2418,6 +2479,7 @@ KMV *k;
 if ((u < 0) || (u >= kmv_num))
     return SCPE_NXM;
 k = &kmv_ctl[u];
+kmv_access (k);
 sim_debug (DBG_REG, &kmv_dev, "KMV%d: %s%o written %06o\n", u, (access == WRITEB) ? "BSEL" : "SEL",
     (access == WRITEB) ? PA & 017 : reg * 2, data);
 if (access == WRITEB)
@@ -2431,8 +2493,18 @@ if ((access != WRITEB) || !(PA & 1)) {                  /* the low byte */
     if ((reg == 1) && (k->pc & PC_EC2))
         k->ff2 = k->idirty = 1;
     }
-if ((reg == 0) && ((access != WRITEB) || (PA & 1)) && (k->csr[0] & (B1_MCLR << 8)))
-    k->halt = 1;
+if (k->start && !kmv_rate && !kmv_running) {
+    t_int64 begin = k->clk;
+
+    k->start = 0;
+    while (!(k->pc & PC_EC0) && ((k->clk - begin) < KMV_START))
+        kmv_run (k, k->clk + KMV_CLK / 100000);
+    }
+if ((reg == 0) && ((access != WRITEB) || (PA & 1))) {
+    if (k->csr[0] & (B1_MCLR << 8))
+        k->halt = 1;
+    k->start = ((k->csr[0] & ((B1_RUN | B1_MCLR) << 8)) == (B1_RUN << 8)) && !(k->pc & PC_EC0);
+    }
 kmv_wake (k);
 return SCPE_OK;
 }
@@ -2745,7 +2817,12 @@ fprintf (st, "code, and that does the line protocol: HDLC, SDLC, X.25, BISYNC, D
 fprintf (st, "asynchronous.  The simulator executes that code; it has no protocol of its\n");
 fprintf (st, "own, so the device does nothing until a driver or program has loaded some.\n\n");
 fprintf (st, "The ROM is not DEC's: it is new code with the documented functions (master\n");
-fprintf (st, "clear, loading, starting, self-test, tests for DEC's diagnostics).\n\n");
+fprintf (st, "clear, loading, starting, self-test, tests for DEC's diagnostics), and the\n");
+fprintf (st, "kernel that DEC's firmware uses.  DEC's KMV1A driver kit (UWDRV) and X.25 link\n");
+fprintf (st, "level kit (UWX25) for VMS run with it.  UWDRIVER needs address 764400 (octal)\n");
+fprintf (st, "and vector 410, its defaults; on a VAX, where SIMH takes them in hexadecimal:\n\n");
+fprintf (st, "   SET KMV CSR=20000900\n");
+fprintf (st, "   SET KMV VECTOR=108\n\n");
 fprintf (st, "   SET KMV DEVICES=n          number of KMV1As, 1 to 4; unit n is the line\n");
 fprintf (st, "                              of number n\n");
 fprintf (st, "   SET KMV SELFTEST=OFF       no self-test (switches E13-8 on, E29-10 on)\n");
@@ -2765,8 +2842,9 @@ fprintf (st, "                              second (default 56000)\n");
 fprintf (st, "   SET KMVn LOOPBACK          loopback connector (H3255) instead of a modem\n");
 fprintf (st, "   SET KMVn NOLOOPBACK        no connector (default)\n\n");
 fprintf (st, "The DCT11 has the speed of the real one (6.912 MHz), and so have the timers\n");
-fprintf (st, "and the lines.  Programs that count instructions to wait for the board, like\n");
-fprintf (st, "DEC's diagnostics, may need a fixed relation to the CPU instead:\n\n");
+fprintf (st, "and the lines; shortly after an access by the CPU it can run ahead, because a\n");
+fprintf (st, "real CPU would have been slower.  Programs that count instructions to wait for\n");
+fprintf (st, "the board, like DEC's diagnostics, may need a fixed relation to the CPU:\n\n");
 fprintf (st, "   SET KMV RATE=REAL          real speed (default)\n");
 fprintf (st, "   SET KMV RATE=n             DCT11 clocks for each instruction of the CPU,\n");
 fprintf (st, "                              1 to 1000; about 20 is like a PDP-11/23\n\n");

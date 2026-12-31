@@ -1232,8 +1232,9 @@ RESTRT:	MOV	#STACK,SP
 ;
 ; DEC's firmware for the KMV11 calls subroutines in the ROM, at fixed
 ; addresses.  They are in no manual; what they have to do follows from the
-; way that the firmware of DEC's functional diagnostic (CVKMC) calls them,
-; and from the names in the listing of that program.  The code is new.
+; way that DEC's firmware calls them (that of the functional diagnostic CVKMC,
+; of the KMV1A driver kit for VMS and of the KMV1A X.25 link level kit), and
+; from the names in the listing of CVKMC.  The code is new.
 ;
 ; The firmware consists of processes: LLC, DLC (line protocol) and DDM (line
 ; driver).  Messages between them are control blocks with a function code; the
@@ -1243,14 +1244,24 @@ RESTRT:	MOV	#STACK,SP
 ;
 ; Control block
 ;
-;   0 link		 3 kind: 2 CCB, 4 RDB	 4 work: its process (here)
-;   6 line, 7 station	10 function, 11 modifier	12 status
-;  16 buffer address	20 its length		30 length of the data
+;   0 link		 3 kind: 2 CCB, 4 RDB; 200: see below
+;   6 line, 7 process	10 function, 11 modifier	12 status
+;  16 buffer address	20 its length
+;  26 and 30 the same for a second buffer; those of a fresh RDB are equal
+;
+; Where a message in the queue goes to (firmware can have a dispatcher of its
+; own, which looks at the same bits):
+;
+;   200 in byte 7: to the process whose number * 2 is in the rest of byte 7.
+;	The bit is cleared before the call, unless 200 is in byte 3, too:
+;	then the message comes from a process, not from a line
+;   otherwise 200 in byte 3: to the DDM of the line in byte 6
+;   none of them: to the DLC of that line
 ;
 ; Tables of the firmware
 ;
 ;   (200)	addresses of the process descriptors.  Descriptor: 0 dispatch
-;		table (by function), 6 flags (4: LLC), 10 data base of an LLC
+;		table (by function), 6 flags (1: DDM), 10 data base of an LLC
 ;   (202)	addresses of the line tables, by line number.  Line table: 0
 ;		flags (10: timer), 2 DDM, 3 DLC (bytes; index of the
 ;		descriptor * 2), 4 data base of the DDM, 6 that of the DLC
@@ -1266,6 +1277,7 @@ PDVTA	= 200
 SLTMA	= 202
 LLCTA	= 204
 SLTNM	= 210			; number of lines
+CCBSZ	= 214			; length of a control block
 RDBSZ	= 220			; length of a buffer
 CCBCT	= 222			; free CCBs, free RDBs
 RDBCT	= 224
@@ -1289,15 +1301,15 @@ FC.RCP	= 14			; receive complete
 FC.KCP	= 16			; kill complete
 FC.CCP	= 20			; control complete
 
-; Message for a process.  R5: address of its descriptor, + 1 for a DDM
-; (R5 is lost)
+; Message R4 into the queue
 
 POST:	MFPS	-(SP)
 	MTPS	#340
-	MOV	R5,4(R4)
 	CLR	(R4)
+	MOV	R5,-(SP)
 	MOV	@#FRKHD+2,R5
 	MOV	R4,(R5)
+	MOV	(SP)+,R5
 	MOV	R4,@#FRKHD+2
 	MTPS	(SP)+
 	RTS	PC
@@ -1308,33 +1320,63 @@ TOLLC:	MOV	R5,-(SP)
 	MOVB	6(R4),R5
 	ASL	R5
 	ADD	@#LLCTA,R5
-	MOVB	1(R5),R5
-	BIC	#177400,R5
-	ADD	@#PDVTA,R5
-	MOV	(R5),R5
-	BR	TOPDV
-TODLC:	MOV	R5,-(SP)
-	JSR	PC,GETSLT
-	MOVB	3(R5),R5
-	BIC	#177400,R5
-	ADD	@#PDVTA,R5
-	MOV	(R5),R5
-TOPDV:	JSR	PC,POST
+	MOVB	1(R5),7(R4)
 	MOV	(SP)+,R5
-	RTS	PC
-TODDM:	MOV	R5,-(SP)
-	JSR	PC,GETSLT
-	MOVB	2(R5),R5
-	BIC	#177400,R5
-	ADD	@#PDVTA,R5
-	MOV	(R5),R5
-	INC	R5
-	BR	TOPDV
+	BICB	#200,3(R4)
+	BISB	#200,7(R4)
+	BR	POST
+TODLC:	BICB	#200,3(R4)
+	BICB	#200,7(R4)
+	BR	POST
+TODDM:	BISB	#200,3(R4)
+	BICB	#200,7(R4)
+	BR	POST
+
+; To the process in byte 7
+
+PDVRQ:	BISB	#200,3(R4)
+	BISB	#200,7(R4)
+	BR	POST
 
 GETSLT:	MOVB	6(R4),R5		; line table to R5
 	ASL	R5
 	ADD	@#SLTMA,R5
 	MOV	(R5),R5
+	RTS	PC
+
+; What DSPCH needs for the DLC, or the DDM, of the line in R4
+
+MAPDLC:	JSR	PC,GETSLT
+	MOVB	3(R5),R2
+	MOV	6(R5),R5
+	BR	MAPFN
+MAPDDM:	JSR	PC,GETSLT
+	MOVB	2(R5),R2
+	MOV	4(R5),R5
+MAPFN:	MOV	R4,R3
+	ADD	#10,R3
+	RTS	PC
+
+; Call a process.  R2: its number * 2, R3: address of the function and the
+; modifier, R4: control block, R5: data base.  R2 and R3 are lost
+
+DSPCH:	MOV	R1,-(SP)
+	MOV	R0,-(SP)
+	BIC	#177400,R2
+	ADD	@#PDVTA,R2
+	MOV	(R2),R2
+	BIT	#1,6(R2)
+	BEQ	1$
+	MTPS	#240			; DDM
+1$:	MOVB	(R3)+,R1
+	BIC	#177741,R1
+	ADD	(R2),R1
+	MOVB	(R3),R3
+	BIC	#177400,R3
+	MOV	16(R4),R0
+	JSR	PC,@(R1)+
+	MOV	(SP)+,R0
+	MOV	(SP)+,R1
 	RTS	PC
 
 ; LLC to DLC, and DLC to LLC, with the function that is in the control block
@@ -1427,7 +1469,8 @@ RDBRT:	MFPS	-(SP)
 	MTPS	#340
 	MOVB	#4,3(R4)
 	MOV	R4,16(R4)
-	ADD	#34,16(R4)
+	ADD	@#CCBSZ,16(R4)
+	MOV	16(R4),26(R4)
 	MOV	@#RDBSZ,20(R4)
 	MOV	@#RDBSZ,30(R4)
 	MOV	R5,-(SP)
@@ -1450,6 +1493,20 @@ RDBRT:	MFPS	-(SP)
 	MOV	(SP)+,R5
 	JSR	PC,TODDM
 	MTPS	(SP)+
+	RTS	PC
+
+CCBGT:	MFPS	-(SP)
+	MTPS	#340
+	MOV	@#CCBLH,R4
+	BEQ	1$
+	MOV	(R4),@#CCBLH
+	DEC	@#CCBCT
+	MTPS	(SP)+
+	CLC
+	RTS	PC
+1$:	INC	@#CCBAF
+	MTPS	(SP)+
+	SEC
 	RTS	PC
 
 CCBRT:	MFPS	-(SP)
@@ -1502,27 +1559,25 @@ INTXT:	MTPS	#340
 	BNE	2$
 	MOV	#FRKHD,@#FRKHD+2
 2$:	MTPS	#0
-	MOV	4(R4),R1		; process
-	BIT	#1,R1
-	BEQ	3$
-	DEC	R1			; DDM
-	JSR	PC,GETSLT
-	MOV	4(R5),R5
-	MTPS	#240
+	MOV	6(R4),R2
+	BPL	3$
+	TSTB	3(R4)			; a process
+	BMI	21$
+	BICB	#200,7(R4)
+21$:	SWAB	R2
+	BIC	#177600,R2
+	MOV	R2,R5
+	ADD	@#PDVTA,R5
+	MOV	(R5),R5
+	MOV	10(R5),R5
+	JSR	PC,MAPFN
 	BR	5$
-3$:	BIT	#4,6(R1)
-	BEQ	4$
-	MOV	10(R1),R5		; LLC
+3$:	TSTB	3(R4)
+	BPL	4$
+	JSR	PC,MAPDDM
 	BR	5$
-4$:	JSR	PC,GETSLT		; DLC
-	MOV	6(R5),R5
-5$:	MOVB	10(R4),R2		; function
-	BIC	#177741,R2
-	ADD	(R1),R2
-	MOVB	11(R4),R3		; modifier
-	BIC	#177400,R3
-	MOV	16(R4),R0
-	JSR	PC,@(R2)+
+4$:	JSR	PC,MAPDLC
+5$:	JSR	PC,DSPCH
 	BR	1$
 8$:	INC	@#STKDP
 	MOV	(SP)+,R0
@@ -1597,6 +1652,9 @@ AUXRET:	JMP	RDBRT
 	JMP	PWRUP
 	JMP	RESTRT
 
+	. = 172010
+	JMP	CCBGT			; get CCB
+
 	. = 172044
 	JMP	RDBGT			; get buffer (large ones are the same)
 
@@ -1648,6 +1706,9 @@ AUXRET:	JMP	RDBRT
 	. = 172632
 	JMP	DDCCP			; control function done
 
+	. = 172720
+	JMP	MAPDLC			; find the DLC of a line
+
 	. = 172776
 	JMP	XMCMP			; DLC to LLC: transmitted
 
@@ -1666,11 +1727,20 @@ AUXRET:	JMP	RDBRT
 	. = 173116
 	JMP	LLCRQ			; LLC to DLC: request
 
+	. = 173214
+	JMP	PDVRQ			; process to process
+
 	. = 173246
 	JMP	INTSX			; interrupt: save registers
 
 	. = 173346
 	JMP	INTXT			; interrupt: exit
+
+	. = 173352
+	JMP	DSPCH			; call a process
+
+	. = 173442
+	JMP	POST			; into the queue
 
 	. = 173610
 	JMP	CMQIN			; queue: insert
