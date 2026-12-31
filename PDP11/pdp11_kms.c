@@ -1,4 +1,4 @@
-/* open-simh-extended/PDP11/pdp11_kms.c  v3
+/* open-simh-extended/PDP11/pdp11_kms.c  v4
 
    pdp11_kms.c: KMS11 synchronous communications processor simulator
 
@@ -23,6 +23,12 @@
 
    kms          KMS11 synchronous communications processor (Unibus)
 
+   31-Dec-26    Ulli    USYNR/T: when TEOM or TSOM goes off just before the end of
+                        a flag, one more flag is sent instead of an underrun; DEC's
+                        X.25 firmware (KMS11-X.25 V2.0) lost a frame now and then.
+                        An attached line has a modem that is switched on: clock,
+                        data set ready and clear to send also before the other side
+                        is connected, only the carrier needs it
    30-Dec-26    Ulli    DMS11-DA by its option description YM-C061C-00: maintenance
                         select (register 14), sync/flag received, underrun in
                         register 16; USYNR/T by the COM 5025 data sheet: TBMT,
@@ -57,7 +63,7 @@
         data sheet of the COM 5025, which is the USYNR/T chip
      DM11-BB Modem Control Option Manual (DEC-11-HDMBA-A-D)
 
-   DEC's firmware for VMS (KMS11-HDLC V2.0) runs with the simulated KMS11-B.
+   DEC's firmware for VMS (KMS11-HDLC V2.0, KMS11-X.25 V2.0) runs with the simulated KMS11-B.
 
    Unibus registers of each KMS11 (020 bytes)
 
@@ -298,6 +304,7 @@ typedef struct {                                        /* USYNR/T */
     uint32      tused;                                  /* register 2 was sent */
     uint32      tlast;                                  /* TEOM came with this character */
     uint32      tended;                                 /* message over, CRC sent */
+    uint32      tgap;                                   /* flag sent for TSOM or TEOM */
     uint32      tstf;                                   /* this bit was an inserted zero */
     /* receiver */
     uint32      ron;                                    /* synchronized */
@@ -640,6 +647,7 @@ if (u->tctl & TX_TSOM) {
     if (u->tena || fresh) {
         u->tended = 0;
         u_txsync (u);
+        u->tgap = 1;
         u_empty (u);
         return;
         }
@@ -666,8 +674,10 @@ else if ((u->tctl & TX_TEOM) && !(fresh && !u->tended)) {
             }
         }
     if (u->tena || (bop && ((was == TS_CRC) || (was == TS_DATA)))) {
-        if (bop || !(u->mode & MD_IDLE))                /* flags or syncs, or marks */
+        if (bop || !(u->mode & MD_IDLE)) {              /* flags or syncs, or marks */
             u_txsync (u);
+            u->tgap = 1;
+            }
         else {
             u->tstate = TS_MARK;
             u->tleft = TLEN (u);
@@ -688,12 +698,19 @@ else if (fresh) {                                       /* data; with TEOM the l
         u->tchars = 0;
         u->tcrc = u_crcinit (u);
         }
+    u->tgap = 0;
     u->tstate = TS_DATA;
     u->tlast = (u->tctl & TX_TEOM) != 0;
     u->tsr = u->tdb;
     u->tparity = 0;
     u->tleft = (bop && (u->tchars < 2)) ? 8 : TLEN (u) + (bop ? 0 : VRCBIT (u, TLEN (u)));
     u->tchars++;
+    u_empty (u);
+    return;
+    }
+else if (bop && u->tena && u->tgap) {                   /* TSOM or TEOM just went off: there */
+    u->tgap = 0;                                        /* is one character time for the data */
+    u_txsync (u);
     u_empty (u);
     return;
     }
@@ -711,7 +728,7 @@ else if (u->tena) {                                     /* nothing to send: unde
     return;
     }
 u->tstate = TS_IDLE;
-u->tended = u->tlast = 0;
+u->tended = u->tlast = u->tgap = 0;
 u->tact = 0;
 u_empty (u);
 }
@@ -800,7 +817,7 @@ u->rda = u->rsa = u->ract = u->rsr = u->sfr = 0;
 static void u_txclear (USYNRT *u)                       /* transmitter reset */
 {
 u->tstate = TS_IDLE;
-u->tleft = u->tones = u->tused = u->tlast = u->tended = 0;
+u->tleft = u->tones = u->tused = u->tlast = u->tended = u->tgap = 0;
 u->tctl = u->tdb = u->tact = 0;
 u->tbmt = 1;
 u->tso = 1;
@@ -1220,7 +1237,7 @@ if (BOP (&l->u)) {                                      /* wrst: 0 flags, 2 data
             k->busy = KMS_LAZY;
             }
         else {
-            l->wrsh = 0176;
+            l->wrsh = (lp->conn || (l->wrst == 2)) ? 0176 : 0377;   /* flags; no carrier: ones */
             l->wrst = l->wrones = 0;
             }
         }
@@ -1311,6 +1328,8 @@ if (kms_plug[ln])
     return (lp->dtr ? LS_DSR | LS_RING : 0) | (lp->rts ? LS_CTS | LS_CAR : 0);
 if (kms_ldsc[ln].conn)
     return LS_DSR | LS_CAR | (lp->rts ? LS_CTS : 0);
+if (kms_unit[ln].flags & UNIT_ATT)                      /* the modem is on, no carrier */
+    return LS_DSR | (lp->rts ? LS_CTS : 0);
 return 0;
 }
 
@@ -1770,7 +1789,7 @@ for (i = 0; i < nl; i++) {
                 continue;                               /* stepped */
             rate = 48000;
             }
-        else if (!kms_plug[ln] && !kms_ldsc[ln].conn)
+        else if (!kms_plug[ln] && !(kms_unit[ln].flags & UNIT_ATT))
             continue;
         }
     else {
@@ -1778,7 +1797,7 @@ for (i = 0; i < nl; i++) {
             continue;
         if (l->clock == CLK_INT)
             rate = DA_RCRATE;
-        else if (!kms_plug[ln] && !kms_ldsc[ln].conn)
+        else if (!kms_plug[ln] && !(kms_unit[ln].flags & UNIT_ATT))
             continue;                                   /* no modem, no clock */
         }
     for (l->acc += n * rate; l->acc >= KMS_UIPS; l->acc -= KMS_UIPS)
@@ -2680,8 +2699,9 @@ fprintf (st, "   ATTACH KMSn Connect=host:port          connects\n");
 fprintf (st, "   ATTACH KMSn port                       listens\n");
 fprintf (st, "   DETACH KMSn\n\n");
 fprintf (st, "The other end can be a KMS11, or a DUP11 or DPV11 that uses the same\n");
-fprintf (st, "protocol.  The modem signals (data set ready, carrier) are on while the\n");
-fprintf (st, "line is connected.  UDP is for bit oriented protocols only.\n\n");
+fprintf (st, "protocol.  An attached line has a modem that is switched on: clock and data\n");
+fprintf (st, "set ready are there at once, the carrier while the line is connected.  UDP is\n");
+fprintf (st, "for bit oriented protocols only.\n\n");
 return SCPE_OK;
 }
 
