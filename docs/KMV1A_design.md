@@ -118,10 +118,10 @@ Making the header after a change of the ROM: `tests/kmv1a/kmvrom.py`.
 | VMS V5.5-2 SYSGEN on a MicroVAX II | same addresses |
 | SAVE, RESTORE; SET ALL DISABLED on 9 simulators; KMS11 tests; 15 simulators built with make, 4 with CMake (without video) | no findings |
 
-The diagnostics are DEC's (XXDP V2.5) and are not in this branch.
+The diagnostics are DEC's (XXDP V2.5) and are not in this branch. With `RATE=REAL` on a fast
+simulated CPU they report timeout errors (section 1).
 
-**Not tested:** a VMS or RSX driver with its firmware (none available: see 6), DEC's
-diagnostics at `RATE=REAL`, the extended RAM test to its end (more than an hour; it was
+**Not tested:** a VMS or RSX driver with its firmware (none available: see 6), the extended RAM test to its end (more than an hour; it was
 skipped by hand), a KMV1A connected to a KMS11, DUP11 or DPV11, bisync with two different
 sync characters, more than two boards.
 
