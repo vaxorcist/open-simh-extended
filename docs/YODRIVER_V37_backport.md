@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/YODRIVER_V37_backport.md  v1, 2026-12-31 -->
+<!-- open-simh-extended/docs/YODRIVER_V37_backport.md  v2, 2026-12-31 (v2: tested again with pdp11_kms.c v5) -->
 # YODRIVER (KMS11-X.25) for VMS V3.7
 
 Ulli asked on 2026-12-31 for DEC's KMS11-X.25 driver V2.0 (VMS V5) on VMS V3.7, after the version
@@ -95,6 +95,7 @@ On copies of Ulli's VMS V3.7 disk, vax780.
 | Partner disappears | error count of YOA0 is 1; quotas return; no crash |
 | 1, 2, 129, 500 and 1024 bytes, lines 0 and 7, maintenance loop | received text same as sent |
 | Forced: INIT answered by a connection; no memory; no connection; frame too long | right status, no crash |
+| YOIVP with `pdp11_kms.c` v5, 4 runs | "tested successfully" |
 | V4.7 drivers built with the changed `ynport.py` | byte for byte as before |
 
 Not tested: attention ASTs, SREAD, power failure, other VAXes, other V3 versions, V3.7 against V5.5-2,

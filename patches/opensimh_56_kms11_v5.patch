@@ -1,7 +1,7 @@
 From 38e9bf66e8e039044e25f62320e9f810751b4b15 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 16:40:58 +0100
-Subject: [PATCH 1/5] KMS11 synchronous communications processor for the PDP-11
+Subject: [PATCH 1/6] KMS11 synchronous communications processor for the PDP-11
  and Unibus VAXen
 
 New device KMS (off by default), up to 4 per computer: KMS11-P (KMC11-B with
@@ -3561,7 +3561,7 @@ index 4da756ce..341bba77 100644
 From 7794225073726e097e6b612bfb0b27343bfec80a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 16:40:58 +0100
-Subject: [PATCH 2/5] README v46: KMS11
+Subject: [PATCH 2/6] README v46: KMS11
 
 ---
  README.md | 10 ++++++++--
@@ -3606,7 +3606,7 @@ index 1ed415be..6eb2f835 100644
 From faa80e2b8bf8da60312a7ecfca5a46f3add35291 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 20:25:55 +0100
-Subject: [PATCH 3/5] KMS11: works with DEC's KMS11-HDLC V2.0 for VMS V5
+Subject: [PATCH 3/6] KMS11: works with DEC's KMS11-HDLC V2.0 for VMS V5
 
 - KMC11-B: with RAM O set, writing SEL6 writes the control memory; the M8206
   needs no CRAM WRITE. DEC's driver loads its firmware this way.
@@ -3794,7 +3794,7 @@ index 6eb2f835..751d6270 100644
 From 35e3350a41e4add66bb7d8b2a79ff37a5c05d63d Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 30 Dec 2026 23:11:46 +0100
-Subject: [PATCH 4/5] KMS11: DMS11-DA line unit by its option description
+Subject: [PATCH 4/6] KMS11: DMS11-DA line unit by its option description
  YM-C061C-00
 
 - Register 14: codes 0 and 1 are the modem clock, 2 and 3 the two levels of a
@@ -4147,7 +4147,7 @@ index 751d6270..35bb4413 100644
 From c66d14b26e452cf1f21daa953661235f8b073cf6 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 31 Dec 2026 10:47:28 +0100
-Subject: [PATCH 5/5] KMS11: flag instead of underrun after TEOM; modem is on
+Subject: [PATCH 5/6] KMS11: flag instead of underrun after TEOM; modem is on
  while attached
 
 USYNR/T: when TEOM or TSOM went off just before the end of a flag and the first
@@ -4310,6 +4310,86 @@ index 2101950e..06da08f3 100644
  return SCPE_OK;
  }
  
+-- 
+2.43.0
+
+
+From f9008e22470abb57e6f22b65330687b26718c8fb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 14:16:32 +0100
+Subject: [PATCH 6/6] KMS11: a status that arrives during the read pulse of the
+ DMS11-DA is not cleared by it
+
+DEC's HDLC firmware (KMS11-HDLC V2.0) missed the end of a frame now and then
+and lost the next one, about one frame in 250.
+---
+ PDP11/pdp11_kms.c | 20 ++++++++++++++++++--
+ 1 file changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/PDP11/pdp11_kms.c b/PDP11/pdp11_kms.c
+index 06da08f3..52027270 100644
+--- a/PDP11/pdp11_kms.c
++++ b/PDP11/pdp11_kms.c
+@@ -1,4 +1,4 @@
+-/* open-simh-extended/PDP11/pdp11_kms.c  v4
++/* open-simh-extended/PDP11/pdp11_kms.c  v5
+ 
+    pdp11_kms.c: KMS11 synchronous communications processor simulator
+ 
+@@ -23,6 +23,10 @@
+ 
+    kms          KMS11 synchronous communications processor (Unibus)
+ 
++   31-Dec-26    Ulli    DMS11-DA: a status that arrives between the selection of the
++                        receiver status register and its reading is not cleared by
++                        this reading.  DEC's HDLC firmware (KMS11-HDLC V2.0) missed
++                        the end of a frame now and then, and lost the next one
+    31-Dec-26    Ulli    USYNR/T: when TEOM or TSOM goes off just before the end of
+                         a flag, one more flag is sent instead of an underrun; DEC's
+                         X.25 firmware (KMS11-X.25 V2.0) lost a frame now and then.
+@@ -290,6 +294,7 @@ typedef struct {                                        /* USYNR/T */
+     uint8       tdb, tctl, sync, mode, len;             /* registers 2, 3, 4, 5, 7 */
+     uint8       rdb, rsr;                               /* registers 0, 1 */
+     uint8       rda, rsa, ract, tbmt, tact;             /* signals */
++    uint8       rnew;                                   /* status came since the register was selected */
+     uint8       sfr;                                    /* sync or flag received: clocks left */
+     uint8       tena, rena;                             /* enables */
+     uint8       tso;                                    /* serial output */
+@@ -789,6 +794,7 @@ if (u->rda)
+     status |= RX_ROR;
+ u->rdb = (uint8) data;
+ u->rsr = (uint8) status;
++u->rnew = 1;
+ u->rda = u->ract = 1;
+ if ((status & (RX_REOM | RX_RABT | RX_ROR)) ||
+     (!BOP (u) && ISVRC (ERRSEL (u)) && (status & RX_ERR)))
+@@ -1599,8 +1605,16 @@ int32 i, d = 0;
+ 
+ switch (reg) {
+     case 010:                                           /* register of the selected chip */
+-        if (!(k->dsel & D12_WRITE))
++        if (!(k->dsel & D12_WRITE)) {
++            uint8 sts = u->rsr, rsa = u->rsa;
++
+             d = u_read (u, k->dsel >> 5);
++            if (((k->dsel >> 5) == 1) && u->rnew) {     /* arrived during the read pulse, which */
++                u->rsr = sts;                           /* begins with the selection: it stays */
++                u->rsa = rsa;
++                }
++            u->rnew = 0;
++            }
+         break;
+     case 011:
+         d = k->dline;
+@@ -1683,6 +1697,8 @@ switch (reg) {
+         break;
+     case 012:
+         k->dsel = (uint8) (d & 0360);
++        if (!(d & D12_WRITE))                           /* DPENA goes on until register 10 is read */
++            u->rnew = 0;
+         if (d & D12_RESET) {
+             u_reset (u);
+             u->tena = u->rena = 0;
 -- 
 2.43.0
 

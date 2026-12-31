@@ -1,4 +1,4 @@
-<!-- open-simh-extended/docs/KMS11_design.md  v5, 2026-12-31 (v5: DEC's KMS11-X.25 V2.0; flag after TEOM; modem on while attached; v4: DMS11-DA by its option description; v3: YNDRIVER for VMS V4.7; v2: DEC's KMS11-HDLC V2.0 runs) -->
+<!-- open-simh-extended/docs/KMS11_design.md  v6, 2026-12-31 (v6: status during the read pulse, no more lost HDLC frames; VMS V3.7; v5: DEC's KMS11-X.25 V2.0; flag after TEOM; modem on while attached; v4: DMS11-DA by its option description; v3: YNDRIVER for VMS V4.7; v2: DEC's KMS11-HDLC V2.0 runs) -->
 # KMS11: design and state
 
 `PDP11/pdp11_kms.c`, device `KMS`, branch `kms11`, patch 56. PDP-11 (Unibus),
@@ -135,6 +135,14 @@ The manuals leave these open or have them wrong:
   make the installation test of KMS11-X.25 fail now and then. The data sheet does not
   describe this case; the rule comes from the DPV11 manual (underrun: buffer not
   serviced for more than one character time, and not with TEOM).
+- DMS11-DA, reading the receiver status: the read pulse (DPENA) begins when register 12 selects
+  the register and ends when register 10 is read; its end resets RSA (YM-C061C-00, 4.2.3 and
+  the data sheet). The HDLC firmware selects the status register, reads the signals (register 13), then
+  the status, and ignores the status if there is no character yet. If the last character arrived
+  between the last two steps, the model cleared its REOM (until v4): the firmware missed the end
+  of the frame and dropped the next one, about one frame in 250. Since v5 a read clears only a
+  status that was there when the pulse began. The papers do not say what the chip does with a status that
+  arrives during the pulse; this rule is the one that DEC's firmware needs.
 - DMS11-DA register 11: the firmware writes the line number to bits 6-4 and to bits 2-0.
 - DM11-BA: at KMC11 address + 10, as simulated. The firmware reads and writes it
   with NPRs and scans the lines itself; it uses no DM11-BA interrupt.
@@ -147,7 +155,7 @@ The manuals leave these open or have them wrong:
 | CZKCD (jumps) | pass |
 | CZKCA | pass, except 65 (forced power fail) |
 | CZKCC | pass, except 63 and 132 |
-| `dms_static.py`: registers and frames of the DMS11-DA by its manual, clock stepped by hand | pass |
+| `dms_static.py`: registers and frames of the DMS11-DA by its manual, clock stepped by hand (v3: status during the read pulse) | pass |
 | `kms_test.py`: frames of 2 to 1024 bytes, KMS11-B and KMS11-P, HDLC and byte protocol, TCP | pass; HDLC with UDP, too |
 | UNIX LAPB microcode on two lines of a KMS11-B | loads, runs, exchanges SABM, UA and DM frames |
 | CZPLB (PCL11-B) with the KMS enabled: shared interrupt | pass |
@@ -155,6 +163,8 @@ The manuals leave these open or have them wrong:
 | Same, firmware KMUX.TSK with modem control: line 0 to line 1 over TCP | frames arrive in both directions |
 | Same between two VAX-11/780s over TCP | frames arrive in both directions |
 | DEC's KMS11-X.25 V2.0, VMS V5.5-2, vax780: YO$IVP, 8 lines, 7 runs | "tested successfully" |
+| With v5: YN$IVP on V5.5-2 6 runs, on V3.7 8 runs; YO$IVP on V3.7 4 runs | all "tested successfully" |
+| With v5: 1600 HDLC frames on one line (v4: 1194 of 1200, 797 of 800) | all received |
 | KMS11-X.25 between VMS V4.7 and V5.5-2 over TCP | frames arrive in both directions |
 
 CZKCA 65 and CZKCC 132 let the microcode force a power failure of the computer (AC LO);

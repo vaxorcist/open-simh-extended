@@ -1,4 +1,4 @@
-# open-simh-extended/tests/kms11/dms_static.py  v2, 2026-12-31 (v2: next frame after TEOM at every position in the flag)
+# open-simh-extended/tests/kms11/dms_static.py  v3, 2026-12-31 (v2: next frame after TEOM at every position in the flag)
 # Static test of the DMS11-DA line unit of the simulated KMS11-B, by the option
 # description YM-C061C-00 and the COM 5025 data sheet in it.  It works like DEC's
 # static diagnostic as that manual describes it (which was not available): single
@@ -113,4 +113,20 @@ def second(pos, late):
     return [r['d', i] for i in range(1, n+1) if r.get(('b', i), 0) & 1], any(r.get(('b', i), 0) & 0o200 for i in range(1, n+1))
 ck('TEOM off, first character 1 bit time later, all 8 positions', [second(p, 1) for p in range(8)], [([1, 0o143], False)] * 8)
 ck('TEOM off, first character 17 bit times later: abort, frame lost', [second(p, 17)[0] for p in range(8)], [[]] * 8)
+# --- status that arrives between the selection of register 1 and its reading (as DEC's HDLC
+#     firmware does it: select, look at the signals, read): not cleared, the next reading has it
+def late(data):
+    t = T(*SET); en = 0o21; t.wr(0o11, 0o60); t.wr(0o12, 1); t.wr(0o14, 6 << 5 | en); t.chip(3, 1); n = 0
+    tx = {4: [(3, 0), (2, data[0])]}
+    for i, x in enumerate(data[1:]): tx[12 + 8*i] = [(2, x)]
+    tx[4 + 8*len(data)] = [(3, 2)]
+    for n in range(1, 8*len(data) + 70):
+        for r, v in tx.get(n, []): t.chip(r, v)
+        t.wr(0o12, 1 << 5); t.rd(0o13, ('s', n))        # select the status, signals
+        t.wr(0o14, 7 << 5 | en); t.wr(0o14, 6 << 5 | en)  # one bit
+        t.rd(0o10, ('st', n))
+        t.wr(0o12, 1 << 5); t.rd(0o13, ('s2', n)); t.rd(0o10, ('st2', n)); t.get(0, ('d', n))
+    r = t.run()
+    return [(r['d', i], r['st', i], r['st2', i]) for i in range(1, n+1) if r['s2', i] & 1]
+ck('status arrives after the selection of its register: read twice', late(D), list(zip(D, [1, 0, 0, 2], [1, 0, 0, 2])))
 print('all passed' if not bad else '%d FAILED' % bad); sys.exit(bad != 0)
