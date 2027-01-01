@@ -27,6 +27,9 @@
                         keys by character and position, typed characters, mouse;
                         clipboard; displays with non-square dots (vid_set_display_aspect);
                         screenshots of such windows
+   01-Jan-2027  Ulli    Crashes when a window got another size or was closed and opened
+                        again: size and fullscreen are now set by the window's thread,
+                        memory of a new window is cleared, closing waits until all is freed
    08-Nov-2013  MB      Added globals for current mouse status
    11-Jun-2013  MB      First version
 */
@@ -392,7 +395,6 @@ t_bool vid_key_state[SDL_NUM_SCANCODES];
 VID_DISPLAY *next;
 t_bool vid_blending;
 SDL_Rect *vid_dst_last;
-SDL_Rect vid_rect;
 uint32 *vid_data_last;
 int32 vid_aspect_w;                                     /* shape of the display, 0 = as the video buffer */
 int32 vid_aspect_h;
@@ -789,7 +791,7 @@ return SCPE_OK;
 t_stat vid_open_window (VID_DISPLAY **vptr, DEVICE *dptr, const char *title, uint32 width, uint32 height, int flags)
 {
 t_stat r;
-*vptr = (VID_DISPLAY *)malloc (sizeof (VID_DISPLAY));
+*vptr = (VID_DISPLAY *)calloc (1, sizeof (VID_DISPLAY));  /* cleared: vid_destroy frees what is not NULL */
 if (*vptr == NULL)
     return SCPE_NXM;
 (*vptr)->next = vid_first.next;
@@ -1907,20 +1909,13 @@ void vid_set_window_size (VID_DISPLAY *vptr, int32 w, int32 h)
 {
 SDL_Event user_event;
 
-vptr->vid_rect.h = h;
-vptr->vid_rect.w = w;
-
 user_event.type = SDL_USEREVENT;
 user_event.user.windowID = vptr->vid_windowID;
 user_event.user.code = EVENT_SIZE;
-user_event.user.data1 = NULL;
-user_event.user.data2 = NULL;
-#if defined (SDL_MAIN_AVAILABLE)
-while (SDL_PushEvent (&user_event) < 0)
+user_event.user.data1 = (void *)(size_t)w;
+user_event.user.data2 = (void *)(size_t)h;
+while (SDL_PushEvent (&user_event) < 0)                 /* only the window's thread may touch the window: it could be drawing */
     sim_os_ms_sleep (100);
-#else
-    SDL_SetWindowSize(vptr->vid_window, w, h);
-#endif
 }
 
 void vid_set_display_aspect (VID_DISPLAY *vptr, int32 w, int32 h)
@@ -1934,20 +1929,13 @@ void vid_render_set_logical_size (VID_DISPLAY *vptr, int32 w, int32 h)
 {
 SDL_Event user_event;
 
-vptr->vid_rect.h = h;
-vptr->vid_rect.w = w;
-
 user_event.type = SDL_USEREVENT;
 user_event.user.windowID = vptr->vid_windowID;
 user_event.user.code = EVENT_LOGICAL;
-user_event.user.data1 = NULL;
-user_event.user.data2 = NULL;
-#if defined (SDL_MAIN_AVAILABLE)
-while (SDL_PushEvent (&user_event) < 0)
+user_event.user.data1 = (void *)(size_t)w;
+user_event.user.data2 = (void *)(size_t)h;
+while (SDL_PushEvent (&user_event) < 0)                 /* only the window's thread may touch the window: it could be drawing */
     sim_os_ms_sleep (100);
-#else
-    SDL_RenderSetLogicalSize(vptr->vid_renderer, w, h);
-#endif
 }
 
 t_bool vid_is_fullscreen_window (VID_DISPLAY *vptr)
@@ -1969,15 +1957,8 @@ user_event.user.windowID = vptr->vid_windowID;
 user_event.user.code = EVENT_FULLSCREEN;
 user_event.user.data1 = (flag) ? vptr : NULL;
 user_event.user.data2 = NULL;
-#if defined (SDL_MAIN_AVAILABLE)
 while (SDL_PushEvent (&user_event) < 0)
     sim_os_ms_sleep (100);
-#else
-if (flag)
-    SDL_SetWindowFullscreen (vptr->vid_window, SDL_WINDOW_FULLSCREEN_DESKTOP);
-else
-    SDL_SetWindowFullscreen (vptr->vid_window, 0);
-#endif
 return SCPE_OK;
 }
 
@@ -2210,7 +2191,6 @@ return SCPE_OK;
 static void vid_destroy (VID_DISPLAY *vptr)
 {
 VID_DISPLAY *parent;
-vptr->vid_ready = FALSE;
 if (vptr->vid_cursor) {
     SDL_FreeCursor (vptr->vid_cursor);
     vptr->vid_cursor = NULL;
@@ -2228,6 +2208,7 @@ for (parent = &vid_first; parent != NULL; parent = parent->next) {
         parent->next = vptr->next;
     }
 vid_active--;
+vptr->vid_ready = FALSE;                                /* last: vid_close_window waits for it, then a new window can be opened */
 }
 
 int vid_video_events (VID_DISPLAY *vptr0)
@@ -2511,11 +2492,11 @@ while (vid_active) {
                         event.user.code = 0;    /* Mark as done */
                         }
                     if (event.user.code == EVENT_SIZE) {
-                        SDL_SetWindowSize (vptr->vid_window, vptr->vid_rect.w, vptr->vid_rect.h);
+                        SDL_SetWindowSize (vptr->vid_window, (int)(size_t)event.user.data1, (int)(size_t)event.user.data2);
                         event.user.code = 0;    /* Mark as done */
                         }
                     if (event.user.code == EVENT_LOGICAL) {
-                        SDL_RenderSetLogicalSize (vptr->vid_renderer, vptr->vid_rect.w, vptr->vid_rect.h);
+                        SDL_RenderSetLogicalSize (vptr->vid_renderer, (int)(size_t)event.user.data1, (int)(size_t)event.user.data2);
                         event.user.code = 0;    /* Mark as done */
                         }
                     if (event.user.code == EVENT_FULLSCREEN) {

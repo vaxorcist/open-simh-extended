@@ -758,7 +758,7 @@ memset (VSV_FB (b), 0, VSV_FBSIZE * sizeof (uint16));
 }
 
 /* Test picture of the self-test (Installation Manual, figure 4-2).  It is drawn with commands of the
-   ACRTC in 640 by 480 coordinates; the manual's picture shows DEC's logo where "SIMH" is here. */
+   ACRTC in 640 by 480 coordinates; DEC's logo at the top is left out. */
 
 static VSV_BD *pb;                                      /* board, and scale factors */
 static int32 psx, psy;
@@ -811,13 +811,6 @@ for (i = 8; i < 640; i += 8) {
     }
 p_box (0, 0, 640, 480, 15, FALSE);                      /* white border */
 p_box (1, 1, 638, 478, 15, FALSE);
-for (i = 0; i < 4; i++)                                 /* logo: white on blue */
-    p_box (252 + (i * 34), 34, 32, 48, 1, TRUE);
-for (i = 0; i < 4; i++) {
-    s[0] = "SIMH"[i];
-    s[1] = 0;
-    vsv_text (b, 268 + (i * 34), 58, 15, 16, 2, 4, s);
-    }
 for (i = 0; i < 4; i++)                                 /* coloured squares */
     for (j = 0; j < 7; j++) {
         static const int32 col[4] = { 48, 100, 504, 556 };
@@ -1721,9 +1714,16 @@ const char helpText[] =
 " the console terminal of its own computer.\n\n"
 " The monitor and the keyboard are a window on the simulator's host system.\n"
 " After SET VSV ENABLE and at every reset, the board shows its self-test:\n"
-" after 5 seconds the test picture appears.  Return starts the terminal.  If the\n"
-" NVRAM is empty, the number of the keyboard version (00 to 14) can be typed\n"
-" before.  The host's programs also end the picture.\n\n"
+" after 5 seconds the test picture appears.  Return starts the terminal.\n"
+" The host's programs also end the picture.\n\n"
+" The two digits at the bottom are the number of the keyboard version, the\n"
+" national variant of the LK201.  While the NVRAM is empty, it can be typed\n"
+" before Return.  It has no effect on the simulated terminal, which takes the\n"
+" characters as the keyboard of the host system gives them.\n\n"
+"+00 US       04 Flemish           08 German         12 Norwegian\n"
+"+01 UK       05 Canadian/French   09 Italian        13 French\n"
+"+02 Swedish  06 Danish            10 Swiss/French   14 Spanish\n"
+"+03 Dutch    07 Finnish           11 Swiss/German\n\n"
 " DEC's diagnostics CZVSWB0 (PDP-11) and NAVVA (MicroVAX) are the programs\n"
 " that are known to use the board.  DEC's graphics software (VCP, VIVID, VSV11\n"
 " emulation) loads its own programs into the board: these are not supported\n"
@@ -1771,7 +1771,10 @@ const char helpText[] =
 "2 Files\n"
 " The NVRAM can be kept in a file:\n\n"
 "+sim> ATTACH VSVn filename\n\n"
-" A new file is created if necessary.\n"
+" A new file is created if necessary.  The simulated firmware only keeps the\n"
+" keyboard version there; only the diagnostics' NVRAM write test stores it.\n"
+" On the real board, DEC's program VCP also stores colours, monitor timing and\n"
+" the settings of serial ports, keyboard and pointing device.\n"
 "2 Console terminal\n"
 "+sim> SET VSV ENABLE\n"
 "+sim> SET VSV0 NOBUSINIT\n"
