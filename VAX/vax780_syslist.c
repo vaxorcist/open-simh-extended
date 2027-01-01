@@ -23,6 +23,7 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   01-Jan-27    Ulli    System sounds: three blowers (sound/vax780)
    17-May-06    RMS     Added CR11/CD11 support (John Dundas)
    01-Oct-04    RMS     Cloned from vax_sys.c
 */
@@ -35,6 +36,10 @@ char sim_name[] = "VAX 11/780";
 void vax_init(void)
 {
 sim_savename = "VAX780";
+/* Sound: the three blowers of the machine with their power relays, made
+   from the recordings of the one blower of a real VAX-11/750 (see
+   sound/vax780/README.txt).  They are for the VAX-11/785, too. */
+sim_sound_set_system ("vax780", "starting.wav", "running.wav", "stopping.wav");
 /* Realistic CPU speed in the realism mode: a VAX-11/780 is 1 VUP;
    about 0.5 million VAX instructions per second (the reference of the 750
    and MicroVAX II values), so about 500K instructions per second (VUPs
