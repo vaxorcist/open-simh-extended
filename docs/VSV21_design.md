@@ -1,4 +1,4 @@
-<!-- claude/VSV21_design.md  v4, 2027-01-01 -->
+<!-- claude/VSV21_design.md  v5, 2027-01-01 -->
 # VSV21: design and state
 
 Device `VSV` (the boards) and `VSL` (their serial lines), branch `vsv21`, patch 58. PDP-11
@@ -32,7 +32,7 @@ The window shows the self-test, after 5 seconds the test picture. Return starts 
 | `SET VSVn HOST=CONSOLE`, `LINE` | cable of the host port: console port, or line of VSL |
 | `SET VSVn SCALE=n` | size of the window, 1 to 4; it can also be enlarged with the mouse |
 | `SET VSVn KEYBOARD=HOST`, `US` | characters of the host system's keyboard (default), or keys by their position as on a US keyboard |
-| `SET VSVn NOBUSINIT`, `BUSINIT` | switch E48-8: does a bus initialize reset the board? |
+| `SET VSVn NOBUSINIT`, `BUSINIT` | switch E48-8: does a bus reset restart the board? (default: `BUSINIT`) |
 | `SET VSVn LOOPBACK` | loopback connectors on the serial ports, for diagnostics |
 | `SET VSVn NOVIDEO`, `VIDEO` | close the window, open it again (default: `VIDEO`) |
 | `SHOW VSVn STATE` | firmware, LEDs, NVRAM, colours |
@@ -41,6 +41,20 @@ The window shows the self-test, after 5 seconds the test picture. Return starts 
 
 Registers: 17772010, 17772020, ...; one floating vector (modulus 10, BR4); `SHOW VSV` shows it.
 On the PDP-11 it is 300 if no other device has a floating vector.
+
+**Bus reset (`BUSINIT`, `NOBUSINIT`).** Switch 8 of switchpack E48: what the board does when the computer
+resets its Q-bus.
+
+- `BUSINIT` (switch on, default): every bus reset restarts the board. The screen is cleared, the self-test
+  runs, the test picture appears after 5 seconds, and a key is needed before it is a terminal again.
+- `NOBUSINIT` (switch off): the board ignores the bus reset; the text stays and the terminal keeps working.
+
+A bus reset happens mainly when the computer starts or boots; software can also trigger one (on the PDP-11
+with the `RESET` instruction, as many boot programs and diagnostics do). Use `NOBUSINIT` if the
+VSV21 is the console, otherwise the self-test picture hides the boot messages until a key is pressed. Use
+`BUSINIT` for an ordinary device and for the board's own diagnostics. DEC's Installation Manual calls
+"on" the normal position, and recommends "off" only while diagnostics of other modules run with
+the VSV21 as console. Switching the computer on always starts the self-test.
 
 **Without a window.** With `NOVIDEO` the board keeps running without a monitor: registers, DMA, interrupts
 and serial ports still work. Useful without a display (server, SSH, background service), for DEC's automatic
