@@ -1,4 +1,4 @@
-open-simh-extended/tests/sound/README.txt  v2 (2026-11-07; v2: SET REALISM rename, realism_cmd.ini, enable_dryrun.ini)
+open-simh-extended/tests/sound/README.txt  v3 (2027-01-01; v3: blowers780.ini; v2: SET REALISM rename, realism_cmd.ini, enable_dryrun.ini)
 
 Default sound tests (sound patch v14), VAX-11/750 simulator.  Run them
 from this directory with an audio output (or SDL_AUDIODRIVER=disk and
@@ -15,6 +15,10 @@ d1  SET REALISM ENABLED, SHOW SOUND: system sounds from default_cpu; ATTACH
 d2  needs own/vax750/running.wav (any WAV file): with SET SOUND PATH=own
     RUNNING comes from the own file, STARTING and STOPPING from
     default_cpu.
+
+blowers780  VAX-11/780 simulator: the three blowers (patch 59)
+
+    BIN/vax780 tests/sound/blowers780.ini
 
 Realism mode console tests (2026-11-17, patch 13), VAX 8200 simulator, no
 audio output or disk image needed; the expected output is in each file:
