@@ -188,6 +188,8 @@ static t_stat vsv_set_num (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 static t_stat vsv_show_num (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat vsv_set_res (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 static t_stat vsv_show_res (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+static t_stat vsv_set_kbd (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+static t_stat vsv_show_kbd (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat vsv_set_scale (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 static t_stat vsv_show_scale (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat vsv_set_host (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
@@ -263,6 +265,8 @@ static MTAB vsv_mod[] = {
       &vsv_set_res, &vsv_show_res, NULL, "Switches E48-9 and E48-10: resolution" },
     { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "HOST", "HOST={CONSOLE|LINE}",
       &vsv_set_host, &vsv_show_host, NULL, "Cable of the host port: console port, or line of VSL" },
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "KEYBOARD", "KEYBOARD={HOST|US}",
+      &vsv_set_kbd, &vsv_show_kbd, NULL, "Keyboard: as the host system's one, or US" },
     { MTAB_XTD|MTAB_VUN, (OPT_NOVIDEO * 2) + 0, "VIDEO", "VIDEO",
       &vsv_set_opt, &vsv_show_opt, NULL, "Show the monitor in a window" },
     { MTAB_XTD|MTAB_VUN, (OPT_NOVIDEO * 2) + 1, NULL, "NOVIDEO",
@@ -1559,6 +1563,34 @@ fprintf (st, "%dx%d", (int)vsv_res[i].w, (int)vsv_res[i].h);
 return SCPE_OK;
 }
 
+static t_stat vsv_set_kbd (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+VSV_BD *b = vsv_ubd (uptr);
+char gbuf[CBUFSIZE];
+
+if ((b == NULL) || (cptr == NULL))
+    return SCPE_ARG;
+cptr = get_glyph (cptr, gbuf, 0);
+if (*cptr != 0)
+    return SCPE_2MARG;
+if (MATCH_CMD (gbuf, "HOST") == 0)
+    b->uskbd = FALSE;
+else if (MATCH_CMD (gbuf, "US") == 0)
+    b->uskbd = TRUE;
+else
+    return SCPE_ARG;
+return SCPE_OK;
+}
+
+static t_stat vsv_show_kbd (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+VSV_BD *b = vsv_ubd (uptr);
+
+if (b)
+    fprintf (st, "keyboard=%s", b->uskbd ? "US" : "HOST");
+return SCPE_OK;
+}
+
 static t_stat vsv_set_scale (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
 VSV_BD *b = vsv_ubd (uptr);
@@ -1718,8 +1750,8 @@ const char helpText[] =
 " The host's programs also end the picture.\n\n"
 " The two digits at the bottom are the number of the keyboard version, the\n"
 " national variant of the LK201.  While the NVRAM is empty, it can be typed\n"
-" before Return.  It has no effect on the simulated terminal, which takes the\n"
-" characters as the keyboard of the host system gives them.\n\n"
+" before Return.  It has no effect on the simulated terminal: see SET VSVn\n"
+" KEYBOARD.\n\n"
 "+00 US       04 Flemish           08 German         12 Norwegian\n"
 "+01 UK       05 Canadian/French   09 Italian        13 French\n"
 "+02 Swedish  06 Danish            10 Swiss/French   14 Spanish\n"
@@ -1781,8 +1813,7 @@ const char helpText[] =
 "+sim> SET VSV0 HOST=CONSOLE\n"
 "1 Terminal\n"
 " The terminal is a VT220 with 24 lines and 80 columns, without VT52 mode,\n"
-" 132 columns, double size characters and SET-UP.  Characters are those of the\n"
-" host system's keyboard, in any language.  Special keys:\n\n"
+" 132 columns, double size characters and SET-UP.  Special keys:\n\n"
 "++F1             Hold Screen\n"
 "++F5             Break\n"
 "++F11, Esc       ESC\n"
@@ -1796,6 +1827,23 @@ const char helpText[] =
 "++Num Lock       PF1\n"
 "++keypad / * -   PF2, PF3, PF4\n"
 "++keypad +       keypad comma\n"
+"2 Keyboard\n"
+" With SET VSVn KEYBOARD=HOST, the terminal takes the characters that the\n"
+" keyboard of the host system gives, whatever its language is.  For a program\n"
+" that does not understand national characters:\n\n"
+"+sim> SET VSV0 KEYBOARD=US\n\n"
+" Now the keys count by their position, as if a US keyboard was connected.\n"
+" On a German keyboard, Y and Z change places, and these keys are:\n\n"
+"++key      sends     with SHIFT\n"
+"++U umlaut [         {\n"
+"++O umlaut ;         :\n"
+"++A umlaut '         \"\n"
+"++sharp s  -         _\n"
+"++^        `         ~\n"
+"++plus     ]         }\n"
+"++#        \\         |\n"
+"++-        /         ?\n\n"
+" Pasted text is not changed.\n"
 "2 Copy and paste\n"
 " Drag with the left mouse button over the text: it is shown reversed, and\n"
 " copied to the clipboard of the host system when the button is released.\n"

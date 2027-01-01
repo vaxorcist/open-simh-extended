@@ -1134,6 +1134,29 @@ if (*p == 0) {
     }
 }
 
+/* Character of a key on a US keyboard, 0 = the key has none */
+
+static uint8 vt_uschar (uint32 k, uint32 mod)
+{
+static const struct { uint32 key; char c, shift; } pu[] = {
+    { SIM_KEY_BACKQUOTE, '`', '~' }, { SIM_KEY_MINUS, '-', '_' }, { SIM_KEY_EQUALS, '=', '+' },
+    { SIM_KEY_LEFT_BRACKET, '[', '{' }, { SIM_KEY_RIGHT_BRACKET, ']', '}' }, { SIM_KEY_BACKSLASH, '\\', '|' },
+    { SIM_KEY_SEMICOLON, ';', ':' }, { SIM_KEY_SINGLE_QUOTE, '\'', '"' }, { SIM_KEY_COMMA, ',', '<' },
+    { SIM_KEY_PERIOD, '.', '>' }, { SIM_KEY_SLASH, '/', '?' }, { SIM_KEY_LEFT_BACKSLASH, '<', '>' },
+    { SIM_KEY_SPACE, ' ', ' ' } };
+t_bool shift = ((mod & SIM_KEYMOD_SHIFT) != 0);
+uint32 i;
+
+if ((k >= SIM_KEY_A) && (k <= SIM_KEY_Z))
+    return (uint8)((shift || (mod & SIM_KEYMOD_CAPS) ? 'A' : 'a') + (k - SIM_KEY_A));
+if ((k >= SIM_KEY_0) && (k <= SIM_KEY_9))
+    return (uint8)(shift ? ")!@#$%^&*("[k - SIM_KEY_0] : ('0' + (k - SIM_KEY_0)));
+for (i = 0; i < (sizeof (pu) / sizeof (pu[0])); i++)
+    if (k == pu[i].key)
+        return (uint8)(shift ? pu[i].shift : pu[i].c);
+return 0;
+}
+
 void vsvt_key (VSV_BD *b, const SIM_WINDOW_INPUT *ev)
 {
 /* keypad: normal character, application character */
@@ -1148,11 +1171,11 @@ static const struct { uint32 key; const char *seq; } ed[] = {
     { SIM_KEY_HOME, "1~" }, { SIM_KEY_INSERT, "2~" }, { SIM_KEY_DELETE, "3~" }, { SIM_KEY_END, "4~" },
     { SIM_KEY_PAGE_UP, "5~" }, { SIM_KEY_PAGE_DOWN, "6~" } };
 VT220 *v = &b->vt;
-uint32 i, k = ev->key;
+uint32 i, k = b->uskbd ? ev->pos : ev->key;
 char s[4];
 
 if (ev->state == SIM_KEYPRESS_TEXT) {
-    if (!v->swallow)
+    if (!v->swallow && !b->uskbd)
         vt_ucs (b, ev->ucs);
     v->swallow = FALSE;
     return;
@@ -1222,6 +1245,14 @@ if ((ev->mod & SIM_KEYMOD_CTRL) && ((ev->mod & SIM_KEYMOD_ALTGR) == 0)) { /* con
     if (c >= 0) {
         vt_type (b, (uint8)c);
         v->swallow = TRUE;
+        return;
+        }
+    }
+if (b->uskbd && ((ev->mod & (SIM_KEYMOD_ALT | SIM_KEYMOD_GUI)) == 0)) { /* not the host system's character */
+    uint8 c = vt_uschar (k, ev->mod);
+
+    if (c != 0) {
+        vt_type (b, c);
         return;
         }
     }
