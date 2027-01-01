@@ -1,4 +1,4 @@
-<!-- claude/VSV21_design.md  v5, 2027-01-01 -->
+<!-- claude/VSV21_design.md  v6, 2027-01-01 -->
 # VSV21: design and state
 
 Device `VSV` (the boards) and `VSL` (their serial lines), branch `vsv21`, patch 58. PDP-11
@@ -81,6 +81,24 @@ Up/Down the six editing keys; Num Lock, keypad / * - PF1 to PF4, keypad + the ke
 Ctrl+Shift+V, Shift+Insert or the middle button paste (on a Mac Command+C, Command+V, too). Pasting
 obeys XOFF and XON; any key stops it.
 
+**Pointing devices.** DEC's manuals name three kinds, each with its own driver from the VSV21 software:
+
+| Device | In the simulation |
+|---|---|
+| Measurement Systems (MSI) joystick, trackball, mouse | yes: the mouse in the VSV21 window sends this device's three-byte data; passes test 20, choice 1, of CZVSWB0 |
+| Penny & Giles joystick, trackball, mouse | no |
+| DEC tablet VSXXX-AB | no |
+
+A real device or another program can be connected to the port through `VSL`, line board * 3 + 1. So far only the
+diagnostics read the port: the VT220 terminal does not know a pointing device, and the cross-hair
+cursor comes from DEC's drivers, which are loaded together with VIVID or the VSV11 emulation. Copy
+and paste does not use the port.
+
+Decision (Ulli, 2027-01-01): the other two devices wait for DEC's software. Its drivers run on the
+board's 68000 and read the serial port directly, and real programs can then test the devices.
+Starting points: SIMH's VSXXX-AB of the VAXstations (`VAX/vax_vs.c`) for the tablet, DEC's diagnostic for the
+data format of the Penny & Giles; test 20 has a choice for each.
+
 ## 2. Sources
 
 - DEC, VSV21 Version 2.0: *User Guide* (AZ-FV70B), *Installation Manual* (AZ-FV71B), *Software
@@ -155,11 +173,13 @@ program waits by counting instructions.
 
 ## 7. Next: VIVID
 
-Needed is DEC's kit, or a dump of the board's ROM:
+Needed is DEC's kit, or a dump of the board's ROM (2027-01-01: Ulli has found someone who says he has the RSX
+version):
 
 - VMS: *MicroVAX VSV21 Support Software* (SPD 28.20)
 - RSX-11M, M-PLUS, Micro/RSX: *VSV21* software (SPD 13.65)
 
 Files that show the right kit: `KERNEL.V21`, `VIVID.V21`, `VS11EM.V21`, `VCP`, `VSDRIVER`,
 `VSDRV.MAC`. They contain the 68000 programs that DEC loads into the board; they will show
-what the ROM must provide, and settle the assumptions of section 4.
+what the ROM must provide, and settle the assumptions of section 4. Then also: Penny & Giles devices and
+the tablet VSXXX-AB (section 1).
