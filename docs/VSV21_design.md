@@ -1,4 +1,4 @@
-<!-- claude/VSV21_design.md  v1, 2027-01-01 -->
+<!-- claude/VSV21_design.md  v2, 2027-01-01 -->
 # VSV21: design and state
 
 Device `VSV` (the boards) and `VSL` (their serial lines), branch `vsv21`, patch 58. PDP-11
@@ -40,6 +40,16 @@ The window shows the self-test, after 5 seconds the test picture. Return starts 
 
 Registers: 17772010, 17772020, ...; one floating vector (modulus 10, BR4); `SHOW VSV` shows it.
 On the PDP-11 it is 300 if no other device has a floating vector.
+
+**Keyboard version.** The two digits at the bottom of the test picture are the number of the LK201's
+national variant (00 US, 01 UK, 08 German ...; list in `HELP VSV`). It can be typed before Return while
+the NVRAM is empty. It has no effect in SIMH, because the characters come from the host system's keyboard.
+
+**NVRAM.** On the real board DEC's VCP stores (with /PERMANENT) colours, blinking and monitor timing; speed,
+parity, bits and XON/XOFF codes of the serial ports; mode, nationality, bell and autorepeat of the
+keyboard; sensitivity of the pointing device (Pocket Service Guide, appendix D). The simulated
+firmware keeps only the keyboard version, a valid mark and a checksum, and only the diagnostics'
+NVRAM write test stores it. The layout of the other settings is unknown.
 
 **Keyboard.** The terminal takes characters as the host system's keyboard gives them, in any
 language. F1 Hold Screen, F5 Break, F11 or Esc ESC, F12 backspace; Insert, Delete, Home, End, Page
@@ -118,7 +128,7 @@ program waits by counting instructions.
 ## 6. Limits
 
 - The terminal has no VT52 mode, 132 columns, double size characters or SET-UP.
-- Characters and the test picture are similar to DEC's, not the same.
+- Characters and the test picture are similar to DEC's, not the same; DEC's logo is left out.
 - Zoom, pan and split screens of the ACRTC were not seen in use by DEC's programs.
 
 ## 7. Next: VIVID
