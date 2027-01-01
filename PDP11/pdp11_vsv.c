@@ -34,10 +34,11 @@
 
    No dump of the ROM is known.  This simulation therefore provides the functions of the ROM in C, as far as
    they are documented: by the manuals, by the listing of DEC's diagnostic CZVSWA0, by its successor
-   CZVSWB0 and by the MicroVAX diagnostic NAVVA.  The last two run here without errors.  Programs of the host for the 68000 and drawing commands
-   for the ACRTC are really executed (pdp11_vsv_cpu.c, hd63484.c).
+   CZVSWB0 and by the MicroVAX diagnostic NAVVA.  The last two run here without errors.  Programs
+   of the host for the 68000 and drawing commands for the ACRTC are really executed (pdp11_vsv_cpu.c,
+   hd63484.c).
 
-   Registers (standard address 17772010, vector 320, BR4):
+   Registers (standard address 17772010, floating vector, BR4):
 
    +0   read: low 16 bits of the last DMA address; write: initialize the module
    +2   read: status; write: command
@@ -148,8 +149,10 @@ extern t_bool (*sim_con_wired_out) (int32 c);
 
 /* Units */
 
-#define VSV_UBD         0                               /* boards: 60 Hz tick, NVRAM file */
+#define VSV_UBD         0                               /* boards: NVRAM file */
 #define VSV_UHI         VSV_BOARDS                      /* their host interfaces */
+#define VSV_UTK         (2 * VSV_BOARDS)                /* their 60 Hz ticks: units of their own, "disabled",
+                                                           so that SET VSV DISABLE doesn't find a busy board */
 
 #define VSV_TICK        16667                           /* us */
 #define VSV_HDELAY      60                              /* us, reaction of the firmware */
@@ -205,7 +208,7 @@ static const char *vsl_description (DEVICE *dptr);
 /* VSV data structures
 
    vsv_dev      VSV device descriptor
-   vsv_unit     units: boards, host interfaces
+   vsv_unit     units: boards, host interfaces, ticks
    vsv_reg      registers
    vsv_mod      modifiers
 */
@@ -215,17 +218,21 @@ static DIB vsv_dib = {
     1, IVCL (VSV), VEC_AUTO, { &vsv_inta }, IOLN_VSV
     };
 
-#define VSV_UFLAGS      (UNIT_IDLE | UNIT_ATTABLE)
+#define VSV_UFLAGS      UNIT_ATTABLE
 
 UNIT vsv_unit[] = {
-    { UDATA (&vsv_svc, VSV_UFLAGS, 0) },
-    { UDATA (&vsv_svc, VSV_UFLAGS, 0) },
-    { UDATA (&vsv_svc, VSV_UFLAGS, 0) },
-    { UDATA (&vsv_svc, VSV_UFLAGS, 0) },
+    { UDATA (NULL, VSV_UFLAGS, 0) },
+    { UDATA (NULL, VSV_UFLAGS, 0) },
+    { UDATA (NULL, VSV_UFLAGS, 0) },
+    { UDATA (NULL, VSV_UFLAGS, 0) },
     { UDATA (&vsv_hsvc, UNIT_DIS, 0) },
     { UDATA (&vsv_hsvc, UNIT_DIS, 0) },
     { UDATA (&vsv_hsvc, UNIT_DIS, 0) },
-    { UDATA (&vsv_hsvc, UNIT_DIS, 0) }
+    { UDATA (&vsv_hsvc, UNIT_DIS, 0) },
+    { UDATA (&vsv_svc, UNIT_IDLE | UNIT_DIS, 0) },
+    { UDATA (&vsv_svc, UNIT_IDLE | UNIT_DIS, 0) },
+    { UDATA (&vsv_svc, UNIT_IDLE | UNIT_DIS, 0) },
+    { UDATA (&vsv_svc, UNIT_IDLE | UNIT_DIS, 0) }
     };
 
 static REG vsv_reg[] = {
@@ -238,7 +245,7 @@ static REG vsv_reg[] = {
     { STRDATAD (KEYBOARD, vsv_bd[0].kbcode, 10, 8, 0, VSV_BOARDS, sizeof (VSV_BD), 0, "keyboard versions") },
     { DRDATAD (NUM, vsv_num, 8, "number of boards"), REG_HRO },
     { DRDATAD (CONSOLE, vsv_con, 8, "board that is the console terminal"), REG_HRO },
-    { BRDATAD (BOARDS, ((uint32 *) vsv_bd), 16, 32, sizeof (vsv_bd) / sizeof (uint32), "state of the boards"), REG_HRO },
+    { BRDATAD (BOARDS, ((uint32 *) vsv_bd), 16, 32, sizeof (vsv_bd) / (sizeof (uint32)), "state of the boards"), REG_HRO },
     { GRDATA (DEVADDR, vsv_dib.ba, DEV_RDX, 32, 0), REG_HRO },
     { DRDATAD (DEVLNT, vsv_dib.lnt, 32, "size of the register block"), REG_HRO },
     { GRDATA (DEVVEC, vsv_dib.vec, DEV_RDX, 16, 0), REG_HRO },
@@ -299,7 +306,7 @@ static DEBTAB vsv_debug[] = {
 
 DEVICE vsv_dev = {
     "VSV", vsv_unit, vsv_reg, vsv_mod,
-    2 * VSV_BOARDS, DEV_RDX, 8, 1, DEV_RDX, 8,
+    3 * VSV_BOARDS, DEV_RDX, 8, 1, DEV_RDX, 8,
     NULL, NULL, &vsv_reset,
     NULL, &vsv_attach, &vsv_detach,
     &vsv_dib, DEV_DISABLE | DEV_DIS | DEV_QBUS | DEV_DEBUG, 0,
@@ -1326,7 +1333,7 @@ for (port = PORT_HOST; port <= PORT_TRA; port++) {
 
 static t_stat vsv_svc (UNIT *uptr)
 {
-VSV_BD *b = &vsv_bd[uptr - &vsv_unit[VSV_UBD]];
+VSV_BD *b = &vsv_bd[uptr - &vsv_unit[VSV_UTK]];
 VSV_HD *h = &vsv_hd[b->num];
 
 sim_activate_after (uptr, VSV_TICK);
@@ -1425,7 +1432,7 @@ for (i = 0; i < VSV_BOARDS; i++) {
         (vsv_unit[VSV_UBD + i].flags | UNIT_DIS);
     b->num = i;
     if (!on) {
-        sim_cancel (&vsv_unit[VSV_UBD + i]);
+        sim_cancel (&vsv_unit[VSV_UTK + i]);
         sim_cancel (&vsv_unit[VSV_UHI + i]);
         vsv_close (b);
         b->irq = b->ready = FALSE;
@@ -1442,12 +1449,12 @@ for (i = 0; i < VSV_BOARDS; i++) {
     b->w = vsv_res[b->res].w;
     b->h = vsv_res[b->res].h;
     vsv_open (b);
-    if (pup || !b->noinit || !sim_is_active (&vsv_unit[VSV_UBD + i])) {
+    if (pup || !b->noinit || !sim_is_active (&vsv_unit[VSV_UTK + i])) {
         sim_cancel (&vsv_unit[VSV_UHI + i]);
         vsv_start (b);
         }
-    if (!sim_is_active (&vsv_unit[VSV_UBD + i]))
-        sim_activate_after (&vsv_unit[VSV_UBD + i], VSV_TICK);
+    if (!sim_is_active (&vsv_unit[VSV_UTK + i]))
+        sim_activate_after (&vsv_unit[VSV_UTK + i], VSV_TICK);
     }
 if (dis)
     vsv_con = -1;
@@ -1713,24 +1720,25 @@ const char helpText[] =
 " serial ports.  A VT220 emulator in its ROM makes it a terminal, which can be\n"
 " the console terminal of its own computer.\n\n"
 " The monitor and the keyboard are a window on the simulator's host system.\n"
-" After SET VSV ENABLE and at every reset, the board shows its self-test: after\n"
-" 5 seconds the test picture appears.  Return starts the terminal.  If the\n"
+" After SET VSV ENABLE and at every reset, the board shows its self-test:\n"
+" after 5 seconds the test picture appears.  Return starts the terminal.  If the\n"
 " NVRAM is empty, the number of the keyboard version (00 to 14) can be typed\n"
 " before.  The host's programs also end the picture.\n\n"
-" DEC's diagnostics CZVSWB0 (PDP-11) and NAVVA (MicroVAX) are the programs that\n"
-" are known to use the board.  DEC's graphics software (VCP, VIVID, VSV11\n"
+" DEC's diagnostics CZVSWB0 (PDP-11) and NAVVA (MicroVAX) are the programs\n"
+" that are known to use the board.  DEC's graphics software (VCP, VIVID, VSV11\n"
 " emulation) loads its own programs into the board: these are not supported\n"
 " yet.\n"
 /***************** 80 character line width template *************************/
 "1 Hardware Description\n"
 " The board has four word registers at 17772010 (more boards follow every 10\n"
-" octal), and a vector, usually 320:\n\n"
+" octal).  The vector is a floating one: 300 octal if there is no other device\n"
+" with a floating vector.  Interrupts have the bus request level 4.\n\n"
 "++offset  read                        write\n"
 "++0       low bits of the DMA address initialize the board\n"
 "++2       status                      command\n"
 "++4       parameter                   parameter\n\n"
 " Status: bit 15 status valid, 14 board was reset, 13 parameter ready, 12\n"
-" controller ready.  Interrupts have the bus request level 4.\n"
+" controller ready.\n"
 "2 $Registers\n"
 "1 Configuration\n"
 " A %D device is configured with various simh SET commands\n"
@@ -1793,9 +1801,15 @@ const char helpText[] =
 " computer are obeyed; any key stops pasting.  CTRL/C and CTRL/V alone go to\n"
 " the computer.  (On a Mac, Command-C and Command-V work, too.)\n"
 "1 Diagnostics\n"
-" CZVSWB0 (file ZVSWB0 of XXDP) runs all its tests, the operator's tests\n"
-" included.  Tests 12 to 16 need SET VSV0 LOOPBACK.  In the pointing device\n"
-" test, the mouse of the window is the Measurement Systems device.\n"
+" The PDP-11 diagnostic is ZVSWB0 of XXDP.  Enter the address 172010 and the\n"
+" vector that SHOW VSV displays.  Tests 12 to 16 need SET VSV0 LOOPBACK, and a\n"
+" line of VSL must not be connected.  Tests 18 to 22 are started separately:\n"
+" test pictures, keyboard, pointing device (the mouse of the window is the\n"
+" Measurement Systems device), other ports, NVRAM reset.  The keyboard and\n"
+" pointing device tests wait for a fixed number of instructions: with SET\n"
+" THROTTLE 500K, this is about 20 seconds as on a real PDP-11.\n\n"
+" For a MicroVAX, the diagnostic VSV21A (NAVVA) belongs to the MicroVAX\n"
+" Diagnostic Monitor; it needs SET VSV0 LOOPBACK, too.\n"
 "1 Status\n"
 "+sim> SHOW VSVn STATE\n\n"
 " shows what the firmware is doing, the LEDs, the NVRAM and the colours.\n"
