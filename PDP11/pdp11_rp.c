@@ -1579,6 +1579,13 @@ rpds[drv] = (rpds[drv] & ~DS_VV) | DS_MOL | DS_RDY | DS_DPR |
 rp_update_ds (DS_ATA, drv);
 }
 
+/* BOOT: what is wrong if the drive is not ready (sim_boot_unit_check) */
+
+static const char *rp_boot_check (UNIT *uptr, char *buf, size_t size)
+{
+return sim_spindle_boot_check (&rp_spindle[uptr - rp_dev.units], buf, size);
+}
+
 static void rp_spindles_init (void)
 {
 int32 drv;
@@ -1586,6 +1593,7 @@ int32 drv;
 for (drv = 0; drv < RP_NUMDR; drv++)
     sim_spindle_init (&rp_spindle[drv], &rp_unit[drv], &rp_spinup_ms, &rp_spindown_ms,
                       &rp_on_ready, NULL, SND_GRP_DISK, RP_SPIN_GAIN);
+sim_sound_register_boot_check (&rp_dev, &rp_boot_check);
 }
 
 /* Spin a drive down (STOP button, or UNLOAD in the realism mode): medium

@@ -207,6 +207,22 @@ void sim_sound_register_run_hook (void (*fn)(t_bool running));
 
 void sim_sound_register_enable_check (t_stat (*fn) (t_bool apply));
 
+/* Warning at BOOT if the unit to boot from cannot be read: nothing is
+   attached, or (realism mode) the drive is not running or the tape is not
+   loaded.  Many boot programs, e.g. VMB for the RP, HK and RL disks, wait
+   for the drive without a message.  The boot goes on: the drive can be
+   made ready meanwhile.
+
+   sim_sound_register_boot_check ()  a device's function that returns NULL
+       if the unit is ready, else what is wrong as the rest of a sentence
+       that begins with the unit's name (written into buf).  Registering
+       the same device twice is harmless.
+   sim_spindle_boot_check ()         this text for a drive with a spindle
+   sim_boot_unit_check ()            called by the BOOT commands */
+
+void sim_sound_register_boot_check (DEVICE *dptr, const char *(*fn) (UNIT *uptr, char *buf, size_t size));
+void sim_boot_unit_check (DEVICE *dptr, UNIT *uptr);
+
 /* Storage devices that are neither DEV_DISK nor DEV_TAPE (e.g. the VAX
    8600 console RL02, which does not use sim_disk): their attached units
    keep SET REALISM ENABLED/DISABLED from changing the timing under them, as
@@ -400,6 +416,7 @@ void sim_spindle_ready (SND_SPINDLE *sp);
 int32 sim_spindle_state (SND_SPINDLE *sp);
 void sim_spindle_wait (SND_SPINDLE *sp);
 t_stat sim_spindle_show (FILE *st, SND_SPINDLE *sp);
+const char *sim_spindle_boot_check (SND_SPINDLE *sp, char *buf, size_t size);
 
 /* Tape transports (reel-to-reel 9-track drives): the operator panel
    (load, rewind, unload, on-line), the physical tape position and the

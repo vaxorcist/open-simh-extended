@@ -753,6 +753,8 @@ if ((slptr = strchr (gbuf, '/'))) {                     /* found slash? */
 dptr = find_unit (gbuf, &uptr);                         /* find device */
 if ((dptr == NULL) || (uptr == NULL))
     return SCPE_ARG;
+if (flag == RU_BOOT)                                    /* BOOT command: */
+    sim_boot_unit_check (dptr, uptr);                   /* warn if the drive is not ready */
 dibp = (DIB *) dptr->ctxt;                              /* get DIB */
 if (dibp == NULL)                                       /* none (console */
     ba = 0;                                             /* floppy CS): as on */

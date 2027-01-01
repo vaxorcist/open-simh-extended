@@ -74,6 +74,7 @@
 */
 
 #include "vax_defs.h"
+#include "sim_sound.h"
 
 #define BOOT_CODE_FILENAME "vmb.exe"
 #include "vax_vmb_exe.h"                                /* SIMH's built-in VMB */
@@ -390,6 +391,8 @@ if ((dptr == NULL) || (uptr == NULL))
     return SCPE_ARG;
 if (dptr->flags & DEV_DIS)
     return sim_messagef (SCPE_NOFNC, "%s is disabled\n", dptr->name);
+if (flag == RU_BOOT)                                    /* BOOT command: */
+    sim_boot_unit_check (dptr, uptr);                   /* warn if the drive is not ready */
 dibp = (DIB *) dptr->ctxt;
 unitno = (int32) (uptr - dptr->units);
 r5v = 0;

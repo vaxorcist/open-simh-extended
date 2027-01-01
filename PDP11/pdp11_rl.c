@@ -351,6 +351,7 @@ t_stat rl_set_load (UNIT *, int32, CONST char *, void *);
 t_stat rl_show_load (FILE *, UNIT *, int32, CONST void *);
 t_stat rl_show_dstate (FILE *, UNIT *, int32, CONST void *);
 t_stat rl_set_online (UNIT *, int32, CONST char *, void *);
+t_stat rl_show_online (FILE *, UNIT *, int32, CONST void *);
 t_stat rl_show_spindle (FILE *, UNIT *, int32, CONST void *);
 static void rl_spindles_init (void);
 static void rl_spin_up (UNIT *uptr);
@@ -424,10 +425,8 @@ static const MTAB rl_mod[] = {
         &rl_set_online, NULL, NULL, "Set unit online (sound enabled: spin up)" },
     { MTAB_XTD|MTAB_VUN, 0, NULL, "OFFLINE",
         &rl_set_online, NULL, NULL, "Set unit offline (sound enabled: spin down)" },
-    { UNIT_OFFL,         0, "on line",  NULL,
-        NULL, NULL, NULL, "Unit online" },
-    { UNIT_OFFL, UNIT_OFFL, "off line", NULL,
-        NULL, NULL, NULL, "Unit offline" },
+    { MTAB_XTD|MTAB_VUN, 0, "on line", NULL,
+        NULL, &rl_show_online, NULL, "Display on line / off line" },
     { MTAB_XTD|MTAB_VUN|MTAB_NMO, 0, "SPINDLE", NULL,
         NULL, &rl_show_spindle, NULL, "Display the spindle state" },
     { UNIT_BRUSH,          0, NULL,          "NOBRUSH",
@@ -1275,6 +1274,17 @@ static void rl_on_stopped (UNIT *uptr)
     uptr->STAT = (uptr->STAT & ~RLDS_M_STATE) | RLDS_LOAD | RLDS_BHO | RLDS_VCK;
 }
 
+/* BOOT: what is wrong if the drive is not ready (sim_boot_unit_check) */
+
+static const char *rl_boot_check (UNIT *uptr, char *buf, size_t size)
+{
+    if (uptr->flags & UNIT_OFFL) {                      /* drive select off */
+        snprintf (buf, size, "is off line (SET %s ONLINE), the boot will wait or fail", sim_uname (uptr));
+        return buf;
+        }
+    return sim_spindle_boot_check (&rl_spindle[uptr - rl_dev.units], buf, size);
+}
+
 static void rl_spindles_init (void)
 {
     int32 i;
@@ -1282,6 +1292,7 @@ static void rl_spindles_init (void)
     for (i = 0; i < RL_NUMDR; i++)
         sim_spindle_init (&rl_spindle[i], &rl_unit[i], &rl_spinup_ms, &rl_spindown_ms,
                           &rl_on_ready, &rl_on_stopped, SND_GRP_DISK, RL_SPIN_GAIN);
+    sim_sound_register_boot_check (&rl_dev, &rl_boot_check);
 }
 
 /* LOAD button in: spin up (the drive state shows "Spin Up" meanwhile) */
@@ -1343,6 +1354,20 @@ t_stat rl_set_online (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
         rl_spin_down (uptr);
     if (!(sim_switches & SWMASK ('N')))
         sim_spindle_wait (&rl_spindle[uptr - rl_dev.units]);
+    return SCPE_OK;
+}
+
+/* SHOW RLn: on line or off line: the drive select, and in the realism mode
+   a loaded cartridge must be up to speed, too */
+
+t_stat rl_show_online (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+    t_bool offl = ((uptr->flags & UNIT_OFFL) != 0);
+
+    if (sim_sound_enabled () && (uptr->flags & UNIT_ATT) &&
+        (sim_spindle_state (&rl_spindle[uptr - rl_dev.units]) != SND_SPIN_READY))
+        offl = TRUE;
+    fprintf (st, offl ? "off line" : "on line");
     return SCPE_OK;
 }
 

@@ -25,6 +25,8 @@
 
    24-Nov-26    Ulli    The prompt's waits for spindles, tapes and streamers
                         end on the WRU character (Ctrl-E) or Ctrl-C
+   01-Jan-27    Ulli    BOOT warns if the unit cannot be read: nothing is
+                        attached, drive not running, tape not loaded
    17-Nov-26    Ulli    SET REALISM ENABLED/DISABLED and SHOW REALISM: the
                         realism mode under its own name (SET SOUND
                         ENABLED/DISABLED stays as a synonym)
@@ -1857,6 +1859,22 @@ switch (sim_spindle_state (sp)) {
 return SCPE_OK;
 }
 
+const char *sim_spindle_boot_check (SND_SPINDLE *sp, char *buf, size_t size)
+{
+int32 st = sim_spindle_state (sp);
+
+if (!snd_enabled || (st == SND_SPIN_READY))
+    return NULL;
+if (st == SND_SPIN_UP)
+    snprintf (buf, size, "is still spinning up, ready in %.0f s; the boot will wait or fail",
+              sim_sound_timer_left_s (&sp->tmr));
+else
+    snprintf (buf, size, "is %s, the boot will wait or fail.\n"
+              "%%SIM-WARNING: Stop with Ctrl-E, SET %s ONLINE, then CONTINUE or BOOT again",
+              (st == SND_SPIN_DOWN) ? "spinning down" : "offline (not running)", sim_uname (sp->uptr));
+return buf;
+}
+
 /* Tape transports (see sim_sound.h) */
 
 /* Reel geometry for the pitch of the reel motors: a reel holding len
@@ -3536,6 +3554,54 @@ if (n == NULL)
     return;
 snd_enable_checks = n;
 snd_enable_checks[snd_n_enable_checks++] = fn;
+}
+
+/* Warning at BOOT if the unit cannot be read (see sim_sound.h) */
+
+typedef struct {
+    DEVICE *dptr;
+    const char *(*fn) (UNIT *uptr, char *buf, size_t size);
+    } SND_BOOT_CHECK;
+
+static SND_BOOT_CHECK *snd_boot_checks = NULL;
+static int32 snd_n_boot_checks = 0;
+
+void sim_sound_register_boot_check (DEVICE *dptr, const char *(*fn) (UNIT *uptr, char *buf, size_t size))
+{
+SND_BOOT_CHECK *n;
+int32 i;
+
+for (i = 0; i < snd_n_boot_checks; i++)
+    if (snd_boot_checks[i].dptr == dptr)
+        return;
+n = (SND_BOOT_CHECK *) realloc (snd_boot_checks, (snd_n_boot_checks + 1) * sizeof (*n));
+if (n == NULL)
+    return;
+snd_boot_checks = n;
+snd_boot_checks[snd_n_boot_checks].dptr = dptr;
+snd_boot_checks[snd_n_boot_checks++].fn = fn;
+}
+
+void sim_boot_unit_check (DEVICE *dptr, UNIT *uptr)
+{
+char buf[CBUFSIZE];
+const char *why = NULL;
+int32 i;
+
+if (sim_quiet || (sim_switches & SWMASK ('Q')))
+    return;
+if (!(uptr->flags & UNIT_ATT)) {
+    if (uptr->flags & UNIT_ATTABLE)
+        sim_printf ("%%SIM-WARNING: nothing is attached to %s, the boot will wait or fail\n", sim_uname (uptr));
+    return;
+    }
+for (i = 0; i < snd_n_boot_checks; i++)
+    if (snd_boot_checks[i].dptr == dptr) {
+        why = snd_boot_checks[i].fn (uptr, buf, sizeof (buf));
+        break;
+        }
+if (why != NULL)
+    sim_printf ("%%SIM-WARNING: %s %s\n", sim_uname (uptr), why);
 }
 
 /* Switch the sound (and the realism mode) on or off */

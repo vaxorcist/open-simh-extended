@@ -1011,6 +1011,13 @@ uptr->TRK = 0;                                          /* heads at cylinder 0 *
 uptr->STAT = RB02DS_VCK;                                /* volume check */
 }
 
+/* BOOT: what is wrong if the drive is not ready (sim_boot_unit_check) */
+
+static const char *rb_boot_check (UNIT *uptr, char *buf, size_t size)
+{
+return sim_spindle_boot_check (&rb_spindle[uptr - rb_dev.units], buf, size);
+}
+
 static void rb_spindles_init (void)
 {
 int32 i;
@@ -1018,6 +1025,7 @@ int32 i;
 for (i = 0; i < RB_NUMDR; i++)
     sim_spindle_init (&rb_spindle[i], &rb_unit[i], &rb_spinup_ms, &rb_spindown_ms,
                       &rb_on_ready, NULL, SND_GRP_DISK, RB_SPIN_GAIN);
+sim_sound_register_boot_check (&rb_dev, &rb_boot_check);
 }
 
 /* SET RBn ONLINE/LOAD, OFFLINE/UNLOAD: the LOAD button of the RB02.

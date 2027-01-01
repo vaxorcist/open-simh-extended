@@ -36,6 +36,7 @@
 */
 
 #include "vax_defs.h"
+#include "sim_sound.h"
 
 #ifdef DONT_USE_INTERNAL_ROM
 #define BOOT_CODE_FILENAME "vmb.exe"
@@ -691,6 +692,8 @@ if (gbuf[0]) {
             dptr = find_unit (dbuf, &uptr);
             if ((dptr == NULL) || (uptr == NULL))
                 return SCPE_ARG;
+            if (flag == RU_BOOT)                        /* BOOT command: */
+                sim_boot_unit_check (dptr, uptr);       /* warn if the drive is not ready */
             unitno = (int32) (uptr - dptr->units);
              /* Page 2-16 of VAX750 Student Training suggests the following register state: */
             R[1] = (NEXUSBASE + (TR_MBA0 * (1 << REG_V_NEXUS)));    /* MBA Address */
@@ -710,6 +713,8 @@ if (gbuf[0]) {
             dptr = find_unit (dbuf, &uptr);
             if ((dptr == NULL) || (uptr == NULL))
                 return SCPE_ARG;
+            if (flag == RU_BOOT)                        /* BOOT command: */
+                sim_boot_unit_check (dptr, uptr);       /* warn if the drive is not ready */
             unitno = (int32) (uptr - dptr->units);
             dibp = (DIB *) dptr->ctxt;                  /* get DIB */
             if (dibp == NULL)
@@ -747,6 +752,19 @@ else {
         }
     if (*(((char *)rom) + (0x100 * vax750_bootdev) + 2) == 0)   /* no boot ROM there? */
         return sim_messagef (SCPE_ARG, "Boot device switch position %c has no boot ROM\n", 'A' + vax750_bootdev);
+    if (flag == RU_BOOT) {                      /* BOOT command: unit 0 of the ROM's device */
+        const char *id = ((const char *)rom) + (0x100 * vax750_bootdev);
+
+        for (i = 0; boot_tab[i].devname; i++)   /* (the ROM begins with its name, DB as "BD") */
+            if ((strlen (boot_tab[i].romdevalias) == 2) &&
+                (boot_tab[i].romdevalias[0] == id[1]) && (boot_tab[i].romdevalias[1] == id[0])) {
+                sprintf (dbuf, "%s0", boot_tab[i].devname);
+                dptr = find_unit (dbuf, &uptr);
+                if ((dptr != NULL) && (uptr != NULL))
+                    sim_boot_unit_check (dptr, uptr);   /* warn if the drive is not ready */
+                break;
+                }
+        }
     /* Page 2-16 of VAX750 Student Training suggests the following register state: */
     unitno = 0;
     R[0] = 0;
