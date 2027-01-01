@@ -1,4 +1,4 @@
-<!-- claude/VSV21_design.md  v3, 2027-01-01 -->
+<!-- claude/VSV21_design.md  v4, 2027-01-01 -->
 # VSV21: design and state
 
 Device `VSV` (the boards) and `VSL` (their serial lines), branch `vsv21`, patch 58. PDP-11
@@ -34,13 +34,19 @@ The window shows the self-test, after 5 seconds the test picture. Return starts 
 | `SET VSVn KEYBOARD=HOST`, `US` | characters of the host system's keyboard (default), or keys by their position as on a US keyboard |
 | `SET VSVn NOBUSINIT`, `BUSINIT` | switch E48-8: does a bus initialize reset the board? |
 | `SET VSVn LOOPBACK` | loopback connectors on the serial ports, for diagnostics |
-| `SET VSVn NOVIDEO` | no window |
+| `SET VSVn NOVIDEO`, `VIDEO` | close the window, open it again (default: `VIDEO`) |
 | `SHOW VSVn STATE` | firmware, LEDs, NVRAM, colours |
 | `ATTACH VSVn file` | keeps the NVRAM in a file |
 | `ATTACH VSL port` | serial lines over Telnet: board * 3 + 0 host, 1 pointing device, 2 transparent |
 
 Registers: 17772010, 17772020, ...; one floating vector (modulus 10, BR4); `SHOW VSV` shows it.
 On the PDP-11 it is 300 if no other device has a floating vector.
+
+**Without a window.** With `NOVIDEO` the board keeps running without a monitor: registers, DMA, interrupts
+and serial ports still work. Useful without a display (server, SSH, background service), for DEC's automatic
+diagnostics or driver tests, or to see only one of several boards. There is no VSV21 keyboard
+then; with `HOST=CONSOLE` the console goes back to the normal SIMH window in the meantime. `VIDEO` opens
+the window again with the board's present picture.
 
 **Keyboard version.** The two digits at the bottom of the test picture are the number of the LK201's
 national variant (00 US, 01 UK, 08 German ...; list in `HELP VSV`). It can be typed before Return while
