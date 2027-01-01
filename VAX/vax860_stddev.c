@@ -1424,6 +1424,13 @@ switch (rlcs_state) {
 return SCPE_OK;
 }
 
+/* BOOT: what is wrong if the drive is not ready (sim_boot_unit_check) */
+
+static const char *rlcs_boot_check (UNIT *uptr, char *buf, size_t size)
+{
+return sim_spindle_boot_check (&rlcs_spindle, buf, size);
+}
+
 /* Reset */
 
 t_stat rlcs_reset (DEVICE *dptr)
@@ -1443,6 +1450,7 @@ sim_cancel (&rlcs_unit);                                /* deactivate unit */
 sim_spindle_init (&rlcs_spindle, &rlcs_unit, &rlcs_spinup_ms, &rlcs_spindown_ms,
                   &rlcs_on_ready, NULL, SND_GRP_DISK, RLCS_SPIN_GAIN);  /* (once) */
 sim_sound_register_storage (&rlcs_dev);                 /* not DEV_DISK (no sim_disk) */
+sim_sound_register_boot_check (&rlcs_dev, &rlcs_boot_check);
 return SCPE_OK;
 }
 

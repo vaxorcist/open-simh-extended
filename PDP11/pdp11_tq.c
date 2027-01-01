@@ -2587,6 +2587,18 @@ tq_perr = err;                                          /* save error */
 return ERR;
 }
 
+/* BOOT: what is wrong if no tape is loaded (sim_boot_unit_check) */
+
+static const char *tq_boot_check (UNIT *uptr, char *buf, size_t size)
+{
+tq_set_ctx_unit (uptr);
+if (tq_hasvol (uptr))
+    return NULL;
+snprintf (buf, size, "has no tape loaded, the boot will wait or fail.\n"
+          "%%SIM-WARNING: Stop with Ctrl-E, SET %s LOAD, then CONTINUE or BOOT again", sim_uname (uptr));
+return buf;
+}
+
 /* Device attach */
 
 static t_stat tq_attach_body (UNIT *uptr, CONST char *cptr)
@@ -2656,6 +2668,7 @@ if (!tqc->plugs_inited) {
         tq_unit[d].unit_plug = d;
     }
 
+sim_sound_register_boot_check (dptr, &tq_boot_check);   /* (once) */
 if (!tq_sregs_set) {                                    /* realism: TK50 drives */
     sim_strm_set_defaults (&tq_sregs, &tq_tk50);
     tq_sregs_set = TRUE;

@@ -1524,7 +1524,14 @@ static const char simh_help1[] =
       " SHOW <unit> SPINDLE (disks) or SHOW <unit> TRANSPORT (tapes) shows\n"
       " how far it has got.  A guest that uses the unit meanwhile finds it not\n"
       " ready, as on the real hardware.  The WRU character (Ctrl-E) or Ctrl-C\n"
-      " also ends a wait early; the drive goes on, and a DO script stops.\n"
+      " also ends a wait early; the drive goes on, and a DO script stops.\n\n"
+      " ATTACH only puts the pack or tape in: start the drive before BOOT, e.g.\n\n"
+      "++ATTACH RP0 file\n"
+      "++SET RP0 ONLINE\n"
+      "++BOOT RP0\n\n"
+      " BOOT prints a warning if the drive is not ready.  Many boot programs\n"
+      " then wait for it without a message, like the real machine: stop with\n"
+      " Ctrl-E, set the drive ONLINE and CONTINUE.\n\n"
       " The commands of each drive are in its own help (e.g. HELP RL).\n"
 #define HLP_SET_SOUND "*Commands SET Sound"
       "3Sound\n"
@@ -9614,6 +9621,7 @@ else if (flag == RU_BOOT) {                             /* boot */
     if ((uptr->flags & UNIT_ATTABLE) &&                 /* if attable, att? */
         !(uptr->flags & UNIT_ATT))
         return SCPE_UNATT;
+    sim_boot_unit_check (dptr, uptr);                   /* warn if the drive is not ready */
     unitno = (int32) (uptr - dptr->units);              /* recover unit# */
     if ((r = sim_run_boot_prep (flag)) != SCPE_OK)      /* reset sim */
         return r;

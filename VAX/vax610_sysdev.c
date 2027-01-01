@@ -32,6 +32,7 @@
 */
 
 #include "vax_defs.h"
+#include "sim_sound.h"
 
 #ifdef DONT_USE_INTERNAL_ROM
 #define BOOT_CODE_FILENAME "ka610.bin"
@@ -425,6 +426,8 @@ if (gbuf[0]) {
             dptr = find_unit (dbuf, &uptr);
             if ((dptr == NULL) || (uptr == NULL))
                 return SCPE_ARG;
+            if (flag == RU_BOOT)                        /* BOOT command: */
+                sim_boot_unit_check (dptr, uptr);       /* warn if the drive is not ready */
             unitno = (int32) (uptr - dptr->units);
             }
         if ((unitno == -1) && 
@@ -433,6 +436,8 @@ if (gbuf[0]) {
             dptr = find_unit (dbuf, &uptr);
             if ((dptr == NULL) || (uptr == NULL))
                 return SCPE_ARG;
+            if (flag == RU_BOOT)                        /* BOOT command: */
+                sim_boot_unit_check (dptr, uptr);       /* warn if the drive is not ready */
             unitno = (int32) (uptr - dptr->units);
             }
         if (unitno == -1)

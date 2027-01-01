@@ -1289,6 +1289,17 @@ st = ts_reel.state;
 return (st == SND_REEL_READY) || (st == SND_REEL_MOVING) || (st == SND_REEL_REWINDING);
 }
 
+/* BOOT: what is wrong if the transport is off-line (sim_boot_unit_check) */
+
+static const char *ts_boot_check (UNIT *uptr, char *buf, size_t size)
+{
+if (ts_is_online ())
+    return NULL;
+snprintf (buf, size, "is off-line, the boot will wait or fail.\n"
+          "%%SIM-WARNING: Stop with Ctrl-E, SET TS ONLINE, then CONTINUE or BOOT again");
+return buf;
+}
+
 /* Attention message (if enabled): now if the tape owns the message buffer,
    else queued for the next command */
 
@@ -1426,6 +1437,7 @@ t_bool rew = FALSE;
 
 sim_reel_init (&ts_reel, &ts_unit, &ts_load_ms, &ts_unload_ms, &ts_reel_ft,
                &ts_reel_done, SND_GRP_TAPE, 1.0);
+sim_sound_register_boot_check (&ts_dev, &ts_boot_check);
 if (ty != ts_rtype) {                                   /* TS11 or TSV05 (bus) */
     ts_rtype = ty;
     ts_load_ms = ty->load_ms;

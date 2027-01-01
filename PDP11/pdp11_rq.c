@@ -1521,6 +1521,7 @@ static void rq_nat_mod_build (void);
 static void rq_help_nat (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 const char *rq_description (DEVICE *dptr);
 t_stat rq_set_online (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+static const char *rq_boot_check (UNIT *uptr, char *buf, size_t size);
 t_stat rq_show_spindle (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static RQ_RLZ_TYPE *rq_rlz_type (UNIT *uptr);
 static UNIT *rq_spindle_owner (UNIT *uptr);
@@ -4056,6 +4057,7 @@ if (cidx < 0)                                           /* not found??? */
     return SCPE_IERR;
 cp = rq_ctxmap[cidx];                                   /* get context */
 cp->cnum = cidx;                                        /* init index */
+sim_sound_register_boot_check (dptr, &rq_boot_check);   /* (once) */
 if ((cp->ctype == DEFAULT_CTYPE) || rq_ctype_auto[cidx]) {  /* never set by hand: */
     cp->ctype = (UNIBUS    ? UDA50A_CTYPE :         /* the bus's default, at every */
                  MICROVAX1 ? RQDX1_CTYPE : RQDX3_CTYPE);    /* reset (a PDP-11 */
@@ -4574,6 +4576,22 @@ if (optr != uptr) {                                     /* RCF25 of an RC25 */
 if ((sp = rq_spindle_peek (uptr)) == NULL)
     return (optr == uptr) || !sim_sound_enabled ();
 return (sim_spindle_state (sp) == SND_SPIN_READY);
+}
+
+/* BOOT: what is wrong if the drive is not ready (sim_boot_unit_check) */
+
+static const char *rq_boot_check (UNIT *uptr, char *buf, size_t size)
+{
+UNIT *optr = rq_spindle_owner (uptr);
+SND_SPINDLE *sp = rq_spindle_peek (uptr);
+
+if (!sim_sound_enabled () || rq_ready (uptr))
+    return NULL;
+if ((optr != NULL) && (optr != uptr) && !(optr->flags & UNIT_ATT)) {
+    snprintf (buf, size, "is offline: the RC25 has no cartridge in %s; the boot will wait or fail", sim_uname (optr));
+    return buf;
+    }
+return (sp != NULL) ? sim_spindle_boot_check (sp, buf, size) : NULL;
 }
 
 /* A unit loses its online state because its spindle stops or its

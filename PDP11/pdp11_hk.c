@@ -1696,6 +1696,13 @@ return ((uptr->flags & UNIT_ATT) != 0) &&
 
 /* Set up the drives' spindles (once) */
 
+/* BOOT: what is wrong if the drive is not ready (sim_boot_unit_check) */
+
+static const char *hk_boot_check (UNIT *uptr, char *buf, size_t size)
+{
+return sim_spindle_boot_check (&hk_spindle[uptr - hk_dev.units], buf, size);
+}
+
 static void hk_spindles_init (void)
 {
 int32 drv;
@@ -1703,6 +1710,7 @@ int32 drv;
 for (drv = 0; drv < HK_NUMDR; drv++)
     sim_spindle_init (&hk_spindle[drv], &hk_unit[drv], &hk_spinup_ms, &hk_spindown_ms,
                       &hk_on_ready, NULL, SND_GRP_DISK, HK_SPIN_GAIN);
+sim_sound_register_boot_check (&hk_dev, &hk_boot_check);
 }
 
 /* Spin a drive up (RUN button) */
