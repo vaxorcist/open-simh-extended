@@ -51,8 +51,9 @@ obeys XOFF and XON; any key stops it.
 
 ## 2. Sources
 
-- *VSV21 Hardware and Diagnostics Manual*, *VSV21 Installation and User's Guide*, the further
-  manuals Ulli supplied; gunkies.org, "VSV21 Graphic System"
+- DEC, VSV21 Version 2.0: *User Guide* (AZ-FV70B), *Installation Manual* (AZ-FV71B), *Software
+  Installation Guide* (AA-FV66B), *Programmer's Guide* (AA-FV67D), *Pocket Service Guide*
+  (EK-VSV21-PSG-003), *Release Notes* (AV-HU85A); gunkies.org, "VSV21 Graphic System"
 - Listing of DEC's diagnostic CZVSWA0, and the programs CZVSWB0 (XXDP) and NAVVA (MicroVAX
   Diagnostic Monitor)
 - Hitachi U75, *HD63484 ACRTC User's Manual* (1985)
