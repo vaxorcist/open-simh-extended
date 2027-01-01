@@ -131,6 +131,7 @@ typedef struct vsv_board {
     t_bool blink;                                       /* blink and cursor timer runs */
     uint32 res;                                         /* resolution switches: bit 1 = 512 dots, bit 0 = high */
     uint32 w, h;                                        /* that resolution */
+    t_bool uskbd;                                       /* keys by their position, as on a US keyboard */
     uint32 scale;                                       /* size of the window: n * 640 by n * 480 */
     t_bool novideo;                                     /* window switched off by the user */
     /* firmware */
