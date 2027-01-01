@@ -1,0 +1,132 @@
+<!-- claude/VSV21_design.md  v1, 2027-01-01 -->
+# VSV21: design and state
+
+Device `VSV` (the boards) and `VSL` (their serial lines), branch `vsv21`, patch 58. PDP-11
+(Q-bus), MicroVAX I, II and 3900. Off by default.
+
+The VSV21 (module M7656) is a colour graphics controller for the Q22-bus: a 68000 processor, a
+Hitachi HD63484 graphics chip (ACRTC), 16 colours of 4096, DMA, NVRAM and four serial ports.
+Its ROM contains a self-test, micro-diagnostics and a VT220 emulator, so that it can be the
+console terminal of its own computer. DEC's host software loads more programs into it.
+
+**State:** board, screen and terminal work (stage 1). DEC's graphics software (VCP, VIVID,
+VSV11 emulation) does not run yet (stage 2, section 7).
+
+## 1. Use
+
+The board as console terminal of a MicroVAX or PDP-11:
+
+```
+set vsv enable
+set vsv0 nobusinit
+set vsv0 host=console
+```
+
+The window shows the self-test, after 5 seconds the test picture. Return starts the terminal.
+
+| Command | Meaning |
+|---|---|
+| `SET VSV ENABLE` | one VSV21 with a window |
+| `SET VSV DEVICES=n` | 1 to 4 boards, each with its window; units VSV0 to VSV3 |
+| `SET VSVn RESOLUTION=` | `640x480`, `640x240`, `512x512`, `512x256` (switches E48-9, -10) |
+| `SET VSVn HOST=CONSOLE`, `LINE` | cable of the host port: console port, or line of VSL |
+| `SET VSVn SCALE=n` | size of the window, 1 to 4; it can also be enlarged with the mouse |
+| `SET VSVn NOBUSINIT`, `BUSINIT` | switch E48-8: does a bus initialize reset the board? |
+| `SET VSVn LOOPBACK` | loopback connectors on the serial ports, for diagnostics |
+| `SET VSVn NOVIDEO` | no window |
+| `SHOW VSVn STATE` | firmware, LEDs, NVRAM, colours |
+| `ATTACH VSVn file` | keeps the NVRAM in a file |
+| `ATTACH VSL port` | serial lines over Telnet: board * 3 + 0 host, 1 pointing device, 2 transparent |
+
+Registers: 17772010, 17772020, ...; one floating vector (modulus 10, BR4); `SHOW VSV` shows it.
+On the PDP-11 it is 300 if no other device has a floating vector.
+
+**Keyboard.** The terminal takes characters as the host system's keyboard gives them, in any
+language. F1 Hold Screen, F5 Break, F11 or Esc ESC, F12 backspace; Insert, Delete, Home, End, Page
+Up/Down the six editing keys; Num Lock, keypad / * - PF1 to PF4, keypad + the keypad comma.
+
+**Copy and paste.** Dragging with the left button copies the text when the button is released.
+Ctrl+Shift+V, Shift+Insert or the middle button paste (on a Mac Command+C, Command+V, too). Pasting
+obeys XOFF and XON; any key stops it.
+
+## 2. Sources
+
+- *VSV21 Hardware and Diagnostics Manual*, *VSV21 Installation and User's Guide*, the further
+  manuals Ulli supplied; gunkies.org, "VSV21 Graphic System"
+- Listing of DEC's diagnostic CZVSWA0, and the programs CZVSWB0 (XXDP) and NAVVA (MicroVAX
+  Diagnostic Monitor)
+- Hitachi U75, *HD63484 ACRTC User's Manual* (1985)
+
+No dump of the ROM and no kit of DEC's VSV21 software is known.
+
+## 3. Structure
+
+| File (`PDP11/`) | Content |
+|---|---|
+| `pdp11_vsv.c`, `.h` | registers, packets, DMA, interrupts, micro-diagnostics, NVRAM, colours, serial ports, window |
+| `pdp11_vsv_vt.c` | VT220 terminal, keyboard, copy and paste |
+| `pdp11_vsv_font.h` | characters: public domain font 6x10 of the X Window System and own ones, not DEC's |
+| `hd63484.c`, `.h` | ACRTC with all drawing and data commands; usable for other devices |
+| `pdp11_vsv_cpu.c` | 68000: Musashi, as in AltairZ80 (unchanged), for programs that the host loads |
+
+The functions of the ROM are new C code ("high level emulation"). Drawing commands and 68000
+programs of the host are really executed.
+
+`sim_video` (SDL2) has additions that existing devices do not use unless they ask for them
+(`SIM_VID_WINDOW_INPUT`): every window has its own input queue, typed characters in the
+host's language, mouse position, clipboard, shape of the dots, sharp scaling. So a VSV21 works beside a
+VCB01. `sim_console` has two hooks that join the console to a device (`HOST=CONSOLE`).
+
+## 4. Host interface, as the diagnostics show it
+
+- Status register: 15 SVL (status valid), 14 ERR (board was reset), 13 PRY (parameter ready), 12 CRY
+  (controller ready). After a reset D000 hex. CRY is off while a parameter waits (A000 exactly).
+  Any write to the command or parameter register clears ERR.
+- Command 1400 + bits enables interrupts: bit 1 when a parameter is ready, bit 0 when the
+  controller is ready.
+- Packets: type and word count, then words. Type 10 octal: identification ("V2.0SIM"), 11: result
+  of a micro-diagnostic, 176: fatal error, exactly 9 words, 177: error, exactly 2 words.
+- Buffer descriptor: length in words in the high byte and address bits 16 up in the low byte, then the
+  low address. DMA command: opcode, high address, low address, length in bytes, RAM page (4096 bytes).
+- Addresses on the board: NVRAM 008000, DUART A00020, colour table A00060 to A0007E.
+
+**Assumptions**, because nothing known shows them: place and size of the RAM (010000, 512 KB),
+contents of the error packets, type of the packet after a DMA (2), default colours.
+
+## 5. Tests (2027-01-01)
+
+| Test | Result |
+|---|---|
+| CZVSWB0 (PDP-11/73), automatic tests, with and without interrupts, 3 passes | 0 errors |
+| CZVSWB0, operator tests 17 to 22 (NVRAM, 8 pictures, keyboard, pointing device) | 0 errors |
+| NAVVA in the MicroVAX Diagnostic Monitor (MicroVAX II), tests 1 to 15, user and service mode | passed |
+| ACRTC, 39 checks against Hitachi's manual (`tests/vsv21/actest.c`) | passed |
+| `vttest`: cursor, screen, character sets, reports, insert and delete | correct, checked by eye |
+| VMS V5.5-2 on the MicroVAX II with the VSV21 as console: boot, login, EDT, Break | works; VMS recognizes a VT200 |
+| Pasting 41 lines (2900 characters, with umlauts) into EDT; copying | every line correct |
+| 2 boards, 4 resolutions, NVRAM file, SAVE and RESTORE, VCB01 beside the VSV21 | works |
+| VAXstation 3100 M30 (SPX window): self-test before and after the changes to `sim_video` | same picture (one digit of the network test differs) |
+| makefile: pdp11, microvax1, microvax2, microvax3900, vaxstation3100m30, vaxstation4000m60, infoserver100, vax780, pdp8, altairz80; CMake: pdp11, vax, microvax1, microvax2, vax780 | build |
+
+Not tested: VSV21 on a running MicroVAX I or 3900, RSX, Windows and macOS.
+
+CZVSWB0: answer 172010 and the vector of `SHOW VSV` (the program proposes 320); tests 12 to 16
+need `LOOPBACK`; for the keyboard and pointing device tests `SET THROTTLE 500K`, because the
+program waits by counting instructions.
+
+## 6. Limits
+
+- The terminal has no VT52 mode, 132 columns, double size characters or SET-UP.
+- Characters and the test picture are similar to DEC's, not the same.
+- Zoom, pan and split screens of the ACRTC were not seen in use by DEC's programs.
+
+## 7. Next: VIVID
+
+Needed is DEC's kit, or a dump of the board's ROM:
+
+- VMS: *MicroVAX VSV21 Support Software* (SPD 28.20)
+- RSX-11M, M-PLUS, Micro/RSX: *VSV21* software (SPD 13.65)
+
+Files that show the right kit: `KERNEL.V21`, `VIVID.V21`, `VS11EM.V21`, `VCP`, `VSDRIVER`,
+`VSDRV.MAC`. They contain the 68000 programs that DEC loads into the board; they will show
+what the ROM must provide, and settle the assumptions of section 4.
