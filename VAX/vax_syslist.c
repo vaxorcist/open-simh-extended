@@ -24,6 +24,7 @@
    in this Software without prior written authorization from Robert M Supnik.
 
    31-Dec-2026  Ulli    Added the KMV1A (KMV device)
+   31-Dec-2026  Ulli    Added the VSV21 (VSV and VSL devices)
    21-Dec-2026  Ulli    ka655_ssc (vax_ssc.c) for the battery-low bit
    21-Sep-2022  RMS     Restored VH11
    17-Feb-2020  RMS     Disabled VH11
@@ -74,6 +75,8 @@ extern DEVICE vs_dev;
 extern DEVICE dpv_dev;
 extern DEVICE duv_dev;
 extern DEVICE kmv_dev;
+extern DEVICE vsv_dev;
+extern DEVICE vsl_dev;
 extern DEVICE dmv_dev;
 
 extern UNIT cpu_unit;
@@ -112,6 +115,8 @@ DEVICE *sim_devices[] = {
     &dpv_dev,
     &duv_dev,
     &kmv_dev,
+    &vsv_dev,                                   /* VSV21 */
+    &vsl_dev,
     &dmv_dev,
     NULL
     };

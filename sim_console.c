@@ -23,6 +23,8 @@
    used in advertising or otherwise to promote the sale, use or other dealings
    in this Software without prior written authorization from Robert M Supnik.
 
+   31-Dec-26    Ulli    Terminals wired to the console port (sim_con_wired_in,
+                        sim_con_wired_out)
    20-Dec-26    Ulli    Register sampling: the DITHER percentage of a COLLECT
                         setup is stored and dithers the interval around its
                         value (it was never stored, and the formula gave the
@@ -2898,6 +2900,27 @@ fprintf (st, "Console Send processing:\n");
 return sim_show_send_input (st, &sim_con_send);
 }
 
+/* A device that is wired to the console port, such as a terminal in a display window.
+
+   sim_con_wired_in returns the next character typed there, in the form of sim_poll_kbd, or SCPE_OK.
+   sim_con_wired_out shows a character and returns TRUE, or FALSE when the terminal is not
+   available: then the character goes to the normal console.  Input of the normal console is always
+   accepted, so that the simulator can be stopped and SEND works; EXPECT and the log work too.
+*/
+
+t_stat (*sim_con_wired_in) (void) = NULL;
+t_bool (*sim_con_wired_out) (int32 c) = NULL;
+
+static t_bool sim_con_wired_put (int32 c)
+{
+if ((sim_con_wired_out == NULL) || !sim_con_wired_out (c))
+    return FALSE;
+++sim_con_pos;
+if (sim_log)
+    fputc (c, sim_log);
+return TRUE;
+}
+
 /* Poll for character */
 
 t_stat sim_poll_kbd (void)
@@ -2907,6 +2930,8 @@ t_stat c;
 sim_last_poll_kbd_time = sim_os_msec ();                    /* record when this poll happened */
 if (sim_send_poll_data (&sim_con_send, &c))                 /* injected input characters available? */
     return c;
+if (sim_con_wired_in && ((c = sim_con_wired_in ()) != SCPE_OK))
+    return c;                                               /* character of a wired terminal */
 if (!sim_rem_master_mode) {
     if ((sim_con_ldsc.rxbps) &&                             /* rate limiting && */
         (sim_gtime () < sim_con_ldsc.rxnexttime))           /* too soon? */
@@ -2950,6 +2975,8 @@ return SCPE_OK;
 t_stat sim_putchar (int32 c)
 {
 sim_exp_check (&sim_con_expect, c);
+if (sim_con_wired_put (c))                              /* wired terminal? */
+    return SCPE_OK;
 if ((sim_con_tmxr.master == 0) &&                       /* not Telnet? */
     (sim_con_ldsc.serport == 0)) {                      /* and not serial port */
     ++sim_con_pos;                                      /* bookkeeping */
@@ -2975,6 +3002,8 @@ t_stat sim_putchar_s (int32 c)
 t_stat r;
 
 sim_exp_check (&sim_con_expect, c);
+if (sim_con_wired_put (c))                              /* wired terminal? */
+    return SCPE_OK;
 if ((sim_con_tmxr.master == 0) &&                       /* not Telnet? */
     (sim_con_ldsc.serport == 0)) {                      /* and not serial port */
     ++sim_con_pos;                                      /* bookkeeping */

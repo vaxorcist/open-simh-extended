@@ -54,6 +54,10 @@ add_simulator(pdp11
         pdp11_dmc.c
         pdp11_duv.c
         pdp11_kmv.c
+        pdp11_vsv.c
+        pdp11_vsv_vt.c
+        pdp11_vsv_cpu.c
+        hd63484.c
         pdp11_kmc.c
         pdp11_dup.c
         pdp11_pcl.c

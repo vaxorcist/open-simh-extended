@@ -183,6 +183,33 @@ struct key_event {
     VID_DISPLAY *vptr;                                    /* which display */
     };
 
+/* Input of a window opened with SIM_VID_WINDOW_INPUT (vid_poll_input_window) */
+
+struct window_input {
+    uint32 key;                                           /* key sym: by the character on the host's key */
+    uint32 pos;                                           /* key sym: by the position on a US keyboard */
+    uint32 state;                                         /* key state change, SIM_KEYPRESS_TEXT or SIM_MOUSE_INPUT */
+    uint32 ucs;                                           /* SIM_KEYPRESS_TEXT: typed character (Unicode); */
+                                                          /* SIM_MOUSE_INPUT: 1 = button changed */
+    uint32 mod;                                           /* SIM_KEYMOD_x at the time of the event */
+    int32 x_rel;                                          /* SIM_MOUSE_INPUT: motion, in units of the display */
+    int32 y_rel;
+    int32 x_pos;                                          /* SIM_MOUSE_INPUT: position in the video buffer */
+    int32 y_pos;                                          /* (outside of it as well) */
+    uint32 buttons;                                       /* SIM_MOUSE_INPUT: bit 0 left, 1 middle, 2 right */
+    };
+
+#define SIM_KEYPRESS_TEXT      3                          /* a character was typed */
+#define SIM_MOUSE_INPUT        4                          /* mouse moved, or button changed */
+
+#define SIM_KEYMOD_SHIFT       1
+#define SIM_KEYMOD_CTRL        2
+#define SIM_KEYMOD_ALT         4
+#define SIM_KEYMOD_CAPS        8
+#define SIM_KEYMOD_GUI         32                         /* Command key, Windows key */
+#define SIM_KEYMOD_ALTGR       16                         /* right Alt: some systems report it with Ctrl */
+
+typedef struct window_input SIM_WINDOW_INPUT;
 typedef struct mouse_event SIM_MOUSE_EVENT;
 typedef struct key_event SIM_KEY_EVENT;
 
@@ -191,6 +218,8 @@ t_stat vid_open (DEVICE *dptr, const char *title, uint32 width, uint32 height, i
                                                             /* code responsible for cursor display in video) */
 #define SIM_VID_IGNORE_VBAR         2                       /* ignore video buffer aspect ratio */
 #define SIM_VID_RESIZABLE           4                       /* video screen is resizable */
+#define SIM_VID_WINDOW_INPUT        8                       /* keyboard, typed characters and mouse of this window */
+                                                            /* are only returned by vid_poll_input_window */
 typedef void (*VID_QUIT_CALLBACK)(void);
 t_stat vid_register_quit_callback (VID_QUIT_CALLBACK callback);
 typedef void (*VID_GAMEPAD_CALLBACK)(int, int, int);
@@ -218,6 +247,12 @@ extern int vid_active;
 void vid_set_cursor_position (int32 x, int32 y);        /* cursor position (set by calling code) */
 void vid_set_window_size (VID_DISPLAY *vptr, int32 x, int32 y);            /* window size (set by calling code) */
 void vid_render_set_logical_size (VID_DISPLAY *vptr, int32 w, int32 h);
+void vid_set_display_aspect (VID_DISPLAY *vptr, int32 w, int32 h);         /* show the video buffer with the shape w : h */
+                                                                           /* and make the window that large: non-square dots */
+void vid_set_clipboard (VID_DISPLAY *vptr, const char *text);              /* copy text (UTF-8) to the clipboard */
+void vid_request_paste (VID_DISPLAY *vptr);                                /* ask for the text of the clipboard */
+char *vid_get_paste (VID_DISPLAY *vptr);                                   /* it has arrived (UTF-8, free it), or NULL */
+t_stat vid_poll_input_window (VID_DISPLAY *vptr, SIM_WINDOW_INPUT *ev);    /* next input event of a SIM_VID_WINDOW_INPUT window */
 
 t_stat vid_open_window (VID_DISPLAY **vptr, DEVICE *dptr, const char *title, uint32 width, uint32 height, int flags);
 t_stat vid_close_window (VID_DISPLAY *vptr);
