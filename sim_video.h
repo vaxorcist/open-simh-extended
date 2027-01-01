@@ -189,10 +189,13 @@ struct window_input {
     uint32 key;                                           /* key sym: by the character on the host's key */
     uint32 pos;                                           /* key sym: by the position on a US keyboard */
     uint32 state;                                         /* key state change, SIM_KEYPRESS_TEXT or SIM_MOUSE_INPUT */
-    uint32 ucs;                                           /* SIM_KEYPRESS_TEXT: typed character (Unicode) */
+    uint32 ucs;                                           /* SIM_KEYPRESS_TEXT: typed character (Unicode); */
+                                                          /* SIM_MOUSE_INPUT: 1 = button changed */
     uint32 mod;                                           /* SIM_KEYMOD_x at the time of the event */
     int32 x_rel;                                          /* SIM_MOUSE_INPUT: motion, in units of the display */
     int32 y_rel;
+    int32 x_pos;                                          /* SIM_MOUSE_INPUT: position in the video buffer */
+    int32 y_pos;                                          /* (outside of it as well) */
     uint32 buttons;                                       /* SIM_MOUSE_INPUT: bit 0 left, 1 middle, 2 right */
     };
 
@@ -203,6 +206,7 @@ struct window_input {
 #define SIM_KEYMOD_CTRL        2
 #define SIM_KEYMOD_ALT         4
 #define SIM_KEYMOD_CAPS        8
+#define SIM_KEYMOD_GUI         32                         /* Command key, Windows key */
 #define SIM_KEYMOD_ALTGR       16                         /* right Alt: some systems report it with Ctrl */
 
 typedef struct window_input SIM_WINDOW_INPUT;
@@ -245,6 +249,9 @@ void vid_set_window_size (VID_DISPLAY *vptr, int32 x, int32 y);            /* wi
 void vid_render_set_logical_size (VID_DISPLAY *vptr, int32 w, int32 h);
 void vid_set_display_aspect (VID_DISPLAY *vptr, int32 w, int32 h);         /* show the video buffer with the shape w : h */
                                                                            /* and make the window that large: non-square dots */
+void vid_set_clipboard (VID_DISPLAY *vptr, const char *text);              /* copy text (UTF-8) to the clipboard */
+void vid_request_paste (VID_DISPLAY *vptr);                                /* ask for the text of the clipboard */
+char *vid_get_paste (VID_DISPLAY *vptr);                                   /* it has arrived (UTF-8, free it), or NULL */
 t_stat vid_poll_input_window (VID_DISPLAY *vptr, SIM_WINDOW_INPUT *ev);    /* next input event of a SIM_VID_WINDOW_INPUT window */
 
 t_stat vid_open_window (VID_DISPLAY **vptr, DEVICE *dptr, const char *title, uint32 width, uint32 height, int flags);

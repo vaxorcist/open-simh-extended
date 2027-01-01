@@ -88,6 +88,10 @@ typedef struct {
     t_bool swallow;                                     /* a keypad key was handled: ignore its character */
     uint8 hq[512];                                      /* characters held back by Hold Screen */
     uint32 hqn;
+    t_bool xoff;                                        /* the host sent XOFF */
+    t_bool selon;                                       /* text is selected with the mouse */
+    t_bool drag;                                        /* button is still down */
+    int32 sa, se;                                       /* selection: first and last place, row * 80 + column */
     } VT220;
 
 /* Board */
@@ -106,7 +110,8 @@ typedef struct vsv_board {
     uint32 par[8];                                      /* parameters since the last command */
     uint32 npar;
     uint32 dmaa;                                        /* last DMA address */
-    t_bool ie, irq;                                     /* interrupts enabled, requested */
+    uint32 ie;                                          /* interrupts enabled: bit 1 parameter, bit 0 ready */
+    t_bool irq;                                         /* interrupt requested */
     t_bool ready;                                       /* firmware runs */
     t_bool dma;                                         /* DMA buffers are defined */
     t_bool stop;                                        /* stopped after a fatal error */
@@ -126,6 +131,7 @@ typedef struct vsv_board {
     t_bool blink;                                       /* blink and cursor timer runs */
     uint32 res;                                         /* resolution switches: bit 1 = 512 dots, bit 0 = high */
     uint32 w, h;                                        /* that resolution */
+    uint32 scale;                                       /* size of the window: n * 640 by n * 480 */
     t_bool novideo;                                     /* window switched off by the user */
     /* firmware */
     uint32 mode;                                        /* self-test, picture, terminal */
@@ -160,6 +166,8 @@ typedef struct {
     uint32 cur;                                         /* cursor as shown */
     t_bool all;                                         /* show everything again */
     uint32 frames;                                      /* copy of the board's: differs after RESTORE */
+    char *paste;                                        /* text that is being pasted */
+    size_t pastep;                                      /* position in it */
     } VSV_HD;
 
 extern VSV_HD vsv_hd[VSV_BOARDS];
@@ -194,6 +202,9 @@ uint32 vsv_cpu_call (VSV_BD *b, uint32 pc, uint32 cycles, uint32 *d0); /* call a
 void vsvt_reset (VSV_BD *b);                              /* start the terminal with an empty screen */
 void vsvt_putc (VSV_BD *b, uint8 c);                      /* character from the host */
 void vsvt_key (VSV_BD *b, const SIM_WINDOW_INPUT *ev);    /* key or character of the window */
+void vsvt_mouse (VSV_BD *b, const SIM_WINDOW_INPUT *ev, uint32 last); /* select text */
+void vsvt_paste (VSV_BD *b, uint32 room);               /* send pasted text, at most room characters */
+t_bool vsvt_selected (VSV_BD *b, uint32 y, uint32 *x0, uint32 *x1); /* selected dots of a line, to x1 - 1 */
 void vsvt_draw (VSV_BD *b);                               /* bring changed rows into the pixel memory */
 t_bool vsvt_cursor (VSV_BD *b, uint32 *x, uint32 *y, uint32 *w, uint32 *h); /* cursor visible? and where */
 void vsvt_text (VSV_BD *b, int32 x, int32 y, uint32 fg, uint32 bg, uint32 sx, uint32 sy, const uint8 *s); /* text at a dot */

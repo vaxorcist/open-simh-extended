@@ -33,8 +33,8 @@
    own computer.  DEC's host software loads further programs into the board.
 
    No dump of the ROM is known.  This simulation therefore provides the functions of the ROM in C, as far as
-   they are documented: by the manuals (EK-VSV21-UG, -IN, -PG), by the listing of DEC's diagnostic CZVSWA0
-   and by its successor CZVSWB0, which run here.  Programs of the host for the 68000 and drawing commands
+   they are documented: by the manuals, by the listing of DEC's diagnostic CZVSWA0, by its successor
+   CZVSWB0 and by the MicroVAX diagnostic NAVVA.  The last two run here without errors.  Programs of the host for the 68000 and drawing commands
    for the ACRTC are really executed (pdp11_vsv_cpu.c, hd63484.c).
 
    Registers (standard address 17772010, vector 320, BR4):
@@ -46,7 +46,7 @@
 
    Status register: 15 SVL status valid, 14 ERR module was reset, 13 PRY parameter ready, 12 CRY controller
    ready.  Each access by the host clears SVL until the firmware has reacted.  With interrupts enabled,
-   SVL requests one whenever it is set.
+   SVL requests one when it is set: two bits select those with and without a parameter.
 
    Status packets: word 0 = type (high byte) and number of the following words (low byte).  They are read
    through the parameter register; or, after the host has defined its buffers, written into
@@ -55,8 +55,8 @@
 
    Addresses of the 68000 known from the diagnostics: ROM at 0, NVRAM at 8000, DUART with the NVRAM store
    signal (output 7) at A00021-A0003F, colour table at A00060-A0007E (hexadecimal).  The place and size of
-   the RAM, the size of the pages in the host's commands and the types of successful status packets
-   other than the micro-diagnostics' are assumptions; DEC's software for the board will show them.
+   the RAM, the size of the pages in the host's commands, the contents of the error packets and the type of
+   the packet after a successful DMA are assumptions; DEC's software for the board will show them.
 */
 
 #if defined (VM_VAX)                                    /* VAX version */
@@ -87,8 +87,8 @@ extern t_bool (*sim_con_wired_out) (int32 c);
 #define PI_IDM          0000400                         /* request the firmware's identification */
 #define PI_SEN          0001000                         /* buffers were defined */
 #define PI_CAN          0001001                         /* buffers are cancelled */
-#define PI_IDS          0001400                         /* disable interrupts */
-#define PI_IEN          0001403                         /* enable interrupts */
+#define PI_INT          0001400                         /* interrupts: bit 1 = when a parameter is ready, */
+                                                        /* bit 0 = when the controller is ready, none = disable */
 #define PI_TST          0002000                         /* start a micro-diagnostic */
 #define PI_CMA          0002400                         /* command in the command buffer */
 #define PI_ACK          0003000                         /* status packet was read */
@@ -101,15 +101,16 @@ extern t_bool (*sim_con_wired_out) (int32 c);
 #define DI_RRA          0002103                         /* read RAM */
 #define DI_WRA          0002104                         /* write RAM */
 
-/* Types of status packets.  DMA and IDM are not documented. */
+/* Types of status packets.  The one of DMA is not documented. */
 
 #define ST_DMA          0002                            /* DMA was done */
-#define ST_IDM          0003                            /* identification */
 #define ST_ERP          0005                            /* error */
+#define ST_IDM          0010                            /* identification */
 #define ST_MIC          0011                            /* result of a micro-diagnostic */
 #define ST_ERS          0176                            /* error log, firmware stops */
 #define ST_ERL          0177                            /* error log */
 
+#define ERS_WORDS       9                               /* words in the packet of a fatal error */
 #define ERC_CMD         1                               /* error codes: undefined command */
 #define ERC_NXM         2                               /* memory of the host did not answer */
 #define ERC_ARG         3                               /* wrong parameter */
@@ -184,6 +185,8 @@ static t_stat vsv_set_num (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 static t_stat vsv_show_num (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat vsv_set_res (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 static t_stat vsv_show_res (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+static t_stat vsv_set_scale (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
+static t_stat vsv_show_scale (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat vsv_set_host (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 static t_stat vsv_show_host (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 static t_stat vsv_set_opt (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
@@ -192,6 +195,8 @@ static t_stat vsv_show_state (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
 static t_stat vsv_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
 static const char *vsv_description (DEVICE *dptr);
 static t_stat vsl_reset (DEVICE *dptr);
+static t_bool vsv_alloc (VSV_BD *b);
+static void vsv_wire (void);
 static t_stat vsl_attach (UNIT *uptr, CONST char *cptr);
 static t_stat vsl_detach (UNIT *uptr);
 static t_stat vsl_help (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
@@ -227,14 +232,15 @@ static REG vsv_reg[] = {
     { STRDATAD (CSR, vsv_bd[0].csr, 8, 16, 0, VSV_BOARDS, sizeof (VSV_BD), 0, "status registers") },
     { STRDATAD (PAR, vsv_bd[0].pout, 8, 16, 0, VSV_BOARDS, sizeof (VSV_BD), 0, "parameter registers to the host") },
     { STRDATAD (DMA, vsv_bd[0].dmaa, 8, 22, 0, VSV_BOARDS, sizeof (VSV_BD), 0, "last DMA addresses") },
-    { STRDATAD (IE, vsv_bd[0].ie, 8, 1, 0, VSV_BOARDS, sizeof (VSV_BD), 0, "interrupts enabled") },
+    { STRDATAD (IE, vsv_bd[0].ie, 8, 2, 0, VSV_BOARDS, sizeof (VSV_BD), 0, "interrupts enabled: bit 1 parameter ready, bit 0 controller ready") },
     { STRDATAD (MODE, vsv_bd[0].mode, 8, 2, 0, VSV_BOARDS, sizeof (VSV_BD), 0, "firmware: 0, 1 self-test, 2 test picture, 3 terminal"), REG_HRO },
     { STRDATAD (LEDS, vsv_bd[0].leds, 8, 2, 0, VSV_BOARDS, sizeof (VSV_BD), 0, "LEDs: bit 0 green, bit 1 red") },
     { STRDATAD (KEYBOARD, vsv_bd[0].kbcode, 10, 8, 0, VSV_BOARDS, sizeof (VSV_BD), 0, "keyboard versions") },
     { DRDATAD (NUM, vsv_num, 8, "number of boards"), REG_HRO },
     { DRDATAD (CONSOLE, vsv_con, 8, "board that is the console terminal"), REG_HRO },
-    { BRDATAD (BOARDS, vsv_bd, 16, 8, sizeof (vsv_bd), "state of the boards"), REG_HRO },
+    { BRDATAD (BOARDS, ((uint32 *) vsv_bd), 16, 32, sizeof (vsv_bd) / sizeof (uint32), "state of the boards"), REG_HRO },
     { GRDATA (DEVADDR, vsv_dib.ba, DEV_RDX, 32, 0), REG_HRO },
+    { DRDATAD (DEVLNT, vsv_dib.lnt, 32, "size of the register block"), REG_HRO },
     { GRDATA (DEVVEC, vsv_dib.vec, DEV_RDX, 16, 0), REG_HRO },
     { NULL }
     };
@@ -254,6 +260,8 @@ static MTAB vsv_mod[] = {
       &vsv_set_opt, &vsv_show_opt, NULL, "Show the monitor in a window" },
     { MTAB_XTD|MTAB_VUN, (OPT_NOVIDEO * 2) + 1, NULL, "NOVIDEO",
       &vsv_set_opt, NULL, NULL, "No window" },
+    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "SCALE", "SCALE=n",
+      &vsv_set_scale, &vsv_show_scale, NULL, "Size of the window: 1 = 640 by 480, 2 = 1280 by 960, ... 4" },
     { MTAB_XTD|MTAB_VUN, (OPT_NOINIT * 2) + 0, "BUSINIT", "BUSINIT",
       &vsv_set_opt, &vsv_show_opt, NULL, "Switch E48-8 on: bus initialize resets the board" },
     { MTAB_XTD|MTAB_VUN, (OPT_NOINIT * 2) + 1, NULL, "NOBUSINIT",
@@ -367,12 +375,13 @@ for (i = 0; i < vsv_num; i++)
 return 0;
 }
 
-/* Status register: the firmware makes the bits valid */
+/* Status register: the firmware makes the bits valid.  The controller is not ready while a parameter
+   waits for the host (the MicroVAX diagnostic NAVVA compares all four bits). */
 
 static void vsv_valid (VSV_BD *b)
 {
-b->csr |= VS_SVL | VS_CRY;
-if (b->ie) {
+b->csr |= VS_SVL | ((b->csr & VS_PRY) ? 0 : VS_CRY);
+if (b->ie & ((b->csr & VS_PRY) ? 2 : 1)) {
     b->irq = TRUE;
     vsv_upd_int ();
     }
@@ -417,11 +426,12 @@ sim_debug (DBG_PKT, &vsv_dev, "board %d: status packet type %o, %d words, %06o\n
 
 static void vsv_error (VSV_BD *b, uint32 type, uint32 code, uint32 info)
 {
-uint16 d[2];
+uint16 d[ERS_WORDS];                                    /* only the lengths are known (from NAVVA) */
 
+memset (d, 0, sizeof (d));
 d[0] = (uint16)code;
 d[1] = (uint16)info;
-vsv_packet (b, type, 2, d);
+vsv_packet (b, type, (type == ST_ERS) ? ERS_WORDS : 2, d);
 if (type == ST_ERS)
     b->stop = TRUE;                                     /* only a reset helps */
 }
@@ -636,7 +646,9 @@ if (r != SCPE_OK) {
         (int)b->num, sim_error_text (r));
     return;
     }
-vid_set_display_aspect (h->win, 640, 480);              /* the monitor's shape is 4:3 in all resolutions */
+if (b->scale == 0)
+    b->scale = 1;
+vid_set_display_aspect (h->win, 640 * b->scale, 480 * b->scale); /* the monitor's shape is 4:3 in all resolutions */
 h->all = TRUE;
 }
 
@@ -655,7 +667,7 @@ static void vsv_show (VSV_BD *b)
 {
 VSV_HD *h = &vsv_hd[b->num];
 uint32 pal[16], i, x, y, first = 0, n = 0, cur = 0;
-uint32 cx = 0, cy = 0, cw = 0, ch = 0;
+uint32 cx = 0, cy = 0, cw = 0, ch = 0, sx0 = 0, sx1 = 0;
 uint8 pix[640];
 uint32 on = (b->frames >> 5) & 1;                       /* blink phase: about half a second */
 t_bool drawn = FALSE;
@@ -667,7 +679,7 @@ if (!vsvt_cursor (b, &cx, &cy, &cw, &ch) || on)
 else
     cur = (cy << 16) | (cx << 1) | 1;
 for (i = 0; i < 16; i++) {                              /* colours: the blinking ones alternate */
-    uint16 c = (on && b->blink && ((b->bmask >> i) & 1)) ? b->bclut[i] : b->clut[i];
+    uint16 c = (on && b->blink && (b->mode == VSM_TERM) && ((b->bmask >> i) & 1)) ? b->bclut[i] : b->clut[i];
 
     if (c != h->pal[i]) {
         h->pal[i] = c;
@@ -684,6 +696,9 @@ for (y = 0; y <= b->h; y++) {                           /* consecutive changed l
         uint8 *s = &h->shown[y * b->w];
 
         acrtc_line (&b->crt, y, b->w, pix);
+        if (vsvt_selected (b, y, &sx0, &sx1))           /* selected text: reversed */
+            for (x = sx0; x < sx1; x++)
+                pix[x] ^= 0xF;
         if (cw && (y >= cy) && (y < (cy + ch)))         /* cursor: reversed */
             for (x = cx; x < (cx + cw); x++)
                 pix[x] ^= 0xF;
@@ -865,7 +880,8 @@ b->csr = 0;
 b->pout = b->cmd = b->pin = 0;
 b->cmdv = b->pinv = FALSE;
 b->npar = b->pktn = b->pkti = 0;
-b->ie = b->irq = b->dma = b->stop = b->ackw = b->ready = b->rdon = FALSE;
+b->ie = 0;
+b->irq = b->dma = b->stop = b->ackw = b->ready = b->rdon = FALSE;
 b->dmaa = 0;
 memset (b->txn, 0, sizeof (b->txn));
 nv_recall (b);
@@ -1021,6 +1037,8 @@ static const char id[] = "V2.0SIM";                     /* 4 words with the fina
 uint16 d[4];
 uint32 i;
 
+if (!vsv_alloc (b))
+    return SCPE_MEM;
 b->crt.fb = VSV_FB (b);
 if (!b->ready) {                                        /* after a reset */
     b->ready = TRUE;
@@ -1062,12 +1080,8 @@ if (b->cmdv) {
             b->dma = FALSE;
             break;
 
-        case PI_IDS:
-            b->ie = FALSE;
-            break;
-
-        case PI_IEN:
-            b->ie = TRUE;
+        case PI_INT: case PI_INT + 1: case PI_INT + 2: case PI_INT + 3:
+            b->ie = b->cmd & 3;
             break;
 
         case PI_TST:
@@ -1153,6 +1167,7 @@ switch ((PA >> 1) & 3) {
     case 2:                                             /* parameter */
         b->pin = (uint32)data & 0177777;
         b->pinv = TRUE;
+        b->csr &= ~VS_ERR;                              /* not in the manual, but NAVVA wants it */
         vsv_busy (b);
         break;
         }
@@ -1232,6 +1247,8 @@ SIM_WINDOW_INPUT ev;
 
 while (vid_poll_input_window (vsv_hd[b->num].win, &ev) == SCPE_OK) {
     if (ev.state == SIM_MOUSE_INPUT) {
+        if ((b->mode == VSM_TERM) && !b->rdon)
+            vsvt_mouse (b, &ev, b->mb);
         b->mx += ev.x_rel;
         b->my += ev.y_rel;
         b->mb = ev.buttons;
@@ -1313,9 +1330,16 @@ VSV_BD *b = &vsv_bd[uptr - &vsv_unit[VSV_UBD]];
 VSV_HD *h = &vsv_hd[b->num];
 
 sim_activate_after (uptr, VSV_TICK);
-if (h->frames != b->frames) {                           /* RESTORE: the pixel memory is not saved */
+if (h->frames != b->frames) {                           /* RESTORE: only the state of the boards was saved */
+    if (!vsv_alloc (b))
+        return SCPE_MEM;
     memset (h->fb, 0, VSV_FBSIZE * sizeof (uint16));
     b->crt.fb = h->fb;
+    vsv_close (b);                                      /* the resolution can be another one */
+    vsv_open (b);
+    vsv_wire ();
+    vsl_mux.lines = (int32)(vsv_num * 3);
+    vsl_dev.flags &= ~DEV_DIS;
     b->vt.dirty = (1u << VT_ROWS) - 1;
     if (b->mode == VSM_PICT)
         vsv_picture (b);
@@ -1330,8 +1354,13 @@ if (b->num == 0) {
         vsl_ldsc[n].rcve = 1;
     tmxr_poll_rx (&vsl_mux);
     }
-if (vsv_hd[b->num].win)
+if (vsv_hd[b->num].win) {
     vsv_input (b);
+    if (vsv_con == (int32)b->num)                       /* pasted text: the console takes single characters */
+        vsvt_paste (b, (vsv_cinn < 8) ? (8 - vsv_cinn) : 0);
+    else                                                /* line: 9600 baud */
+        vsvt_paste (b, (b->txn[PORT_HOST] < 16) ? 16 : 0);
+    }
 vsv_mouse (b);
 vsv_lines (b);
 if (b->num == (vsv_num - 1))
@@ -1349,6 +1378,27 @@ if (b->mode == VSM_TERM)
     vsvt_draw (b);
 vsv_show (b);
 return SCPE_OK;
+}
+
+/* Memory of a board: at the first use */
+
+static t_bool vsv_alloc (VSV_BD *b)
+{
+VSV_HD *h = &vsv_hd[b->num];
+
+if (h->fb == NULL) {
+    h->fb = (uint16 *)calloc (VSV_FBSIZE, sizeof (uint16));
+    h->ram = (uint16 *)calloc (VSV_RAMSIZE / 2, sizeof (uint16));
+    h->shown = (uint8 *)calloc (640 * 512, 1);
+    h->lbuf = (uint32 *)calloc (640 * 512, sizeof (uint32));
+    }
+return (h->fb != NULL) && (h->ram != NULL) && (h->shown != NULL) && (h->lbuf != NULL);
+}
+
+static void vsv_wire (void)                             /* cable to the console port */
+{
+sim_con_wired_in = (vsv_con >= 0) ? &vsv_con_in : NULL;
+sim_con_wired_out = (vsv_con >= 0) ? &vsv_con_out : NULL;
 }
 
 /* Reset.  Power up starts all boards; BUSINIT only those with switch E48-8 on. */
@@ -1381,16 +1431,10 @@ for (i = 0; i < VSV_BOARDS; i++) {
         b->irq = b->ready = FALSE;
         continue;
         }
-    if (VSV_FB (b) == NULL) {                                /* first use */
-        VSV_HD *h = &vsv_hd[i];
-
-        h->fb = (uint16 *)calloc (VSV_FBSIZE, sizeof (uint16));
-        h->ram = (uint16 *)calloc (VSV_RAMSIZE / 2, sizeof (uint16));
-        h->shown = (uint8 *)calloc (640 * 512, 1);
-        h->lbuf = (uint32 *)calloc (640 * 512, sizeof (uint32));
-        if ((h->fb == NULL) || (h->ram == NULL) || (h->shown == NULL) || (h->lbuf == NULL))
+    if (VSV_FB (b) == NULL) {                           /* first use */
+        if (!vsv_alloc (b))
             return SCPE_MEM;
-        acrtc_init (&b->crt, h->fb, VSV_FBSIZE);
+        acrtc_init (&b->crt, VSV_FB (b), VSV_FBSIZE);
         if (b->w == 0)
             b->res = 1;                                 /* 640 x 480 */
         pup = TRUE;
@@ -1407,8 +1451,7 @@ for (i = 0; i < VSV_BOARDS; i++) {
     }
 if (dis)
     vsv_con = -1;
-sim_con_wired_in = (vsv_con >= 0) ? &vsv_con_in : NULL;
-sim_con_wired_out = (vsv_con >= 0) ? &vsv_con_out : NULL;
+vsv_wire ();
 vsv_upd_int ();
 return auto_config (dptr->name, dis ? 0 : (int32)vsv_num);
 }
@@ -1516,6 +1559,33 @@ fprintf (st, "%dx%d", (int)vsv_res[i].w, (int)vsv_res[i].h);
 return SCPE_OK;
 }
 
+static t_stat vsv_set_scale (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+{
+VSV_BD *b = vsv_ubd (uptr);
+VID_DISPLAY *win;
+t_stat r;
+uint32 n;
+
+if ((b == NULL) || (cptr == NULL))
+    return SCPE_ARG;
+n = (uint32)get_uint (cptr, 10, 4, &r);
+if ((r != SCPE_OK) || (n == 0))
+    return SCPE_ARG;
+b->scale = n;
+if ((win = vsv_hd[uptr - vsv_unit].win) != NULL)
+    vid_set_display_aspect (win, 640 * n, 480 * n);
+return SCPE_OK;
+}
+
+static t_stat vsv_show_scale (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
+{
+VSV_BD *b = vsv_ubd (uptr);
+
+if (b)
+    fprintf (st, "scale=%d", (int)(b->scale ? b->scale : 1));
+return SCPE_OK;
+}
+
 static t_stat vsv_set_host (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 {
 VSV_BD *b = vsv_ubd (uptr);
@@ -1538,8 +1608,7 @@ else
     return SCPE_ARG;
 vsv_cinn = 0;
 vsv_cbrk = FALSE;
-sim_con_wired_in = (vsv_con >= 0) ? &vsv_con_in : NULL;
-sim_con_wired_out = (vsv_con >= 0) ? &vsv_con_out : NULL;
+vsv_wire ();
 return SCPE_OK;
 }
 
@@ -1672,6 +1741,8 @@ const char helpText[] =
 "3 RESOLUTION\n"
 " The switches 9 and 10 of switchpack E48.  The window has the shape of the\n"
 " monitor (4 to 3) in all four resolutions; it can be enlarged.\n"
+"3 SCALE\n"
+" Size of the window: SCALE=2 shows every dot as 2 by 2 dots (1280 by 960).\n"
 "3 HOST\n"
 " The cable of the host port.  CONSOLE connects it to the console port of the\n"
 " computer: the console's output appears in the board's window, and its\n"
@@ -1714,6 +1785,13 @@ const char helpText[] =
 "++Num Lock       PF1\n"
 "++keypad / * -   PF2, PF3, PF4\n"
 "++keypad +       keypad comma\n"
+"2 Copy and paste\n"
+" Drag with the left mouse button over the text: it is shown reversed, and\n"
+" copied to the clipboard of the host system when the button is released.\n"
+" CTRL/SHIFT/C copies it again.  CTRL/SHIFT/V, SHIFT/Insert or the middle\n"
+" mouse button paste the clipboard as if it were typed.  XOFF and XON of the\n"
+" computer are obeyed; any key stops pasting.  CTRL/C and CTRL/V alone go to\n"
+" the computer.  (On a Mac, Command-C and Command-V work, too.)\n"
 "1 Diagnostics\n"
 " CZVSWB0 (file ZVSWB0 of XXDP) runs all its tests, the operator's tests\n"
 " included.  Tests 12 to 16 need SET VSV0 LOOPBACK.  In the pointing device\n"

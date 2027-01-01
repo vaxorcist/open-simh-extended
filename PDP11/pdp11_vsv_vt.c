@@ -84,8 +84,23 @@ if (((x >> 2) < VSV_MW) && (ad < VSV_FBSIZE))
 
 static uint32 vt_bits (uint32 ch, uint32 l)
 {
-uint32 bits = vsv_font[ch][l];
+uint32 bits;
 
+switch (ch) {                                           /* these have no room for it: own forms */
+
+    case 'M':
+        return vsv_font[VSV_FNT_WM][l];
+
+    case 'W':
+        return vsv_font[VSV_FNT_WW][l];
+
+    case 'm':
+        return vsv_font[VSV_FNT_Wm][l];
+
+    case 'w':
+        return vsv_font[VSV_FNT_Ww][l];
+        }
+bits = vsv_font[ch][l];
 return (ch < 0x20) ? bits : (bits | ((bits >> 1) & ~(bits << 1)));
 }
 
@@ -115,6 +130,13 @@ uint32 cw, ch, x0, y0, rep, r, c, l, d, i;
 
 if (v->dirty == 0)
     return;
+if (v->selon && !v->drag) {                             /* selected text changes: end of the selection */
+    int32 p0 = (v->sa < v->se) ? v->sa : v->se, p1 = (v->sa < v->se) ? v->se : v->sa;
+
+    for (r = (uint32)(p0 / VT_COLS); r <= (uint32)(p1 / VT_COLS); r++)
+        if ((v->dirty >> r) & 1)
+            v->selon = FALSE;
+    }
 vt_geo (b, &cw, &ch, &x0, &y0);
 rep = ch / 10;
 for (r = 0; r < VT_ROWS; r++) {
@@ -146,6 +168,116 @@ for (r = 0; r < VT_ROWS; r++) {
     }
 v->dirty = 0;
 b->crt.dirty = TRUE;
+}
+
+/* Copy: text is selected with the left button, shown reversed, and copied when the button is released */
+
+static uint32 vt_unicode (uint32 ch)                    /* number in the font to Unicode */
+{
+static const uint16 graph[32] = {
+    0x0020, 0x25C6, 0x2592, 0x2409, 0x240C, 0x240D, 0x240A, 0x00B0, 0x00B1, 0x2424, 0x240B,
+    0x2518, 0x2510, 0x250C, 0x2514, 0x253C, 0x23BA, 0x23BB, 0x2500, 0x23BC, 0x23BD,
+    0x251C, 0x2524, 0x2534, 0x252C, 0x2502, 0x2264, 0x2265, 0x03C0, 0x2260, 0x00A3, 0x00B7 };
+
+if (ch < 0x20)
+    return graph[ch];
+return (ch == VSV_FNT_OE) ? 0x152 : ((ch == VSV_FNT_oe) ? 0x153 : ((ch == VSV_FNT_YD) ? 0x178 :
+    ((ch == VSV_FNT_ERR) ? 0xFFFD : ch)));
+}
+
+static void vt_copy (VSV_BD *b)
+{
+VT220 *v = &b->vt;
+int32 p0 = (v->sa < v->se) ? v->sa : v->se, p1 = (v->sa < v->se) ? v->se : v->sa, r, c;
+char *s = (char *)malloc ((VT_ROWS * ((VT_COLS * 3) + 1)) + 1), *p = s;
+
+if (s == NULL)
+    return;
+for (r = p0 / VT_COLS; r <= (p1 / VT_COLS); r++) {
+    int32 c0 = (r == (p0 / VT_COLS)) ? (p0 % VT_COLS) : 0;
+    int32 c1 = (r == (p1 / VT_COLS)) ? (p1 % VT_COLS) : (VT_COLS - 1);
+
+    while ((c1 >= c0) && (v->cell[r][c1].ch == ' '))    /* no spaces at the end of a line */
+        c1--;
+    for (c = c0; c <= c1; c++) {
+        uint32 u = vt_unicode (v->cell[r][c].ch);
+
+        if (u < 0x80)
+            *p++ = (char)u;
+        else if (u < 0x800) {
+            *p++ = (char)(0xC0 | (u >> 6));
+            *p++ = (char)(0x80 | (u & 0x3F));
+            }
+        else {
+            *p++ = (char)(0xE0 | (u >> 12));
+            *p++ = (char)(0x80 | ((u >> 6) & 0x3F));
+            *p++ = (char)(0x80 | (u & 0x3F));
+            }
+        }
+    if (r < (p1 / VT_COLS))
+        *p++ = '\n';
+    }
+*p = 0;
+if (p != s)
+    vid_set_clipboard (vsv_hd[b->num].win, s);
+free (s);
+}
+
+static void vt_unselect (VSV_BD *b)
+{
+if (b->vt.selon)
+    b->crt.dirty = TRUE;
+b->vt.selon = b->vt.drag = FALSE;
+}
+
+void vsvt_mouse (VSV_BD *b, const SIM_WINDOW_INPUT *ev, uint32 last)
+{
+VT220 *v = &b->vt;
+uint32 cw, ch, x0, y0;
+int32 r, c, p;
+
+vt_geo (b, &cw, &ch, &x0, &y0);
+r = (ev->y_pos - (int32)y0) / (int32)ch;
+c = (ev->x_pos - (int32)x0) / (int32)cw;
+p = (LIM (r, 0, VT_ROWS - 1) * VT_COLS) + LIM (c, 0, VT_COLS - 1);
+if ((ev->buttons & 1) && !(last & 1)) {                 /* left button pressed: begin here */
+    vt_unselect (b);
+    v->sa = v->se = p;
+    v->drag = TRUE;
+    }
+else if (v->drag) {
+    if (p != v->se) {
+        v->se = p;
+        v->selon = TRUE;
+        b->crt.dirty = TRUE;
+        }
+    if (!(ev->buttons & 1)) {                           /* released: copy */
+        v->drag = FALSE;
+        if (v->selon)
+            vt_copy (b);
+        }
+    }
+if ((ev->buttons & 2) && !(last & 2))                   /* middle button: paste */
+    vid_request_paste (vsv_hd[b->num].win);
+}
+
+t_bool vsvt_selected (VSV_BD *b, uint32 y, uint32 *x0, uint32 *x1)
+{
+VT220 *v = &b->vt;
+uint32 cw, ch, gx, gy;
+int32 p0 = (v->sa < v->se) ? v->sa : v->se, p1 = (v->sa < v->se) ? v->se : v->sa, r;
+
+if (!v->selon || (b->mode != VSM_TERM))
+    return FALSE;
+vt_geo (b, &cw, &ch, &gx, &gy);
+if (y < gy)
+    return FALSE;
+r = (int32)((y - gy) / ch);
+if ((r < (p0 / VT_COLS)) || (r > (p1 / VT_COLS)))
+    return FALSE;
+*x0 = gx + (((r == (p0 / VT_COLS)) ? (p0 % VT_COLS) : 0) * cw);
+*x1 = gx + (((r == (p1 / VT_COLS)) ? ((p1 % VT_COLS) + 1) : VT_COLS) * cw);
+return TRUE;
 }
 
 t_bool vsvt_cursor (VSV_BD *b, uint32 *x, uint32 *y, uint32 *w, uint32 *h)
@@ -814,6 +946,14 @@ switch (c) {
         v->dirty |= 1u << v->c.y;
         break;
 
+    case 0x11:                                          /* XON, XOFF: for pasted text */
+        v->xoff = FALSE;
+        break;
+
+    case 0x13:
+        v->xoff = TRUE;
+        break;
+
     case 0x18:                                          /* CAN */
         v->st = PS_GROUND;
         break;
@@ -918,7 +1058,7 @@ if (b->vt.echo)
     vsvt_putc (b, c);
 }
 
-static void vt_ucs (VSV_BD *b, uint32 u)                /* typed character: Unicode to DEC multinational */
+static int32 vt_mcs (VSV_BD *b, uint32 u)               /* Unicode to DEC multinational, -1 = not there */
 {
 uint8 c;
 
@@ -936,13 +1076,62 @@ else if (u == 0xFF)
     c = 0xFD;
 else if ((u > 0xA0) && (u <= 0xFF) && (vt_supp ((uint8)(u & 0x7F)) == (uint8)u))
     c = (uint8)u;
-else {                                                  /* not in the character set */
+else                                                    /* not in the character set */
+    return -1;
+return ((c >= 0x80) && b->vt.vt100) ? (c & 0x7F) : c;
+}
+
+static void vt_ucs (VSV_BD *b, uint32 u)                /* typed character */
+{
+int32 c = vt_mcs (b, u);
+
+if (c < 0)
     vsv_bell (b);
+else
+    vt_type (b, (uint8)c);
+}
+
+/* Paste: the text goes to the host like typed characters, but not faster than it takes them */
+
+void vsvt_paste (VSV_BD *b, uint32 room)
+{
+VSV_HD *h = &vsv_hd[b->num];
+const uint8 *p;
+
+if (h->paste == NULL) {
+    h->paste = vid_get_paste (h->win);
+    h->pastep = 0;
+    }
+if (h->paste == NULL)
+    return;
+if (b->mode != VSM_TERM) {                              /* no terminal: forget it */
+    free (h->paste);
+    h->paste = NULL;
     return;
     }
-if ((c >= 0x80) && b->vt.vt100)
-    c &= 0x7F;
-vt_type (b, c);
+for (p = (const uint8 *)h->paste + h->pastep; *p && room && !b->vt.xoff; room--) {
+    uint32 u = *p++, n = (u < 0xC0) ? 0 : ((u < 0xE0) ? 1 : ((u < 0xF0) ? 2 : 3));
+    int32 c;
+
+    if (n > 0)
+        u &= (0x3F >> n);
+    for ( ; (n > 0) && ((*p & 0xC0) == 0x80); n--)
+        u = (u << 6) | (*p++ & 0x3F);
+    if ((u == '\r') && (*p == '\n'))                    /* Windows line end: LF alone is enough */
+        continue;
+    if ((u == '\n') || (u == '\r'))
+        c = '\r';
+    else if ((u == '\t') || (u >= 0x20))
+        c = (u == 0x7F) ? -1 : vt_mcs (b, (u == 0xA0) ? ' ' : u);
+    else
+        continue;                                       /* no other control characters */
+    vt_type (b, (uint8)((c < 0) ? '?' : c));
+    }
+h->pastep = (size_t)(p - (const uint8 *)h->paste);
+if (*p == 0) {
+    free (h->paste);
+    h->paste = NULL;
+    }
 }
 
 void vsvt_key (VSV_BD *b, const SIM_WINDOW_INPUT *ev)
@@ -973,6 +1162,27 @@ if ((ev->state != SIM_KEYPRESS_DOWN) && ((ev->state != SIM_KEYPRESS_REPEAT) || !
     if (ev->state == SIM_KEYPRESS_REPEAT)
         v->swallow = TRUE;                              /* no autorepeat for characters either */
     return;
+    }
+if (((k == SIM_KEY_C) || (k == SIM_KEY_V) || (k == SIM_KEY_INSERT)) && /* clipboard */
+    ((ev->mod & SIM_KEYMOD_GUI) ||
+     ((ev->mod & SIM_KEYMOD_SHIFT) && ((ev->mod & SIM_KEYMOD_CTRL) || (k == SIM_KEY_INSERT))))) {
+    if (ev->state == SIM_KEYPRESS_DOWN) {
+        if (k != SIM_KEY_C)
+            vid_request_paste (vsv_hd[b->num].win);
+        else if (v->selon)
+            vt_copy (b);
+        }
+    v->swallow = TRUE;
+    return;
+    }
+if ((k < SIM_KEY_ALT_L) || (k > SIM_KEY_MENU)) {        /* any other key ends the selection, and stops pasting */
+    vt_unselect (b);
+    if (vsv_hd[b->num].paste) {
+        free (vsv_hd[b->num].paste);
+        vsv_hd[b->num].paste = NULL;
+        v->swallow = TRUE;
+        return;
+        }
     }
 if ((ev->mod & SIM_KEYMOD_CTRL) && ((ev->mod & SIM_KEYMOD_ALTGR) == 0)) { /* control characters */
     int32 c = -1;
