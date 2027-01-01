@@ -1,0 +1,684 @@
+From 17e489b27b4eee9d02b50edbf1b7a355b9fd1681 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 19:11:18 +0100
+Subject: [PATCH] BOOT warns if the drive is not ready: nothing attached, not
+ running, no tape loaded (known issue 279); RL: SHOW says off line while the
+ cartridge stands still (known issue 280)
+
+---
+ PDP11/pdp11_hk.c     |  8 ++++++
+ PDP11/pdp11_rl.c     | 33 +++++++++++++++++++---
+ PDP11/pdp11_rp.c     |  8 ++++++
+ PDP11/pdp11_rq.c     | 18 ++++++++++++
+ PDP11/pdp11_tq.c     | 13 +++++++++
+ PDP11/pdp11_ts.c     | 12 ++++++++
+ README.md            |  4 +--
+ VAX/vax6000_con.c    |  3 ++
+ VAX/vax610_sysdev.c  |  5 ++++
+ VAX/vax730_rb.c      |  8 ++++++
+ VAX/vax730_sys.c     |  3 ++
+ VAX/vax750_cmi.c     | 18 ++++++++++++
+ VAX/vax780_sbi.c     |  3 ++
+ VAX/vax820_bi.c      |  2 ++
+ VAX/vax860_abus.c    |  3 ++
+ VAX/vax860_stddev.c  |  8 ++++++
+ VAX/vax8800_sysdev.c |  3 ++
+ scp.c                | 10 ++++++-
+ sim_sound.c          | 66 ++++++++++++++++++++++++++++++++++++++++++++
+ sim_sound.h          | 17 ++++++++++++
+ 20 files changed, 238 insertions(+), 7 deletions(-)
+
+diff --git a/PDP11/pdp11_hk.c b/PDP11/pdp11_hk.c
+index f63603fe..3dae645f 100644
+--- a/PDP11/pdp11_hk.c
++++ b/PDP11/pdp11_hk.c
+@@ -1696,6 +1696,13 @@ return ((uptr->flags & UNIT_ATT) != 0) &&
+ 
+ /* Set up the drives' spindles (once) */
+ 
++/* BOOT: what is wrong if the drive is not ready (sim_boot_unit_check) */
++
++static const char *hk_boot_check (UNIT *uptr, char *buf, size_t size)
++{
++return sim_spindle_boot_check (&hk_spindle[uptr - hk_dev.units], buf, size);
++}
++
+ static void hk_spindles_init (void)
+ {
+ int32 drv;
+@@ -1703,6 +1710,7 @@ int32 drv;
+ for (drv = 0; drv < HK_NUMDR; drv++)
+     sim_spindle_init (&hk_spindle[drv], &hk_unit[drv], &hk_spinup_ms, &hk_spindown_ms,
+                       &hk_on_ready, NULL, SND_GRP_DISK, HK_SPIN_GAIN);
++sim_sound_register_boot_check (&hk_dev, &hk_boot_check);
+ }
+ 
+ /* Spin a drive up (RUN button) */
+diff --git a/PDP11/pdp11_rl.c b/PDP11/pdp11_rl.c
+index 2dce2d34..49b02485 100644
+--- a/PDP11/pdp11_rl.c
++++ b/PDP11/pdp11_rl.c
+@@ -351,6 +351,7 @@ t_stat rl_set_load (UNIT *, int32, CONST char *, void *);
+ t_stat rl_show_load (FILE *, UNIT *, int32, CONST void *);
+ t_stat rl_show_dstate (FILE *, UNIT *, int32, CONST void *);
+ t_stat rl_set_online (UNIT *, int32, CONST char *, void *);
++t_stat rl_show_online (FILE *, UNIT *, int32, CONST void *);
+ t_stat rl_show_spindle (FILE *, UNIT *, int32, CONST void *);
+ static void rl_spindles_init (void);
+ static void rl_spin_up (UNIT *uptr);
+@@ -424,10 +425,8 @@ static const MTAB rl_mod[] = {
+         &rl_set_online, NULL, NULL, "Set unit online (sound enabled: spin up)" },
+     { MTAB_XTD|MTAB_VUN, 0, NULL, "OFFLINE",
+         &rl_set_online, NULL, NULL, "Set unit offline (sound enabled: spin down)" },
+-    { UNIT_OFFL,         0, "on line",  NULL,
+-        NULL, NULL, NULL, "Unit online" },
+-    { UNIT_OFFL, UNIT_OFFL, "off line", NULL,
+-        NULL, NULL, NULL, "Unit offline" },
++    { MTAB_XTD|MTAB_VUN, 0, "on line", NULL,
++        NULL, &rl_show_online, NULL, "Display on line / off line" },
+     { MTAB_XTD|MTAB_VUN|MTAB_NMO, 0, "SPINDLE", NULL,
+         NULL, &rl_show_spindle, NULL, "Display the spindle state" },
+     { UNIT_BRUSH,          0, NULL,          "NOBRUSH",
+@@ -1275,6 +1274,17 @@ static void rl_on_stopped (UNIT *uptr)
+     uptr->STAT = (uptr->STAT & ~RLDS_M_STATE) | RLDS_LOAD | RLDS_BHO | RLDS_VCK;
+ }
+ 
++/* BOOT: what is wrong if the drive is not ready (sim_boot_unit_check) */
++
++static const char *rl_boot_check (UNIT *uptr, char *buf, size_t size)
++{
++    if (uptr->flags & UNIT_OFFL) {                      /* drive select off */
++        snprintf (buf, size, "is off line (SET %s ONLINE), the boot will wait or fail", sim_uname (uptr));
++        return buf;
++        }
++    return sim_spindle_boot_check (&rl_spindle[uptr - rl_dev.units], buf, size);
++}
++
+ static void rl_spindles_init (void)
+ {
+     int32 i;
+@@ -1282,6 +1292,7 @@ static void rl_spindles_init (void)
+     for (i = 0; i < RL_NUMDR; i++)
+         sim_spindle_init (&rl_spindle[i], &rl_unit[i], &rl_spinup_ms, &rl_spindown_ms,
+                           &rl_on_ready, &rl_on_stopped, SND_GRP_DISK, RL_SPIN_GAIN);
++    sim_sound_register_boot_check (&rl_dev, &rl_boot_check);
+ }
+ 
+ /* LOAD button in: spin up (the drive state shows "Spin Up" meanwhile) */
+@@ -1346,6 +1357,20 @@ t_stat rl_set_online (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
+     return SCPE_OK;
+ }
+ 
++/* SHOW RLn: on line or off line: the drive select, and in the realism mode
++   a loaded cartridge must be up to speed, too */
++
++t_stat rl_show_online (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
++{
++    t_bool offl = ((uptr->flags & UNIT_OFFL) != 0);
++
++    if (sim_sound_enabled () && (uptr->flags & UNIT_ATT) &&
++        (sim_spindle_state (&rl_spindle[uptr - rl_dev.units]) != SND_SPIN_READY))
++        offl = TRUE;
++    fprintf (st, offl ? "off line" : "on line");
++    return SCPE_OK;
++}
++
+ /* SHOW RLn SPINDLE.  The entry is MTAB_NMO (only shown when asked for by
+    name), and SCP adds no line end for those, so the routine ends the line
+    itself. */
+diff --git a/PDP11/pdp11_rp.c b/PDP11/pdp11_rp.c
+index 0b5869cc..942d67e8 100644
+--- a/PDP11/pdp11_rp.c
++++ b/PDP11/pdp11_rp.c
+@@ -1579,6 +1579,13 @@ rpds[drv] = (rpds[drv] & ~DS_VV) | DS_MOL | DS_RDY | DS_DPR |
+ rp_update_ds (DS_ATA, drv);
+ }
+ 
++/* BOOT: what is wrong if the drive is not ready (sim_boot_unit_check) */
++
++static const char *rp_boot_check (UNIT *uptr, char *buf, size_t size)
++{
++return sim_spindle_boot_check (&rp_spindle[uptr - rp_dev.units], buf, size);
++}
++
+ static void rp_spindles_init (void)
+ {
+ int32 drv;
+@@ -1586,6 +1593,7 @@ int32 drv;
+ for (drv = 0; drv < RP_NUMDR; drv++)
+     sim_spindle_init (&rp_spindle[drv], &rp_unit[drv], &rp_spinup_ms, &rp_spindown_ms,
+                       &rp_on_ready, NULL, SND_GRP_DISK, RP_SPIN_GAIN);
++sim_sound_register_boot_check (&rp_dev, &rp_boot_check);
+ }
+ 
+ /* Spin a drive down (STOP button, or UNLOAD in the realism mode): medium
+diff --git a/PDP11/pdp11_rq.c b/PDP11/pdp11_rq.c
+index 83e235f2..0e2169a8 100644
+--- a/PDP11/pdp11_rq.c
++++ b/PDP11/pdp11_rq.c
+@@ -1521,6 +1521,7 @@ static void rq_nat_mod_build (void);
+ static void rq_help_nat (FILE *st, DEVICE *dptr, UNIT *uptr, int32 flag, const char *cptr);
+ const char *rq_description (DEVICE *dptr);
+ t_stat rq_set_online (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++static const char *rq_boot_check (UNIT *uptr, char *buf, size_t size);
+ t_stat rq_show_spindle (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
+ static RQ_RLZ_TYPE *rq_rlz_type (UNIT *uptr);
+ static UNIT *rq_spindle_owner (UNIT *uptr);
+@@ -4056,6 +4057,7 @@ if (cidx < 0)                                           /* not found??? */
+     return SCPE_IERR;
+ cp = rq_ctxmap[cidx];                                   /* get context */
+ cp->cnum = cidx;                                        /* init index */
++sim_sound_register_boot_check (dptr, &rq_boot_check);   /* (once) */
+ if ((cp->ctype == DEFAULT_CTYPE) || rq_ctype_auto[cidx]) {  /* never set by hand: */
+     cp->ctype = (UNIBUS    ? UDA50A_CTYPE :         /* the bus's default, at every */
+                  MICROVAX1 ? RQDX1_CTYPE : RQDX3_CTYPE);    /* reset (a PDP-11 */
+@@ -4576,6 +4578,22 @@ if ((sp = rq_spindle_peek (uptr)) == NULL)
+ return (sim_spindle_state (sp) == SND_SPIN_READY);
+ }
+ 
++/* BOOT: what is wrong if the drive is not ready (sim_boot_unit_check) */
++
++static const char *rq_boot_check (UNIT *uptr, char *buf, size_t size)
++{
++UNIT *optr = rq_spindle_owner (uptr);
++SND_SPINDLE *sp = rq_spindle_peek (uptr);
++
++if (!sim_sound_enabled () || rq_ready (uptr))
++    return NULL;
++if ((optr != NULL) && (optr != uptr) && !(optr->flags & UNIT_ATT)) {
++    snprintf (buf, size, "is offline: the RC25 has no cartridge in %s; the boot will wait or fail", sim_uname (optr));
++    return buf;
++    }
++return (sp != NULL) ? sim_spindle_boot_check (sp, buf, size) : NULL;
++}
++
+ /* A unit loses its online state because its spindle stops or its
+    cartridge is gone; a transfer in progress ends with "offline, no
+    volume" when it is serviced next (rq_svc). */
+diff --git a/PDP11/pdp11_tq.c b/PDP11/pdp11_tq.c
+index afc991ee..4ff2aa59 100644
+--- a/PDP11/pdp11_tq.c
++++ b/PDP11/pdp11_tq.c
+@@ -2587,6 +2587,18 @@ tq_perr = err;                                          /* save error */
+ return ERR;
+ }
+ 
++/* BOOT: what is wrong if no tape is loaded (sim_boot_unit_check) */
++
++static const char *tq_boot_check (UNIT *uptr, char *buf, size_t size)
++{
++tq_set_ctx_unit (uptr);
++if (tq_hasvol (uptr))
++    return NULL;
++snprintf (buf, size, "has no tape loaded, the boot will wait or fail.\n"
++          "%%SIM-WARNING: Stop with Ctrl-E, SET %s LOAD, then CONTINUE or BOOT again", sim_uname (uptr));
++return buf;
++}
++
+ /* Device attach */
+ 
+ static t_stat tq_attach_body (UNIT *uptr, CONST char *cptr)
+@@ -2656,6 +2668,7 @@ if (!tqc->plugs_inited) {
+         tq_unit[d].unit_plug = d;
+     }
+ 
++sim_sound_register_boot_check (dptr, &tq_boot_check);   /* (once) */
+ if (!tq_sregs_set) {                                    /* realism: TK50 drives */
+     sim_strm_set_defaults (&tq_sregs, &tq_tk50);
+     tq_sregs_set = TRUE;
+diff --git a/PDP11/pdp11_ts.c b/PDP11/pdp11_ts.c
+index 988b9c0a..5c6656ad 100644
+--- a/PDP11/pdp11_ts.c
++++ b/PDP11/pdp11_ts.c
+@@ -1289,6 +1289,17 @@ st = ts_reel.state;
+ return (st == SND_REEL_READY) || (st == SND_REEL_MOVING) || (st == SND_REEL_REWINDING);
+ }
+ 
++/* BOOT: what is wrong if the transport is off-line (sim_boot_unit_check) */
++
++static const char *ts_boot_check (UNIT *uptr, char *buf, size_t size)
++{
++if (ts_is_online ())
++    return NULL;
++snprintf (buf, size, "is off-line, the boot will wait or fail.\n"
++          "%%SIM-WARNING: Stop with Ctrl-E, SET TS ONLINE, then CONTINUE or BOOT again");
++return buf;
++}
++
+ /* Attention message (if enabled): now if the tape owns the message buffer,
+    else queued for the next command */
+ 
+@@ -1426,6 +1437,7 @@ t_bool rew = FALSE;
+ 
+ sim_reel_init (&ts_reel, &ts_unit, &ts_load_ms, &ts_unload_ms, &ts_reel_ft,
+                &ts_reel_done, SND_GRP_TAPE, 1.0);
++sim_sound_register_boot_check (&ts_dev, &ts_boot_check);
+ if (ty != ts_rtype) {                                   /* TS11 or TSV05 (bus) */
+     ts_rtype = ty;
+     ts_load_ms = ty->load_ms;
+diff --git a/README.md b/README.md
+index ee29f175..e75a5204 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,4 @@
+-<!-- open-simh-extended/README.md  v55 (v55: branch vax780-blowers: sounds of the VAX-11/780; v54: branch vsv21: VSV21 graphics controller; v53: KMV1A: runs DEC's driver and X.25 software for VMS; v52: branch kmv1a: KMV1A programmable communications controller; v51: KMS11: no more lost frames with DEC's KMS11-HDLC V2.0; v50: KMS11: runs DEC's KMS11-X.25 V2.0; v49: SHOW ENABLED shows the enabled units, too; v48: KMS11: DMS11-DA line unit by its option description; v47: KMS11: runs DEC's KMS11-HDLC V2.0 for VMS V5; v46: branch kms11: KMS11 synchronous communications processor; v45: branch vax750-boot-smallmem: 256K, 512K and 768K of memory on the vax750 and vax780, BOOT alone on the vax750; v44: branch set-all-disabled: SET ALL DISABLED and SHOW ENABLED; v43: branch xxdp-fixes: DEC's XXDP diagnostics pass on the synchronous interfaces; v42: SET PCL SPEED; v41: XPDRIVER and DECnet over the PCL11; v40: PCL11-B corrected with DEC's diagnostics; v39: branch pcl11: PCL11-B Parallel Communications Link; v38: branch dmc-unattached: a DMC11 that is not attached; v37: branch fload-message: FLOAD reports the bytes loaded; v36: branch uba-odd: Unibus DMA to odd addresses; v35: SET CPU VMB= on all VAXen whose BOOT starts VMB, branches io-abort (a cancelled disk or tape transfer) and vmb-option; v34: branch bad-block: the bad block table fills the whole last track; v33: Ulli's T10 on a 4-core host; v32: the multiprocessing paragraph brought up to date (step S9): hosts, interprocessor interrupts, breakpoints, user guide; v31: SET CPU MPIDLE for MP=TURNS; v30: MP=PROCESSES on the VAX 6600 too, the time window (MPWINDOW); v29: MP=PROCESSES on the VAX 8300 (VMS V4.7 multiprocessing) and with VMS V4.7 on the 8800; v28: MP=PROCESSES runs VMS V5.5 SMP on the VAX 6200-6500 too (with the FV64A), debug file per CPU process; v27: MP=PROCESSES runs VMS V5.5 SMP on the VAX 8800 family; v26: multiprocessor VAXen: SET CPU MP=PROCESSES (experimental, first steps), branch mp-processes; v25: vax6000: a DWMBA/DWMBB only with VAXBI devices, SET XBI DISABLED; v24: up to six DEMNAs (EX, EXB-EXF); v23: vax6000: DEMNA XMI Ethernet adapter (EX); v22: vax6000: tapes on the KDM70 (KDMT-KDMDT, TA81/TA90); v21: new simulator vax6000 (VAX 6200, 6300, 6400, 6500, 6600; FV64A vector processors; MS62A/MS65A memory; DWMBA/DWMBB with the VAXBI devices; KDM70; native console; VMS V5.5 SMP); shared SSC module; branches ssc-shared, vax6000; v20: SET CPU PRIMARY: another CPU of a VAX 8800/8820-8840 as the primary; v19: the two generations Nautilus and Polarstar, VAX 8810, 8820N/8810N; v18: VAX 8820/8830/8840 models of vax8800; v17: VAX 8800 with two NBIs and four VAXBIs; v16: new simulator vax8800 (VAX 8500/8550/8700/8800, two CPUs, NBI, VAXBI devices, console storage); branches bi-shared, vax8800; v15: VAX 8200/8300 battery-backed watch chip, no date prompt at every boot; branch ka820-toy; v14: VMS SHUTDOWN from the KDB50 no longer hangs at OPCCRASH (crash dump of physical page 0); branch rq-map0; v13: a saved KA820 EEPROM image (DEC's EBUCA EEPROM.IMA) attaches as it is, the console RCX50 as the diagnostics check it; v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
++<!-- open-simh-extended/README.md  v56 (v56: branch boot-offline-warning: BOOT warns if the drive is not ready; v55: branch vax780-blowers: sounds of the VAX-11/780; v54: branch vsv21: VSV21 graphics controller; v53: KMV1A: runs DEC's driver and X.25 software for VMS; v52: branch kmv1a: KMV1A programmable communications controller; v51: KMS11: no more lost frames with DEC's KMS11-HDLC V2.0; v50: KMS11: runs DEC's KMS11-X.25 V2.0; v49: SHOW ENABLED shows the enabled units, too; v48: KMS11: DMS11-DA line unit by its option description; v47: KMS11: runs DEC's KMS11-HDLC V2.0 for VMS V5; v46: branch kms11: KMS11 synchronous communications processor; v45: branch vax750-boot-smallmem: 256K, 512K and 768K of memory on the vax750 and vax780, BOOT alone on the vax750; v44: branch set-all-disabled: SET ALL DISABLED and SHOW ENABLED; v43: branch xxdp-fixes: DEC's XXDP diagnostics pass on the synchronous interfaces; v42: SET PCL SPEED; v41: XPDRIVER and DECnet over the PCL11; v40: PCL11-B corrected with DEC's diagnostics; v39: branch pcl11: PCL11-B Parallel Communications Link; v38: branch dmc-unattached: a DMC11 that is not attached; v37: branch fload-message: FLOAD reports the bytes loaded; v36: branch uba-odd: Unibus DMA to odd addresses; v35: SET CPU VMB= on all VAXen whose BOOT starts VMB, branches io-abort (a cancelled disk or tape transfer) and vmb-option; v34: branch bad-block: the bad block table fills the whole last track; v33: Ulli's T10 on a 4-core host; v32: the multiprocessing paragraph brought up to date (step S9): hosts, interprocessor interrupts, breakpoints, user guide; v31: SET CPU MPIDLE for MP=TURNS; v30: MP=PROCESSES on the VAX 6600 too, the time window (MPWINDOW); v29: MP=PROCESSES on the VAX 8300 (VMS V4.7 multiprocessing) and with VMS V4.7 on the 8800; v28: MP=PROCESSES runs VMS V5.5 SMP on the VAX 6200-6500 too (with the FV64A), debug file per CPU process; v27: MP=PROCESSES runs VMS V5.5 SMP on the VAX 8800 family; v26: multiprocessor VAXen: SET CPU MP=PROCESSES (experimental, first steps), branch mp-processes; v25: vax6000: a DWMBA/DWMBB only with VAXBI devices, SET XBI DISABLED; v24: up to six DEMNAs (EX, EXB-EXF); v23: vax6000: DEMNA XMI Ethernet adapter (EX); v22: vax6000: tapes on the KDM70 (KDMT-KDMDT, TA81/TA90); v21: new simulator vax6000 (VAX 6200, 6300, 6400, 6500, 6600; FV64A vector processors; MS62A/MS65A memory; DWMBA/DWMBB with the VAXBI devices; KDM70; native console; VMS V5.5 SMP); shared SSC module; branches ssc-shared, vax6000; v20: SET CPU PRIMARY: another CPU of a VAX 8800/8820-8840 as the primary; v19: the two generations Nautilus and Polarstar, VAX 8810, 8820N/8810N; v18: VAX 8820/8830/8840 models of vax8800; v17: VAX 8800 with two NBIs and four VAXBIs; v16: new simulator vax8800 (VAX 8500/8550/8700/8800, two CPUs, NBI, VAXBI devices, console storage); branches bi-shared, vax8800; v15: VAX 8200/8300 battery-backed watch chip, no date prompt at every boot; branch ka820-toy; v14: VMS SHUTDOWN from the KDB50 no longer hangs at OPCCRASH (crash dump of physical page 0); branch rq-map0; v13: a saved KA820 EEPROM image (DEC's EBUCA EEPROM.IMA) attaches as it is, the console RCX50 as the diagnostics check it; v12: VAX 8200 runs DEC's VAX Diagnostic Supervisor (EVSBA, EBKAX); branch ka820-vds; v11: HELP and SHOW checked for every PDP-11 and VAX simulator; branch help-show; v10: v10: loopback test connectors and maintenance loops; branch loopback; v9: DECnet-RSX runs on every SIMH synchronous device of a Unibus PDP-11 (KMC11, DMP11, DU11 fixes); branch rsx-sync; v8: DU11/DUV11 with BOOT DUn/DUVn; branch list brought up to date (m9312-roms ... duv11); v7: DMC11 switch packs and remote load detect; v6: DMP11 and DMR11 switch packs and boot, HELP BOOT, RQ XTIME, topic branches rq-xtime, help-boot, dmp-dmr-boot; v5: SET DMVn PROGRAM; v4: VMS V4.7 loads a PDP-11 over the DMV11; v3: DMV11 switch packs and MOP boot of the PDP-11; all topic branches listed; v2: VAX 8200/8300 VAXBI devices: second CPU, DMB32, KDB50, DEBNA, KLESI-B, VAXBI-only mode; branches; v1: integration branch: fork introduction above the Open SIMH README) -->
+ # open-simh-extended
+ 
+ **A fork of [Open SIMH](https://github.com/open-simh/simh) with new devices and
+@@ -201,7 +201,7 @@ The work is by Ulli (vaxorcist), developed with Claude (Anthropic).
+ | Branch | Content |
+ |---|---|
+ | `integration` | everything below, together (default branch) |
+-| `dmv11-dmp11`, `dmf32`, `dmc-ultrix`, `vax8200-uba`, `rb730`, `sound`, `vax8300-mp`, `dmb32`, `kdb50`, `debna`, `klesib`, `dmb32-sync`, `realism`, `vaxbi-config`, `ka820-clock`, `dmb32-trib`, `ts-online`, `dmv-boot`, `rq-xtime`, `help-boot`, `dmp-dmr-boot`, `m9312-roms`, `deuna-boot`, `dmc-bootstrap`, `tmxr-peer`, `wait-interrupt`, `xq-boot`, `dup-boot`, `dmv-mp-boot`, `nopeer`, `listen-reuse`, `duv11`, `rsx-sync`, `loopback`, `help-show`, `ka820-vds`, `rq-map0`, `ka820-toy`, `bi-shared`, `vax8800`, `ssc-shared`, `vax6000`, `mp-processes`, `bad-block`, `io-abort`, `vmb-option`, `uba-odd`, `fload-message`, `dmc-unattached`, `pcl11`, `xxdp-fixes`, `set-all-disabled`, `vax750-boot-smallmem`, `kms11`, `kmv1a`, `vsv21`, `vax780-blowers` | one topic each (`vax8800` builds on `bi-shared`, `vax6000` on `ssc-shared`, `mp-processes` on `integration`, `bad-block` on `mp-processes`, `xxdp-fixes`, `set-all-disabled`, `vax750-boot-smallmem`, `kms11`, `kmv1a` and `vax780-blowers` on `integration`) |
++| `dmv11-dmp11`, `dmf32`, `dmc-ultrix`, `vax8200-uba`, `rb730`, `sound`, `vax8300-mp`, `dmb32`, `kdb50`, `debna`, `klesib`, `dmb32-sync`, `realism`, `vaxbi-config`, `ka820-clock`, `dmb32-trib`, `ts-online`, `dmv-boot`, `rq-xtime`, `help-boot`, `dmp-dmr-boot`, `m9312-roms`, `deuna-boot`, `dmc-bootstrap`, `tmxr-peer`, `wait-interrupt`, `xq-boot`, `dup-boot`, `dmv-mp-boot`, `nopeer`, `listen-reuse`, `duv11`, `rsx-sync`, `loopback`, `help-show`, `ka820-vds`, `rq-map0`, `ka820-toy`, `bi-shared`, `vax8800`, `ssc-shared`, `vax6000`, `mp-processes`, `bad-block`, `io-abort`, `vmb-option`, `uba-odd`, `fload-message`, `dmc-unattached`, `pcl11`, `xxdp-fixes`, `set-all-disabled`, `vax750-boot-smallmem`, `kms11`, `kmv1a`, `vsv21`, `vax780-blowers`, `boot-offline-warning` | one topic each (`vax8800` builds on `bi-shared`, `vax6000` on `ssc-shared`, `mp-processes` on `integration`, `bad-block` on `mp-processes`, `xxdp-fixes`, `set-all-disabled`, `vax750-boot-smallmem`, `kms11`, `kmv1a`, `vax780-blowers` and `boot-offline-warning` on `integration`) |
+ | `notes` | documentation, tools, test scripts and the same work as patch files |
+ | `master` | Open SIMH, unchanged |
+ 
+diff --git a/VAX/vax6000_con.c b/VAX/vax6000_con.c
+index efa72eae..a851632e 100644
+--- a/VAX/vax6000_con.c
++++ b/VAX/vax6000_con.c
+@@ -74,6 +74,7 @@
+ */
+ 
+ #include "vax_defs.h"
++#include "sim_sound.h"
+ 
+ #define BOOT_CODE_FILENAME "vmb.exe"
+ #include "vax_vmb_exe.h"                                /* SIMH's built-in VMB */
+@@ -390,6 +391,8 @@ if ((dptr == NULL) || (uptr == NULL))
+     return SCPE_ARG;
+ if (dptr->flags & DEV_DIS)
+     return sim_messagef (SCPE_NOFNC, "%s is disabled\n", dptr->name);
++if (flag == RU_BOOT)                                    /* BOOT command: */
++    sim_boot_unit_check (dptr, uptr);                   /* warn if the drive is not ready */
+ dibp = (DIB *) dptr->ctxt;
+ unitno = (int32) (uptr - dptr->units);
+ r5v = 0;
+diff --git a/VAX/vax610_sysdev.c b/VAX/vax610_sysdev.c
+index 1ceb0b9f..6e023bdc 100644
+--- a/VAX/vax610_sysdev.c
++++ b/VAX/vax610_sysdev.c
+@@ -32,6 +32,7 @@
+ */
+ 
+ #include "vax_defs.h"
++#include "sim_sound.h"
+ 
+ #ifdef DONT_USE_INTERNAL_ROM
+ #define BOOT_CODE_FILENAME "ka610.bin"
+@@ -425,6 +426,8 @@ if (gbuf[0]) {
+             dptr = find_unit (dbuf, &uptr);
+             if ((dptr == NULL) || (uptr == NULL))
+                 return SCPE_ARG;
++            if (flag == RU_BOOT)                        /* BOOT command: */
++                sim_boot_unit_check (dptr, uptr);       /* warn if the drive is not ready */
+             unitno = (int32) (uptr - dptr->units);
+             }
+         if ((unitno == -1) && 
+@@ -433,6 +436,8 @@ if (gbuf[0]) {
+             dptr = find_unit (dbuf, &uptr);
+             if ((dptr == NULL) || (uptr == NULL))
+                 return SCPE_ARG;
++            if (flag == RU_BOOT)                        /* BOOT command: */
++                sim_boot_unit_check (dptr, uptr);       /* warn if the drive is not ready */
+             unitno = (int32) (uptr - dptr->units);
+             }
+         if (unitno == -1)
+diff --git a/VAX/vax730_rb.c b/VAX/vax730_rb.c
+index 97b97661..c512ca63 100644
+--- a/VAX/vax730_rb.c
++++ b/VAX/vax730_rb.c
+@@ -1011,6 +1011,13 @@ uptr->TRK = 0;                                          /* heads at cylinder 0 *
+ uptr->STAT = RB02DS_VCK;                                /* volume check */
+ }
+ 
++/* BOOT: what is wrong if the drive is not ready (sim_boot_unit_check) */
++
++static const char *rb_boot_check (UNIT *uptr, char *buf, size_t size)
++{
++return sim_spindle_boot_check (&rb_spindle[uptr - rb_dev.units], buf, size);
++}
++
+ static void rb_spindles_init (void)
+ {
+ int32 i;
+@@ -1018,6 +1025,7 @@ int32 i;
+ for (i = 0; i < RB_NUMDR; i++)
+     sim_spindle_init (&rb_spindle[i], &rb_unit[i], &rb_spinup_ms, &rb_spindown_ms,
+                       &rb_on_ready, NULL, SND_GRP_DISK, RB_SPIN_GAIN);
++sim_sound_register_boot_check (&rb_dev, &rb_boot_check);
+ }
+ 
+ /* SET RBn ONLINE/LOAD, OFFLINE/UNLOAD: the LOAD button of the RB02.
+diff --git a/VAX/vax730_sys.c b/VAX/vax730_sys.c
+index 5e1974b0..a14d1323 100644
+--- a/VAX/vax730_sys.c
++++ b/VAX/vax730_sys.c
+@@ -33,6 +33,7 @@
+ */
+ 
+ #include "vax_defs.h"
++#include "sim_sound.h"
+ 
+ #ifdef DONT_USE_INTERNAL_ROM
+ #define BOOT_CODE_FILENAME "vmb.exe"
+@@ -508,6 +509,8 @@ if ((slptr = strchr (gbuf, '/'))) {                     /* found slash? */
+ dptr = find_unit (gbuf, &uptr);                         /* find device */
+ if ((dptr == NULL) || (uptr == NULL))
+     return SCPE_ARG;
++if (flag == RU_BOOT)                                    /* BOOT command: */
++    sim_boot_unit_check (dptr, uptr);                   /* warn if the drive is not ready */
+ dibp = (DIB *) dptr->ctxt;                              /* get DIB */
+ if (dibp == NULL)
+     ba = 0;
+diff --git a/VAX/vax750_cmi.c b/VAX/vax750_cmi.c
+index 310682db..30a5ed82 100644
+--- a/VAX/vax750_cmi.c
++++ b/VAX/vax750_cmi.c
+@@ -36,6 +36,7 @@
+ */
+ 
+ #include "vax_defs.h"
++#include "sim_sound.h"
+ 
+ #ifdef DONT_USE_INTERNAL_ROM
+ #define BOOT_CODE_FILENAME "vmb.exe"
+@@ -691,6 +692,8 @@ if (gbuf[0]) {
+             dptr = find_unit (dbuf, &uptr);
+             if ((dptr == NULL) || (uptr == NULL))
+                 return SCPE_ARG;
++            if (flag == RU_BOOT)                        /* BOOT command: */
++                sim_boot_unit_check (dptr, uptr);       /* warn if the drive is not ready */
+             unitno = (int32) (uptr - dptr->units);
+              /* Page 2-16 of VAX750 Student Training suggests the following register state: */
+             R[1] = (NEXUSBASE + (TR_MBA0 * (1 << REG_V_NEXUS)));    /* MBA Address */
+@@ -710,6 +713,8 @@ if (gbuf[0]) {
+             dptr = find_unit (dbuf, &uptr);
+             if ((dptr == NULL) || (uptr == NULL))
+                 return SCPE_ARG;
++            if (flag == RU_BOOT)                        /* BOOT command: */
++                sim_boot_unit_check (dptr, uptr);       /* warn if the drive is not ready */
+             unitno = (int32) (uptr - dptr->units);
+             dibp = (DIB *) dptr->ctxt;                  /* get DIB */
+             if (dibp == NULL)
+@@ -747,6 +752,19 @@ else {
+         }
+     if (*(((char *)rom) + (0x100 * vax750_bootdev) + 2) == 0)   /* no boot ROM there? */
+         return sim_messagef (SCPE_ARG, "Boot device switch position %c has no boot ROM\n", 'A' + vax750_bootdev);
++    if (flag == RU_BOOT) {                      /* BOOT command: unit 0 of the ROM's device */
++        const char *id = ((const char *)rom) + (0x100 * vax750_bootdev);
++
++        for (i = 0; boot_tab[i].devname; i++)   /* (the ROM begins with its name, DB as "BD") */
++            if ((strlen (boot_tab[i].romdevalias) == 2) &&
++                (boot_tab[i].romdevalias[0] == id[1]) && (boot_tab[i].romdevalias[1] == id[0])) {
++                sprintf (dbuf, "%s0", boot_tab[i].devname);
++                dptr = find_unit (dbuf, &uptr);
++                if ((dptr != NULL) && (uptr != NULL))
++                    sim_boot_unit_check (dptr, uptr);   /* warn if the drive is not ready */
++                break;
++                }
++        }
+     /* Page 2-16 of VAX750 Student Training suggests the following register state: */
+     unitno = 0;
+     R[0] = 0;
+diff --git a/VAX/vax780_sbi.c b/VAX/vax780_sbi.c
+index 0fdeafe9..9151a263 100644
+--- a/VAX/vax780_sbi.c
++++ b/VAX/vax780_sbi.c
+@@ -39,6 +39,7 @@
+ */
+ 
+ #include "vax_defs.h"
++#include "sim_sound.h"
+ 
+ #ifdef DONT_USE_INTERNAL_ROM
+ #define BOOT_CODE_FILENAME "vmb.exe"
+@@ -663,6 +664,8 @@ if ((slptr = strchr (gbuf, '/'))) {                     /* found slash? */
+ dptr = find_unit (gbuf, &uptr);                         /* find device */
+ if ((dptr == NULL) || (uptr == NULL))
+     return SCPE_ARG;
++if (flag == RU_BOOT)                                    /* BOOT command: */
++    sim_boot_unit_check (dptr, uptr);                   /* warn if the drive is not ready */
+ dibp = (DIB *) dptr->ctxt;                              /* get DIB */
+ if (dibp == NULL)
+     ba = 0;
+diff --git a/VAX/vax820_bi.c b/VAX/vax820_bi.c
+index 6da7552f..acfafd85 100644
+--- a/VAX/vax820_bi.c
++++ b/VAX/vax820_bi.c
+@@ -753,6 +753,8 @@ if ((slptr = strchr (gbuf, '/'))) {                     /* found slash? */
+ dptr = find_unit (gbuf, &uptr);                         /* find device */
+ if ((dptr == NULL) || (uptr == NULL))
+     return SCPE_ARG;
++if (flag == RU_BOOT)                                    /* BOOT command: */
++    sim_boot_unit_check (dptr, uptr);                   /* warn if the drive is not ready */
+ dibp = (DIB *) dptr->ctxt;                              /* get DIB */
+ if (dibp == NULL)                                       /* none (console */
+     ba = 0;                                             /* floppy CS): as on */
+diff --git a/VAX/vax860_abus.c b/VAX/vax860_abus.c
+index d8363956..e81a135d 100644
+--- a/VAX/vax860_abus.c
++++ b/VAX/vax860_abus.c
+@@ -30,6 +30,7 @@
+ */
+ 
+ #include "vax_defs.h"
++#include "sim_sound.h"
+ 
+ #ifdef DONT_USE_INTERNAL_ROM
+ #define BOOT_CODE_FILENAME "vmb.exe"
+@@ -724,6 +725,8 @@ if ((slptr = strchr (gbuf, '/'))) {                     /* found slash? */
+ dptr = find_unit (gbuf, &uptr);                         /* find device */
+ if ((dptr == NULL) || (uptr == NULL))
+     return SCPE_ARG;
++if (flag == RU_BOOT)                                    /* BOOT command: */
++    sim_boot_unit_check (dptr, uptr);                   /* warn if the drive is not ready */
+ dibp = (DIB *) dptr->ctxt;                              /* get DIB */
+ if (dibp == NULL)
+     ba = 0;
+diff --git a/VAX/vax860_stddev.c b/VAX/vax860_stddev.c
+index 7e49da0a..b06e9469 100644
+--- a/VAX/vax860_stddev.c
++++ b/VAX/vax860_stddev.c
+@@ -1424,6 +1424,13 @@ switch (rlcs_state) {
+ return SCPE_OK;
+ }
+ 
++/* BOOT: what is wrong if the drive is not ready (sim_boot_unit_check) */
++
++static const char *rlcs_boot_check (UNIT *uptr, char *buf, size_t size)
++{
++return sim_spindle_boot_check (&rlcs_spindle, buf, size);
++}
++
+ /* Reset */
+ 
+ t_stat rlcs_reset (DEVICE *dptr)
+@@ -1443,6 +1450,7 @@ sim_cancel (&rlcs_unit);                                /* deactivate unit */
+ sim_spindle_init (&rlcs_spindle, &rlcs_unit, &rlcs_spinup_ms, &rlcs_spindown_ms,
+                   &rlcs_on_ready, NULL, SND_GRP_DISK, RLCS_SPIN_GAIN);  /* (once) */
+ sim_sound_register_storage (&rlcs_dev);                 /* not DEV_DISK (no sim_disk) */
++sim_sound_register_boot_check (&rlcs_dev, &rlcs_boot_check);
+ return SCPE_OK;
+ }
+ 
+diff --git a/VAX/vax8800_sysdev.c b/VAX/vax8800_sysdev.c
+index 9bda2552..cc62989d 100644
+--- a/VAX/vax8800_sysdev.c
++++ b/VAX/vax8800_sysdev.c
+@@ -70,6 +70,7 @@
+ */
+ 
+ #include "vax_defs.h"
++#include "sim_sound.h"
+ #include "vax_bi.h"
+ 
+ #ifndef BOOT_CODE_FILENAME
+@@ -790,6 +791,8 @@ if ((slptr = strchr (gbuf, '/'))) {                     /* found slash? */
+ dptr = find_unit (gbuf, &uptr);                         /* find device */
+ if ((dptr == NULL) || (uptr == NULL))
+     return SCPE_ARG;
++if (flag == RU_BOOT)                                    /* BOOT command: */
++    sim_boot_unit_check (dptr, uptr);                   /* warn if the drive is not ready */
+ unitno = (int32) (uptr - dptr->units);
+ r5v = 0;
+ /* coverity[NULL_RETURNS] */
+diff --git a/scp.c b/scp.c
+index 7804a240..80edea1a 100644
+--- a/scp.c
++++ b/scp.c
+@@ -1524,7 +1524,14 @@ static const char simh_help1[] =
+       " SHOW <unit> SPINDLE (disks) or SHOW <unit> TRANSPORT (tapes) shows\n"
+       " how far it has got.  A guest that uses the unit meanwhile finds it not\n"
+       " ready, as on the real hardware.  The WRU character (Ctrl-E) or Ctrl-C\n"
+-      " also ends a wait early; the drive goes on, and a DO script stops.\n"
++      " also ends a wait early; the drive goes on, and a DO script stops.\n\n"
++      " ATTACH only puts the pack or tape in: start the drive before BOOT, e.g.\n\n"
++      "++ATTACH RP0 file\n"
++      "++SET RP0 ONLINE\n"
++      "++BOOT RP0\n\n"
++      " BOOT prints a warning if the drive is not ready.  Many boot programs\n"
++      " then wait for it without a message, like the real machine: stop with\n"
++      " Ctrl-E, set the drive ONLINE and CONTINUE.\n\n"
+       " The commands of each drive are in its own help (e.g. HELP RL).\n"
+ #define HLP_SET_SOUND "*Commands SET Sound"
+       "3Sound\n"
+@@ -9614,6 +9621,7 @@ else if (flag == RU_BOOT) {                             /* boot */
+     if ((uptr->flags & UNIT_ATTABLE) &&                 /* if attable, att? */
+         !(uptr->flags & UNIT_ATT))
+         return SCPE_UNATT;
++    sim_boot_unit_check (dptr, uptr);                   /* warn if the drive is not ready */
+     unitno = (int32) (uptr - dptr->units);              /* recover unit# */
+     if ((r = sim_run_boot_prep (flag)) != SCPE_OK)      /* reset sim */
+         return r;
+diff --git a/sim_sound.c b/sim_sound.c
+index 1660668b..5d6249f6 100644
+--- a/sim_sound.c
++++ b/sim_sound.c
+@@ -25,6 +25,8 @@
+ 
+    24-Nov-26    Ulli    The prompt's waits for spindles, tapes and streamers
+                         end on the WRU character (Ctrl-E) or Ctrl-C
++   01-Jan-27    Ulli    BOOT warns if the unit cannot be read: nothing is
++                        attached, drive not running, tape not loaded
+    17-Nov-26    Ulli    SET REALISM ENABLED/DISABLED and SHOW REALISM: the
+                         realism mode under its own name (SET SOUND
+                         ENABLED/DISABLED stays as a synonym)
+@@ -1857,6 +1859,22 @@ switch (sim_spindle_state (sp)) {
+ return SCPE_OK;
+ }
+ 
++const char *sim_spindle_boot_check (SND_SPINDLE *sp, char *buf, size_t size)
++{
++int32 st = sim_spindle_state (sp);
++
++if (!snd_enabled || (st == SND_SPIN_READY))
++    return NULL;
++if (st == SND_SPIN_UP)
++    snprintf (buf, size, "is still spinning up, ready in %.0f s; the boot will wait or fail",
++              sim_sound_timer_left_s (&sp->tmr));
++else
++    snprintf (buf, size, "is %s, the boot will wait or fail.\n"
++              "%%SIM-WARNING: Stop with Ctrl-E, SET %s ONLINE, then CONTINUE or BOOT again",
++              (st == SND_SPIN_DOWN) ? "spinning down" : "offline (not running)", sim_uname (sp->uptr));
++return buf;
++}
++
+ /* Tape transports (see sim_sound.h) */
+ 
+ /* Reel geometry for the pitch of the reel motors: a reel holding len
+@@ -3538,6 +3556,54 @@ snd_enable_checks = n;
+ snd_enable_checks[snd_n_enable_checks++] = fn;
+ }
+ 
++/* Warning at BOOT if the unit cannot be read (see sim_sound.h) */
++
++typedef struct {
++    DEVICE *dptr;
++    const char *(*fn) (UNIT *uptr, char *buf, size_t size);
++    } SND_BOOT_CHECK;
++
++static SND_BOOT_CHECK *snd_boot_checks = NULL;
++static int32 snd_n_boot_checks = 0;
++
++void sim_sound_register_boot_check (DEVICE *dptr, const char *(*fn) (UNIT *uptr, char *buf, size_t size))
++{
++SND_BOOT_CHECK *n;
++int32 i;
++
++for (i = 0; i < snd_n_boot_checks; i++)
++    if (snd_boot_checks[i].dptr == dptr)
++        return;
++n = (SND_BOOT_CHECK *) realloc (snd_boot_checks, (snd_n_boot_checks + 1) * sizeof (*n));
++if (n == NULL)
++    return;
++snd_boot_checks = n;
++snd_boot_checks[snd_n_boot_checks].dptr = dptr;
++snd_boot_checks[snd_n_boot_checks++].fn = fn;
++}
++
++void sim_boot_unit_check (DEVICE *dptr, UNIT *uptr)
++{
++char buf[CBUFSIZE];
++const char *why = NULL;
++int32 i;
++
++if (sim_quiet || (sim_switches & SWMASK ('Q')))
++    return;
++if (!(uptr->flags & UNIT_ATT)) {
++    if (uptr->flags & UNIT_ATTABLE)
++        sim_printf ("%%SIM-WARNING: nothing is attached to %s, the boot will wait or fail\n", sim_uname (uptr));
++    return;
++    }
++for (i = 0; i < snd_n_boot_checks; i++)
++    if (snd_boot_checks[i].dptr == dptr) {
++        why = snd_boot_checks[i].fn (uptr, buf, sizeof (buf));
++        break;
++        }
++if (why != NULL)
++    sim_printf ("%%SIM-WARNING: %s %s\n", sim_uname (uptr), why);
++}
++
+ /* Switch the sound (and the realism mode) on or off */
+ 
+ static t_stat snd_set_enabled (t_bool enable)
+diff --git a/sim_sound.h b/sim_sound.h
+index bd675941..2f5034ab 100644
+--- a/sim_sound.h
++++ b/sim_sound.h
+@@ -207,6 +207,22 @@ void sim_sound_register_run_hook (void (*fn)(t_bool running));
+ 
+ void sim_sound_register_enable_check (t_stat (*fn) (t_bool apply));
+ 
++/* Warning at BOOT if the unit to boot from cannot be read: nothing is
++   attached, or (realism mode) the drive is not running or the tape is not
++   loaded.  Many boot programs, e.g. VMB for the RP, HK and RL disks, wait
++   for the drive without a message.  The boot goes on: the drive can be
++   made ready meanwhile.
++
++   sim_sound_register_boot_check ()  a device's function that returns NULL
++       if the unit is ready, else what is wrong as the rest of a sentence
++       that begins with the unit's name (written into buf).  Registering
++       the same device twice is harmless.
++   sim_spindle_boot_check ()         this text for a drive with a spindle
++   sim_boot_unit_check ()            called by the BOOT commands */
++
++void sim_sound_register_boot_check (DEVICE *dptr, const char *(*fn) (UNIT *uptr, char *buf, size_t size));
++void sim_boot_unit_check (DEVICE *dptr, UNIT *uptr);
++
+ /* Storage devices that are neither DEV_DISK nor DEV_TAPE (e.g. the VAX
+    8600 console RL02, which does not use sim_disk): their attached units
+    keep SET REALISM ENABLED/DISABLED from changing the timing under them, as
+@@ -400,6 +416,7 @@ void sim_spindle_ready (SND_SPINDLE *sp);
+ int32 sim_spindle_state (SND_SPINDLE *sp);
+ void sim_spindle_wait (SND_SPINDLE *sp);
+ t_stat sim_spindle_show (FILE *st, SND_SPINDLE *sp);
++const char *sim_spindle_boot_check (SND_SPINDLE *sp, char *buf, size_t size);
+ 
+ /* Tape transports (reel-to-reel 9-track drives): the operator panel
+    (load, rewind, unload, on-line), the physical tape position and the
+-- 
+2.43.0
+
