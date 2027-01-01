@@ -1,4 +1,4 @@
-<!-- claude/VSV21_design.md  v2, 2027-01-01 -->
+<!-- claude/VSV21_design.md  v3, 2027-01-01 -->
 # VSV21: design and state
 
 Device `VSV` (the boards) and `VSL` (their serial lines), branch `vsv21`, patch 58. PDP-11
@@ -31,6 +31,7 @@ The window shows the self-test, after 5 seconds the test picture. Return starts 
 | `SET VSVn RESOLUTION=` | `640x480`, `640x240`, `512x512`, `512x256` (switches E48-9, -10) |
 | `SET VSVn HOST=CONSOLE`, `LINE` | cable of the host port: console port, or line of VSL |
 | `SET VSVn SCALE=n` | size of the window, 1 to 4; it can also be enlarged with the mouse |
+| `SET VSVn KEYBOARD=HOST`, `US` | characters of the host system's keyboard (default), or keys by their position as on a US keyboard |
 | `SET VSVn NOBUSINIT`, `BUSINIT` | switch E48-8: does a bus initialize reset the board? |
 | `SET VSVn LOOPBACK` | loopback connectors on the serial ports, for diagnostics |
 | `SET VSVn NOVIDEO` | no window |
@@ -52,7 +53,8 @@ firmware keeps only the keyboard version, a valid mark and a checksum, and only 
 NVRAM write test stores it. The layout of the other settings is unknown.
 
 **Keyboard.** The terminal takes characters as the host system's keyboard gives them, in any
-language. F1 Hold Screen, F5 Break, F11 or Esc ESC, F12 backspace; Insert, Delete, Home, End, Page
+language. With `KEYBOARD=US` the keys count by their position, for programs that do not understand
+national characters: a German keyboard then gives [ ] ; ' for Ü + Ö Ä, and Y and Z change places. F1 Hold Screen, F5 Break, F11 or Esc ESC, F12 backspace; Insert, Delete, Home, End, Page
 Up/Down the six editing keys; Num Lock, keypad / * - PF1 to PF4, keypad + the keypad comma.
 
 **Copy and paste.** Dragging with the left button copies the text when the button is released.

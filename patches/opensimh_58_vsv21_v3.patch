@@ -1303,10 +1303,10 @@ index 294af270..82200250 100644
      &kmc_dev,
 diff --git a/PDP11/pdp11_vsv.c b/PDP11/pdp11_vsv.c
 new file mode 100644
-index 00000000..1c88502b
+index 00000000..46f93a83
 --- /dev/null
 +++ b/PDP11/pdp11_vsv.c
-@@ -0,0 +1,1869 @@
+@@ -0,0 +1,1917 @@
 +/* open-simh-extended/PDP11/pdp11_vsv.c  v1
 +
 +   pdp11_vsv.c: VSV21 graphics controller simulator
@@ -1497,6 +1497,8 @@ index 00000000..1c88502b
 +static t_stat vsv_show_num (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 +static t_stat vsv_set_res (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 +static t_stat vsv_show_res (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
++static t_stat vsv_set_kbd (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
++static t_stat vsv_show_kbd (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 +static t_stat vsv_set_scale (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
 +static t_stat vsv_show_scale (FILE *st, UNIT *uptr, int32 val, CONST void *desc);
 +static t_stat vsv_set_host (UNIT *uptr, int32 val, CONST char *cptr, void *desc);
@@ -1572,6 +1574,8 @@ index 00000000..1c88502b
 +      &vsv_set_res, &vsv_show_res, NULL, "Switches E48-9 and E48-10: resolution" },
 +    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "HOST", "HOST={CONSOLE|LINE}",
 +      &vsv_set_host, &vsv_show_host, NULL, "Cable of the host port: console port, or line of VSL" },
++    { MTAB_XTD|MTAB_VUN|MTAB_VALR, 0, "KEYBOARD", "KEYBOARD={HOST|US}",
++      &vsv_set_kbd, &vsv_show_kbd, NULL, "Keyboard: as the host system's one, or US" },
 +    { MTAB_XTD|MTAB_VUN, (OPT_NOVIDEO * 2) + 0, "VIDEO", "VIDEO",
 +      &vsv_set_opt, &vsv_show_opt, NULL, "Show the monitor in a window" },
 +    { MTAB_XTD|MTAB_VUN, (OPT_NOVIDEO * 2) + 1, NULL, "NOVIDEO",
@@ -2868,6 +2872,34 @@ index 00000000..1c88502b
 +return SCPE_OK;
 +}
 +
++static t_stat vsv_set_kbd (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
++{
++VSV_BD *b = vsv_ubd (uptr);
++char gbuf[CBUFSIZE];
++
++if ((b == NULL) || (cptr == NULL))
++    return SCPE_ARG;
++cptr = get_glyph (cptr, gbuf, 0);
++if (*cptr != 0)
++    return SCPE_2MARG;
++if (MATCH_CMD (gbuf, "HOST") == 0)
++    b->uskbd = FALSE;
++else if (MATCH_CMD (gbuf, "US") == 0)
++    b->uskbd = TRUE;
++else
++    return SCPE_ARG;
++return SCPE_OK;
++}
++
++static t_stat vsv_show_kbd (FILE *st, UNIT *uptr, int32 val, CONST void *desc)
++{
++VSV_BD *b = vsv_ubd (uptr);
++
++if (b)
++    fprintf (st, "keyboard=%s", b->uskbd ? "US" : "HOST");
++return SCPE_OK;
++}
++
 +static t_stat vsv_set_scale (UNIT *uptr, int32 val, CONST char *cptr, void *desc)
 +{
 +VSV_BD *b = vsv_ubd (uptr);
@@ -3027,8 +3059,8 @@ index 00000000..1c88502b
 +" The host's programs also end the picture.\n\n"
 +" The two digits at the bottom are the number of the keyboard version, the\n"
 +" national variant of the LK201.  While the NVRAM is empty, it can be typed\n"
-+" before Return.  It has no effect on the simulated terminal, which takes the\n"
-+" characters as the keyboard of the host system gives them.\n\n"
++" before Return.  It has no effect on the simulated terminal: see SET VSVn\n"
++" KEYBOARD.\n\n"
 +"+00 US       04 Flemish           08 German         12 Norwegian\n"
 +"+01 UK       05 Canadian/French   09 Italian        13 French\n"
 +"+02 Swedish  06 Danish            10 Swiss/French   14 Spanish\n"
@@ -3090,8 +3122,7 @@ index 00000000..1c88502b
 +"+sim> SET VSV0 HOST=CONSOLE\n"
 +"1 Terminal\n"
 +" The terminal is a VT220 with 24 lines and 80 columns, without VT52 mode,\n"
-+" 132 columns, double size characters and SET-UP.  Characters are those of the\n"
-+" host system's keyboard, in any language.  Special keys:\n\n"
++" 132 columns, double size characters and SET-UP.  Special keys:\n\n"
 +"++F1             Hold Screen\n"
 +"++F5             Break\n"
 +"++F11, Esc       ESC\n"
@@ -3105,6 +3136,23 @@ index 00000000..1c88502b
 +"++Num Lock       PF1\n"
 +"++keypad / * -   PF2, PF3, PF4\n"
 +"++keypad +       keypad comma\n"
++"2 Keyboard\n"
++" With SET VSVn KEYBOARD=HOST, the terminal takes the characters that the\n"
++" keyboard of the host system gives, whatever its language is.  For a program\n"
++" that does not understand national characters:\n\n"
++"+sim> SET VSV0 KEYBOARD=US\n\n"
++" Now the keys count by their position, as if a US keyboard was connected.\n"
++" On a German keyboard, Y and Z change places, and these keys are:\n\n"
++"++key      sends     with SHIFT\n"
++"++U umlaut [         {\n"
++"++O umlaut ;         :\n"
++"++A umlaut '         \"\n"
++"++sharp s  -         _\n"
++"++^        `         ~\n"
++"++plus     ]         }\n"
++"++#        \\         |\n"
++"++-        /         ?\n\n"
++" Pasted text is not changed.\n"
 +"2 Copy and paste\n"
 +" Drag with the left mouse button over the text: it is shown reversed, and\n"
 +" copied to the clipboard of the host system when the button is released.\n"
@@ -3178,10 +3226,10 @@ index 00000000..1c88502b
 +}
 diff --git a/PDP11/pdp11_vsv.h b/PDP11/pdp11_vsv.h
 new file mode 100644
-index 00000000..d567f0ce
+index 00000000..6ad25d14
 --- /dev/null
 +++ b/PDP11/pdp11_vsv.h
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,213 @@
 +/* open-simh-extended/PDP11/pdp11_vsv.h  v1
 +
 +   pdp11_vsv.h: VSV21 graphics controller: data shared by its modules
@@ -3315,6 +3363,7 @@ index 00000000..d567f0ce
 +    t_bool blink;                                       /* blink and cursor timer runs */
 +    uint32 res;                                         /* resolution switches: bit 1 = 512 dots, bit 0 = high */
 +    uint32 w, h;                                        /* that resolution */
++    t_bool uskbd;                                       /* keys by their position, as on a US keyboard */
 +    uint32 scale;                                       /* size of the window: n * 640 by n * 480 */
 +    t_bool novideo;                                     /* window switched off by the user */
 +    /* firmware */
@@ -3891,10 +3940,10 @@ index 00000000..30d6fb42
 +#endif
 diff --git a/PDP11/pdp11_vsv_vt.c b/PDP11/pdp11_vsv_vt.c
 new file mode 100644
-index 00000000..fd21790a
+index 00000000..ea073bd8
 --- /dev/null
 +++ b/PDP11/pdp11_vsv_vt.c
-@@ -0,0 +1,1293 @@
+@@ -0,0 +1,1324 @@
 +/* open-simh-extended/PDP11/pdp11_vsv_vt.c  v1
 +
 +   pdp11_vsv_vt.c: terminal of the VSV21 graphics controller
@@ -5031,6 +5080,29 @@ index 00000000..fd21790a
 +    }
 +}
 +
++/* Character of a key on a US keyboard, 0 = the key has none */
++
++static uint8 vt_uschar (uint32 k, uint32 mod)
++{
++static const struct { uint32 key; char c, shift; } pu[] = {
++    { SIM_KEY_BACKQUOTE, '`', '~' }, { SIM_KEY_MINUS, '-', '_' }, { SIM_KEY_EQUALS, '=', '+' },
++    { SIM_KEY_LEFT_BRACKET, '[', '{' }, { SIM_KEY_RIGHT_BRACKET, ']', '}' }, { SIM_KEY_BACKSLASH, '\\', '|' },
++    { SIM_KEY_SEMICOLON, ';', ':' }, { SIM_KEY_SINGLE_QUOTE, '\'', '"' }, { SIM_KEY_COMMA, ',', '<' },
++    { SIM_KEY_PERIOD, '.', '>' }, { SIM_KEY_SLASH, '/', '?' }, { SIM_KEY_LEFT_BACKSLASH, '<', '>' },
++    { SIM_KEY_SPACE, ' ', ' ' } };
++t_bool shift = ((mod & SIM_KEYMOD_SHIFT) != 0);
++uint32 i;
++
++if ((k >= SIM_KEY_A) && (k <= SIM_KEY_Z))
++    return (uint8)((shift || (mod & SIM_KEYMOD_CAPS) ? 'A' : 'a') + (k - SIM_KEY_A));
++if ((k >= SIM_KEY_0) && (k <= SIM_KEY_9))
++    return (uint8)(shift ? ")!@#$%^&*("[k - SIM_KEY_0] : ('0' + (k - SIM_KEY_0)));
++for (i = 0; i < (sizeof (pu) / sizeof (pu[0])); i++)
++    if (k == pu[i].key)
++        return (uint8)(shift ? pu[i].shift : pu[i].c);
++return 0;
++}
++
 +void vsvt_key (VSV_BD *b, const SIM_WINDOW_INPUT *ev)
 +{
 +/* keypad: normal character, application character */
@@ -5045,11 +5117,11 @@ index 00000000..fd21790a
 +    { SIM_KEY_HOME, "1~" }, { SIM_KEY_INSERT, "2~" }, { SIM_KEY_DELETE, "3~" }, { SIM_KEY_END, "4~" },
 +    { SIM_KEY_PAGE_UP, "5~" }, { SIM_KEY_PAGE_DOWN, "6~" } };
 +VT220 *v = &b->vt;
-+uint32 i, k = ev->key;
++uint32 i, k = b->uskbd ? ev->pos : ev->key;
 +char s[4];
 +
 +if (ev->state == SIM_KEYPRESS_TEXT) {
-+    if (!v->swallow)
++    if (!v->swallow && !b->uskbd)
 +        vt_ucs (b, ev->ucs);
 +    v->swallow = FALSE;
 +    return;
@@ -5119,6 +5191,14 @@ index 00000000..fd21790a
 +    if (c >= 0) {
 +        vt_type (b, (uint8)c);
 +        v->swallow = TRUE;
++        return;
++        }
++    }
++if (b->uskbd && ((ev->mod & (SIM_KEYMOD_ALT | SIM_KEYMOD_GUI)) == 0)) { /* not the host system's character */
++    uint8 c = vt_uschar (k, ev->mod);
++
++    if (c != 0) {
++        vt_type (b, c);
 +        return;
 +        }
 +    }
